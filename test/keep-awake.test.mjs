@@ -262,3 +262,22 @@ test('only live evidence counts as active work', async (t) => {
   rt.metadata.mutate((d) => { delete d.reviews.r3; d.ciWaits.b.deadline = 10 * 60 * 1000; });
   assert.deepEqual(rt.activeWork(10 * 60 * 1000 + 1), { active: false, work: 0, ciWaits: 0 }, 'an expired CI wait does not count');
 });
+
+test('activation during core boot never calls the host rebuild before core has declared it', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hive-keep-awake-'));
+  const logs = [];
+  const rt = new HiveRuntime({ env: { AW_DATA_DIR: dir, AW_PORT: '0' }, log: (m) => logs.push(m), keepAwake: { platform: 'linux' } });
+  Object.defineProperty(rt.beads, 'status', { value: { state: 'ready' } });
+  rt.snapshots = { graph: buildGraph([]), current: { error: null }, refresh: async () => ({}), invalidate() {} };
+  rt.recheck = async () => ({});
+  t.after(() => { rt.detach(); fs.rmSync(dir, { recursive: true, force: true }); });
+  let rebuilds = 0;
+  const host = { stores: { hive: rt }, sessions: { list: () => [], get: () => null }, tasks: { forSession: () => null }, links: { get: () => [] }, rebuild: () => rebuild() };
+  assert.doesNotThrow(() => rt.attach(host));
+  const rebuild = async () => { rebuilds += 1; };
+  assert.equal(rt.keepAwake.status.reason, 'unsupported');
+  assert.equal(rebuilds, 0);
+  assert.deepEqual(logs.filter((m) => /before initialization/.test(m)), []);
+  rt.keepAwake.stop();
+  assert.equal(rebuilds, 1);
+});
