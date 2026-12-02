@@ -98,6 +98,32 @@ test('a worker follow-up without a parent goes in the cluster around its own cel
   assert.equal(f.created[1].parentId, 'root');
 });
 
+test('the create result echoes each new cell’s enclosing cluster', async () => {
+  const f = fixture();
+  f.live.ws.title = 'Hive extension';
+  under(f, 'ws', 'inner', 'ws', { title: 'Nested group' });
+  await refresh(f);
+  const out = await createBeads(f.rt, f.actor(), { beads: [
+    { ref: 'x', title: 'Under work', parent: 'a' },
+    { ref: 'y', title: 'Under nested cluster', parent: 'inner' },
+    { ref: 'c', kind: 'workstream', title: 'Group' },
+    { ref: 'mid', title: 'Step', parent: 'c' },
+    { ref: 'sub', title: 'Sub-step', parent: 'mid' },
+    { ref: 'z', kind: 'workstream', title: 'Inner group', parent: 'ws' },
+  ] });
+  assert.deepEqual(out.cells, [
+    { ref: 'x', bead_id: 'new-x', cluster: { bead_id: 'ws', title: 'Hive extension' } },
+    { ref: 'y', bead_id: 'new-y', cluster: { bead_id: 'inner', title: 'Nested group' } },
+    { ref: 'c', bead_id: 'new-c', cluster: null },
+    { ref: 'mid', bead_id: 'new-mid', cluster: { bead_id: 'new-c', title: 'Group' } },
+    { ref: 'sub', bead_id: 'new-sub', cluster: { bead_id: 'new-c', title: 'Group' } },
+    { ref: 'z', bead_id: 'new-z', cluster: { bead_id: 'ws', title: 'Hive extension' } },
+  ]);
+  f.live.a.assignee = 'aw:worker'; await refresh(f);
+  const worker = await createBeads(f.rt, f.actor('worker', 'worker'), { beads: [{ title: 'Follow-up' }] });
+  assert.deepEqual(worker.cells, [{ ref: 'n0', bead_id: 'new-n0', cluster: { bead_id: 'ws', title: 'Hive extension' } }]);
+});
+
 test('a worker with no clustered cell, or cells in several clusters, must name the parent', async () => {
   const f = fixture(); await refresh(f);
   await assert.rejects(createBeads(f.rt, f.actor('worker', 'worker'), { beads: [{ title: 'Follow-up' }] }), /ask the queen which cluster/);
