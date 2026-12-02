@@ -62,10 +62,7 @@ export class HiveRuntime {
     this._projection = { key: '', value: null };
     this.keepAwake = createKeepAwake({
       log,
-      onChange: () => {
-        if (!this.metadata.lifetime.isCurrent() || !this.host?.rebuild) return;
-        Promise.resolve(this.host.rebuild()).catch((err) => this.log(`hive: rebuild failed: ${err.message}`));
-      },
+      onChange: () => this.requestRebuild(),
       ...keepAwake,
     });
   }
@@ -134,6 +131,15 @@ export class HiveRuntime {
   // On start, once the store has been checked, Hive settles what it can of
   // any writes left unfinished last time.
   attach(host) {
+    this.attaching = true;
+    try {
+      this.attachNow(host);
+    } finally {
+      this.attaching = false;
+    }
+  }
+
+  attachNow(host) {
     this.metadata.lifetime.attach(this, host);
     this.watchdog = createWatchdog({ runtime: this, host });
     this.prLabels = createPrLabelSweep({ runtime: this, host });
@@ -196,8 +202,14 @@ export class HiveRuntime {
     if (!this.metadata.lifetime.isCurrent()) return;
     this.evaluateKeepAwake();
     this.watchdog?.schedule();
+    this.requestRebuild();
+  }
+
+  // Core activates extensions before it has declared its own rebuild, and
+  // builds the board itself once boot finishes, so attach never asks for one.
+  requestRebuild() {
     const host = this.host;
-    if (!host?.rebuild) return;
+    if (this.attaching || !host?.rebuild || !this.metadata.lifetime.isCurrent()) return;
     Promise.resolve(host.rebuild()).catch((err) => this.log(`hive: rebuild failed: ${err.message}`));
   }
 
