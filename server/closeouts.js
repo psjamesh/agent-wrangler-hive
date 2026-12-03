@@ -28,6 +28,8 @@ export function obligations(rt, host, graph, sessionId, now = Date.now()) {
   for (const bead of Object.values(graph.beads)) if (bead.status !== 'closed' && bead.ownerSessionId === sessionId) out.push({ kind: 'work', text: `it holds open cell ${bead.id}` });
   for (const r of Object.values(doc.reviews || {})) if (OPEN_REVIEW_STATES.has(r.state) && r.reviewerSessionId === sessionId) out.push({ kind: 'work', text: `it owes a review verdict on ${r.workBeadId}` });
   for (const l of Object.values(doc.workerLaunches || {})) if (RESERVED_LAUNCH_STATES.has(l.state) && l.sessionId === sessionId) out.push({ kind: 'work', text: `its launch for ${l.beadId} is not settled` });
+  for (const r of Object.values(doc.requests || {})) if (r.state === 'open' && r.requesterSessionId === sessionId) out.push({ kind: 'work', text: `it awaits an answer to request ${r.id}` });
+  for (const w of Object.values(doc.ciWaits || {})) if (!w.acknowledgedAt && w.sessionId === sessionId) out.push({ kind: 'work', text: `it has an unacknowledged CI wait on ${w.beadId}` });
   if (startingSession(rt, sessionId, now)) out.push({ kind: 'busy', text: 'it is still starting' });
   if (session && !session.dormant && session.status === 'working') out.push({ kind: 'busy', text: 'it is working now' });
   if (session?.hasBackgroundShell) out.push({ kind: 'shell', text: 'it runs a background shell, which may host a live environment' });
@@ -72,7 +74,9 @@ export function syncCloseouts(rt, host, now = Date.now(), forced = null) {
     const session = host.sessions.get(c.sessionId);
     const want = wanted.get(`${c.cellId}\n${c.sessionId}`);
     wanted.delete(`${c.cellId}\n${c.sessionId}`);
-    if (!session || session.archived) {
+    if (session?.archived && c.archive?.state === 'pending') {
+      Object.assign(c, { state: 'archived', resolvedAt: now, resolvedBy: c.archive.by });
+    } else if (!session || session.archived) {
       Object.assign(c, { state: 'ended', resolvedAt: now, resolvedBy: 'aw:hive-recovery', reason: session ? 'Session archived outside a closeout.' : 'Session no longer exists.' });
     } else if (want) {
       c.beadIds = [...new Set([...c.beadIds, ...want.beadIds])].sort();
@@ -104,7 +108,7 @@ export function closeoutAttention(rt, host, cell, settings, now = Date.now()) {
     if (!session || session.archived) continue;
     const owed = obligations(rt, host, rt.snapshots.graph, c.sessionId, now);
     let dueAt;
-    if (c.state === 'kept') dueAt = stamp(c.keep?.reviewAt);
+    if (c.state === 'kept') dueAt = owed.some(o => o.kind === 'work') ? 0 : stamp(c.keep?.reviewAt);
     else if (!owed.some(o => o.kind !== 'shell')) dueAt = Math.max(stamp(c.queuedAt), stamp(session.lastActivity), stamp(session.relaunchedAt)) + settings.untrackedMinutes * 60000;
     if (!dueAt || now < dueAt) continue;
     out.push({ closeout: c, dueAt, reminder: Math.floor((now - dueAt) / (settings.waitHours * 3600000)), owed });
@@ -153,13 +157,13 @@ async function archive(rt, host, { sessionId, who, reason, open }) {
   const note = text(reason, 'reason', LIMITS.short) || '';
   const session = host.sessions.get(sessionId);
   if (!session) throw new HiveError(`Session ${sessionId} no longer exists; Hive will end its closeout.`, 'conflict');
+  const ids = open().map(c => c.id);
   if (!session.archived) {
     const graph = await rt.beads.loadSnapshot({ all: true });
     const owed = obligations(rt, host, graph, sessionId);
     if (owed.length) throw new HiveError(`Session ${sessionId} was not archived: ${owed.map(o => o.text).join('; ')}. Wait until it is free, or keep it with a reason and review_at if it has a genuine open obligation.`, 'refused');
     const at = Date.now();
-    const ids = open().map(c => c.id);
-    rt.metadata.mutate(d => { for (const id of ids) d.closeouts[id].archive = { state: 'pending', at }; });
+    rt.metadata.mutate(d => { for (const id of ids) d.closeouts[id].archive = { state: 'pending', at, by: who }; });
     try {
       await host.sessions.archive(sessionId, { cascade: false });
     } catch (err) {
@@ -169,10 +173,9 @@ async function archive(rt, host, { sessionId, who, reason, open }) {
     }
   }
   const now = Date.now();
-  const ids = open().map(c => c.id);
   let unbound = 0;
   rt.metadata.mutate(d => {
-    for (const id of ids) Object.assign(d.closeouts[id], { state: 'archived', resolvedAt: now, resolvedBy: who, ...(note ? { reason: note } : {}) });
+    for (const id of ids) if (d.closeouts[id]) Object.assign(d.closeouts[id], { state: 'archived', resolvedAt: now, resolvedBy: who, ...(note ? { reason: note } : {}) }, d.closeouts[id].archive ? { archive: { ...d.closeouts[id].archive, state: 'done' } } : {});
     for (const list of Object.values(d.bindings || {})) for (const b of list) if (b.active && b.sessionId === sessionId) {
       Object.assign(b, { active: false, unboundAt: now, unboundBy: who, unboundBecause: 'Closed out' });
       unbound += 1;

@@ -23,7 +23,7 @@ function fixture(t) {
     stores: { hive: rt },
     sessions: {
       get: id => sessions[id],
-      archive: async (id, opts) => { if (host.failArchive) throw new Error('core refused'); archived.push({ id, opts }); sessions[id].archived = true; },
+      archive: async (id, opts) => { if (host.failArchive) throw new Error('core refused'); archived.push({ id, opts }); sessions[id].archived = true; await host.onArchive?.(id); },
     },
     deliver: async (id, text) => { sent.push({ id, text }); return { mode: 'live' }; },
   };
@@ -171,4 +171,47 @@ test('closeouts end when the session is archived elsewhere and cancel when the c
   syncCloseouts(f.rt, f.host, f.now());
   const state = Object.fromEntries(f.closeouts().map(c => [c.sessionId, c.state]));
   assert.deepEqual(state, { worker: 'cancelled', rev: 'ended', helper: 'cancelled' });
+});
+
+test('an archive whose core hooks run the watchdog first still records the queen archive', async t => {
+  const f = fixture(t);
+  finished(f);
+  f.beads.done.status = 'closed';
+  syncCloseouts(f.rt, f.host, f.now());
+  f.host.onArchive = async () => { reconcileInactiveBindings(f.rt, f.host, f.now()); await f.watchdog.run(); };
+  const out = await resolveCloseout(f.rt, f.host, f.queen, { session_id: 'worker', reason: 'Delivered' });
+  assert.equal(out.closeout_ids.length, 1);
+  const c = f.closeouts().find(x => x.sessionId === 'worker');
+  assert.equal(c.state, 'archived');
+  assert.equal(c.resolvedBy, 'aw:queen');
+  assert.ok(f.rt.metadata.read().bindings.cell.filter(b => b.sessionId === 'worker').every(b => !b.active));
+});
+
+test('an open request or unacknowledged CI wait keeps a session from being due or archived', async t => {
+  const f = fixture(t);
+  finished(f);
+  f.beads.done.status = 'closed';
+  syncCloseouts(f.rt, f.host, f.now());
+  f.rt.metadata.mutate(d => {
+    d.requests.hreq_000000000001 = { id: 'hreq_000000000001', state: 'open', requesterSessionId: 'worker', cellId: 'cell', body: 'Merge?' };
+    d.ciWaits.done = { id: 'ciwait_1', beadId: 'done', sessionId: 'rev', state: 'pending' };
+  });
+  f.advance(60 * MIN);
+  assert.deepEqual(f.flags().map(x => x.session_id), ['helper']);
+  await assert.rejects(resolveCloseout(f.rt, f.host, f.queen, { session_id: 'worker' }), /awaits an answer to request hreq_000000000001/);
+  await assert.rejects(resolveCloseout(f.rt, f.host, f.queen, { session_id: 'rev' }), /unacknowledged CI wait on done/);
+  assert.deepEqual(f.archived, []);
+});
+
+test('a kept session that has taken on open work is not raised at its review date', async t => {
+  const f = fixture(t);
+  finished(f);
+  f.beads.done.status = 'closed';
+  syncCloseouts(f.rt, f.host, f.now());
+  await resolveCloseout(f.rt, f.host, f.queen, { session_id: 'worker', decision: 'keep', reason: 'Follow-up owed', review_at: '2026-11-13' });
+  f.bead('follow', { ownerSessionId: 'worker' });
+  f.advance(2 * 24 * 60 * MIN);
+  assert.ok(!f.flags().some(x => x.session_id === 'worker'));
+  f.beads.follow.status = 'closed';
+  assert.ok(f.flags().some(x => x.session_id === 'worker'));
 });
