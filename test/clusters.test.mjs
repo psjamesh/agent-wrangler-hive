@@ -271,6 +271,16 @@ test('creation rechecks closed clusters and parent hives against the store insid
   assert.equal(writes(), 1);
 });
 
+test('the create result echoes the cluster the store fence saw when the parent moved first', async () => {
+  const f = fixture();
+  under(f, 'ws', 'other', 'root', { title: 'Other cluster' });
+  await refresh(f);
+  fencedCreate(f);
+  f.live.a.dependencies = [{ issue_id: 'a', depends_on_id: 'other', type: 'parent-child' }];
+  const out = await createBeads(f.rt, f.actor(), { beads: [{ title: 'Follow-up', parent: 'a' }] });
+  assert.deepEqual(out.cells[0].cluster, { bead_id: 'other', title: 'Other cluster' });
+});
+
 test('filing under a closed cluster needs queen authority in the destination hive', async () => {
   const f = fixture();
   twoHives(f, { closed: true });

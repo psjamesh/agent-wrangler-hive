@@ -961,12 +961,17 @@ export async function createBeads(rt, actor, { beads = [], links = [] }) {
     edges: edges.map(e => ({ dependent: e.fromKey ? `new:${e.fromKey}` : e.fromId, prerequisite: e.toKey ? `new:${e.toKey}` : e.toId, blocking: e.type === 'blocks' })),
   };
   for (const node of nodes) requireStructuredWait(waitGraph, waitGraph.beads[`new:${node.key}`]);
-  const clusterOf = nodes.map((n) => enclosingCluster(nodes, refs, n, rt.snapshots.graph.beads, cell.rootBeadId));
-  const clusterTitles = Object.fromEntries(clusterOf.filter((c) => c?.id).map((c) => [c.id, rt.snapshots.graph.beads[c.id]?.title ?? null]));
+  const clustersFrom = (beads) => nodes.map((n) => {
+    const c = enclosingCluster(nodes, refs, n, beads, cell.rootBeadId);
+    return c?.id ? { ...c, title: beads[c.id]?.title ?? null } : c;
+  });
+  let clusterOf = clustersFrom(rt.snapshots.graph.beads);
   const affected = [...new Set([...nodes.map((n) => n.parentId), ...edges.flatMap((e) => [e.fromId, e.toId])].filter(Boolean))];
   const out = await journaled(rt, { kind: 'create-beads', cellId: cell.id, actor: actorFor(actor.sessionId), summary: `Create ${nodes.length} cell(s)`, beadIds: affected }, async (opId, phase) => {
     const { ids } = await rt.beads.createMany({ nodes, edges }, actorFor(actor.sessionId), opId, (context) => {
-      requireClusteredNodes(rt, cell, nodes, refs, stewardIn(rt, actor, cell.id), exportedGraph(context).beads);
+      const fresh = exportedGraph(context).beads;
+      requireClusteredNodes(rt, cell, nodes, refs, stewardIn(rt, actor, cell.id), fresh);
+      clusterOf = clustersFrom(fresh);
     });
     phase.applied = true;
     return { ids, journal: { ids } };
@@ -990,7 +995,7 @@ export async function createBeads(rt, actor, { beads = [], links = [] }) {
       const c = clusterOf[i];
       const cluster = !c ? null : c.key
         ? { bead_id: out.ids?.[c.key] ?? null, title: nodes[refs.get(c.key)].title }
-        : { bead_id: c.id, title: clusterTitles[c.id] };
+        : { bead_id: c.id, title: c.title };
       return { ref: n.key, bead_id: out.ids?.[n.key] ?? null, cluster };
     }),
     ...(!settled ? { note: 'The beads were created. Hive’s snapshot is still settling in the background; do not repeat this create call. Wait for a complete refresh before changing or launching this work.' } : {}),
