@@ -962,10 +962,17 @@ export async function createBeads(rt, actor, { beads = [], links = [] }) {
     edges: edges.map(e => ({ dependent: e.fromKey ? `new:${e.fromKey}` : e.fromId, prerequisite: e.toKey ? `new:${e.toKey}` : e.toId, blocking: e.type === 'blocks' })),
   };
   for (const node of nodes) requireStructuredWait(waitGraph, waitGraph.beads[`new:${node.key}`]);
+  const clustersFrom = (beads) => nodes.map((n) => {
+    const c = enclosingCluster(nodes, refs, n, beads, cell.rootBeadId);
+    return c?.id ? { ...c, title: beads[c.id]?.title ?? null } : c;
+  });
+  let clusterOf = clustersFrom(rt.snapshots.graph.beads);
   const affected = [...new Set([...nodes.map((n) => n.parentId), ...edges.flatMap((e) => [e.fromId, e.toId])].filter(Boolean))];
   const out = await journaled(rt, { kind: 'create-beads', cellId: cell.id, actor: actorFor(actor.sessionId), summary: `Create ${nodes.length} cell(s)`, beadIds: affected }, async (opId, phase) => {
     const { ids } = await rt.beads.createMany({ nodes, edges }, actorFor(actor.sessionId), opId, (context) => {
-      requireClusteredNodes(rt, cell, nodes, refs, stewardIn(rt, actor, cell.id), exportedGraph(context).beads);
+      const fresh = exportedGraph(context).beads;
+      requireClusteredNodes(rt, cell, nodes, refs, stewardIn(rt, actor, cell.id), fresh);
+      clusterOf = clustersFrom(fresh);
     });
     phase.applied = true;
     return { ids, journal: { ids } };
@@ -985,6 +992,13 @@ export async function createBeads(rt, actor, { beads = [], links = [] }) {
   }
   return {
     op_id: out.opId, ids: out.ids, cross_cell: touchedCells.size > 1,
+    cells: nodes.map((n, i) => {
+      const c = clusterOf[i];
+      const cluster = !c ? null : c.key
+        ? { bead_id: out.ids?.[c.key] ?? null, title: nodes[refs.get(c.key)].title }
+        : { bead_id: c.id, title: c.title };
+      return { ref: n.key, bead_id: out.ids?.[n.key] ?? null, cluster };
+    }),
     ...(!settled ? { note: 'The beads were created. Hive’s snapshot is still settling in the background; do not repeat this create call. Wait for a complete refresh before changing or launching this work.' } : {}),
   };
 }
@@ -1024,19 +1038,24 @@ function requireClusteredMove(rt, cell, beads, id, next, { steward, moved }) {
   }
 }
 
+function enclosingCluster(nodes, refs, n, beads, root) {
+  let cursor = n;
+  const seen = new Set();
+  while (cursor.parentKey && !seen.has(cursor.key)) {
+    seen.add(cursor.key);
+    cursor = nodes[refs.get(cursor.parentKey)];
+    if (cursor.kind === 'workstream') return { key: cursor.key };
+  }
+  if (cursor.parentKey) return null;
+  const id = clusterAt(beads, root, cursor.parentId);
+  return id ? { id } : null;
+}
+
 function requireClusteredNodes(rt, cell, nodes, refs, steward, beads = rt.snapshots.graph.beads) {
   const root = cell.rootBeadId;
   for (const [i, n] of nodes.entries()) {
     if (n.parentId && !insideHive(beads, root, n.parentId)) throw new HiveError(`Parent ${n.parentId} is no longer in hive ${cell.id}. Nothing was created; re-read hive_context and try again.`, 'conflict');
-    let cursor = n;
-    const seen = new Set();
-    let clustered = !needsCluster(n.kind);
-    while (!clustered && cursor.parentKey && !seen.has(cursor.key)) {
-      seen.add(cursor.key);
-      cursor = nodes[refs.get(cursor.parentKey)];
-      if (cursor.kind === 'workstream') clustered = true;
-    }
-    if (!clustered && !cursor.parentKey) clustered = Boolean(clusterAt(beads, root, cursor.parentId));
+    const clustered = !needsCluster(n.kind) || Boolean(enclosingCluster(nodes, refs, n, beads, root));
     if (!clustered) throw new HiveError(clusterRefusal(`beads[${i}] "${n.title}"`, candidatesFor(rt, cell, beads), { queen: steward }), 'refused');
     if (steward || !n.parentId) continue;
     const closed = closedClusterAt(beads, root, n.parentId);

@@ -63,8 +63,8 @@ export function clusterRefusal(subject, { shown, more }, { queen = true } = {}) 
   const lines = [
     `${subject} must sit inside a cluster (a cell of kind workstream). Only clusters may sit directly under the hive goal. Nothing was changed.`,
     queen
-      ? 'Name the cluster that shares its outcome as its parent (parent in hive_create_beads, parent_id in hive_update_bead), or create a cluster in the same call, for example:'
-      : 'Name the cluster that shares its outcome as its parent, create a new cluster for it in the same call, or ask the queen which cluster it belongs to. For example:',
+      ? 'Name the cluster for the repo or component that owns the behaviour as its parent (parent in hive_create_beads, parent_id in hive_update_bead), or create a cluster in the same call, for example:'
+      : 'Name the cluster for the repo or component that owns the behaviour as its parent, create a new cluster for it in the same call, or ask the queen which cluster it belongs to. For example:',
     EXAMPLE,
     'Filing under a closed cluster reopens it; only the queen or human can do that.',
   ];
