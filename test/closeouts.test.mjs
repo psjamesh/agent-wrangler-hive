@@ -7,6 +7,7 @@ import { HiveRuntime } from '../server/runtime.js';
 import { createWatchdog, collectWatchdog } from '../server/watchdog.js';
 import { syncCloseouts, queueCloseouts, resolveCloseout, closeoutContext } from '../server/closeouts.js';
 import { reconcileInactiveBindings } from '../server/tracking.js';
+import { bindSession } from '../server/ops.js';
 
 const MIN = 60000;
 const T0 = Date.parse('2026-11-12T10:00:00Z');
@@ -214,4 +215,76 @@ test('a kept session that has taken on open work is not raised at its review dat
   assert.ok(!f.flags().some(x => x.session_id === 'worker'));
   f.beads.follow.status = 'closed';
   assert.ok(f.flags().some(x => x.session_id === 'worker'));
+});
+
+test('a host archive refusal without an exception keeps the closeout and bindings', async t => {
+  const f = fixture(t);
+  finished(f);
+  f.beads.done.status = 'closed';
+  syncCloseouts(f.rt, f.host, f.now());
+  f.host.sessions.archive = async () => ({ archived: [], unclean: false, unpushed: [{ sessionId: 'rev', reason: 'unpushed commits' }] });
+  await assert.rejects(resolveCloseout(f.rt, f.host, f.queen, { session_id: 'rev' }), /Core refused to archive rev: it has unpushed work/);
+  const c = f.closeouts().find(x => x.sessionId === 'rev');
+  assert.equal(c.state, 'pending');
+  assert.equal(c.archive.state, 'refused');
+  assert.equal(f.rt.metadata.read().bindings.cell.find(b => b.id === 'b2').active, true);
+  syncCloseouts(f.rt, f.host, f.now());
+  assert.equal(f.closeouts().find(x => x.sessionId === 'rev').state, 'pending');
+});
+
+test('an answered request whose answer is undelivered is still owed work', async t => {
+  const f = fixture(t);
+  finished(f);
+  f.beads.done.status = 'closed';
+  syncCloseouts(f.rt, f.host, f.now());
+  f.rt.metadata.mutate(d => {
+    d.requests.hreq_000000000002 = { id: 'hreq_000000000002', state: 'answered', requesterSessionId: 'rev', cellId: 'cell', answer: { text: 'Do the follow-up' }, delivery: { state: 'failed' } };
+  });
+  await assert.rejects(resolveCloseout(f.rt, f.host, f.queen, { session_id: 'rev' }), /answer to its request hreq_000000000002 has not been delivered/);
+  f.rt.metadata.mutate(d => { d.requests.hreq_000000000002.delivery.state = 'delivered'; });
+  assert.equal((await resolveCloseout(f.rt, f.host, f.queen, { session_id: 'rev' })).archived, true);
+});
+
+test('a session waiting on a permission prompt or in any unsettled status is not free', async t => {
+  const f = fixture(t);
+  finished(f);
+  f.beads.done.status = 'closed';
+  syncCloseouts(f.rt, f.host, f.now());
+  Object.assign(f.sessions.rev, { status: 'needs-you', waitingReason: 'permission' });
+  f.advance(60 * MIN);
+  assert.ok(!f.flags().some(x => x.session_id === 'rev'));
+  await assert.rejects(resolveCloseout(f.rt, f.host, f.queen, { session_id: 'rev' }), /its status is needs-you; it is waiting \(permission\)/);
+  Object.assign(f.sessions.rev, { status: 'idle', waitingReason: 'api-error' });
+  assert.ok(f.flags().some(x => x.session_id === 'rev'));
+});
+
+test('a session being archived cannot be bound or claim work until the archive settles', async t => {
+  const f = fixture(t);
+  finished(f);
+  f.beads.done.status = 'closed';
+  f.bead('next');
+  syncCloseouts(f.rt, f.host, f.now());
+  f.rt.snapshots.refresh = async () => f.rt.snapshots.current;
+  const original = f.host.sessions.archive;
+  let refused;
+  f.host.sessions.archive = async (...args) => {
+    refused = await bindSession(f.rt, f.host, { ...f.queen, cells: [{ cell: f.queen.cell, role: 'queen' }] }, { session_id: 'helper', bead_id: 'next', role: 'helper' }).catch(err => err);
+    return original(...args);
+  };
+  await resolveCloseout(f.rt, f.host, f.queen, { session_id: 'helper' });
+  assert.match(refused?.message || '', /being archived by its closeout/);
+  assert.ok(!f.rt.metadata.read().bindings.cell.some(b => b.sessionId === 'helper' && b.beadId === 'next'));
+});
+
+test('a pending archive that never settles stops fencing and is marked uncertain', t => {
+  const f = fixture(t);
+  finished(f);
+  f.beads.done.status = 'closed';
+  syncCloseouts(f.rt, f.host, f.now());
+  f.rt.metadata.mutate(d => { for (const c of Object.values(d.closeouts)) if (c.sessionId === 'rev') c.archive = { state: 'pending', at: f.now(), by: 'aw:queen' }; });
+  f.advance(10 * MIN);
+  syncCloseouts(f.rt, f.host, f.now());
+  const c = f.closeouts().find(x => x.sessionId === 'rev');
+  assert.equal(c.state, 'pending');
+  assert.equal(c.archive.state, 'uncertain');
 });

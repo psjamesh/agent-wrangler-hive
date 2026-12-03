@@ -1,6 +1,7 @@
 import { HiveError, LIMITS, text, withLock } from './ops.js';
 import { requireQueen } from './access.js';
-import { RESERVED_LAUNCH_STATES } from './admission.js';
+import { ADMISSION_LOCK, RESERVED_LAUNCH_STATES } from './admission.js';
+import { ARCHIVE_FENCE_MS } from './archive-fence.js';
 import { OPEN_REVIEW_STATES } from './review-state.js';
 import { startingSession } from './tracking.js';
 import { actorFor, descendantIds } from './bead-model.js';
@@ -10,6 +11,10 @@ const OPEN = new Set(['pending', 'kept']);
 const DAY_MS = 86400000;
 const RETAIN_MS = 7 * DAY_MS;
 const MAX_KEEP_DAYS = 90;
+const SETTLED_STATUSES = new Set(['idle', 'exited', 'error', 'errored', 'snoozed']);
+const QUIET_WAITS = new Set(['api-error', 'api-error-blocking']);
+const undelivered = r => (r.state === 'answered' && r.delivery && r.delivery.state !== 'delivered')
+  || (r.state === 'resolved' && r.resolutionDelivery && r.resolutionDelivery.state !== 'delivered');
 const stamp = value => typeof value === 'number' && Number.isFinite(value) ? value : typeof value === 'string' ? Date.parse(value) || 0 : 0;
 
 export const openCloseouts = (doc, cellId) => Object.values(doc.closeouts || {}).filter(c => OPEN.has(c.state) && (!cellId || c.cellId === cellId));
@@ -28,10 +33,15 @@ export function obligations(rt, host, graph, sessionId, now = Date.now()) {
   for (const bead of Object.values(graph.beads)) if (bead.status !== 'closed' && bead.ownerSessionId === sessionId) out.push({ kind: 'work', text: `it holds open cell ${bead.id}` });
   for (const r of Object.values(doc.reviews || {})) if (OPEN_REVIEW_STATES.has(r.state) && r.reviewerSessionId === sessionId) out.push({ kind: 'work', text: `it owes a review verdict on ${r.workBeadId}` });
   for (const l of Object.values(doc.workerLaunches || {})) if (RESERVED_LAUNCH_STATES.has(l.state) && l.sessionId === sessionId) out.push({ kind: 'work', text: `its launch for ${l.beadId} is not settled` });
-  for (const r of Object.values(doc.requests || {})) if (r.state === 'open' && r.requesterSessionId === sessionId) out.push({ kind: 'work', text: `it awaits an answer to request ${r.id}` });
+  for (const r of Object.values(doc.requests || {})) {
+    if (r.requesterSessionId !== sessionId) continue;
+    if (r.state === 'open') out.push({ kind: 'work', text: `it awaits an answer to request ${r.id}` });
+    else if (undelivered(r)) out.push({ kind: 'work', text: `the answer to its request ${r.id} has not been delivered` });
+  }
   for (const w of Object.values(doc.ciWaits || {})) if (!w.acknowledgedAt && w.sessionId === sessionId) out.push({ kind: 'work', text: `it has an unacknowledged CI wait on ${w.beadId}` });
   if (startingSession(rt, sessionId, now)) out.push({ kind: 'busy', text: 'it is still starting' });
-  if (session && !session.dormant && session.status === 'working') out.push({ kind: 'busy', text: 'it is working now' });
+  if (session && !session.dormant && session.status && !SETTLED_STATUSES.has(session.status)) out.push({ kind: 'busy', text: session.status === 'working' ? 'it is working now' : `its status is ${session.status}` });
+  if (session?.waitingReason && !QUIET_WAITS.has(session.waitingReason)) out.push({ kind: 'busy', text: `it is waiting (${session.waitingReason})` });
   if (session?.hasBackgroundShell) out.push({ kind: 'shell', text: 'it runs a background shell, which may host a live environment' });
   return out;
 }
@@ -76,6 +86,8 @@ export function syncCloseouts(rt, host, now = Date.now(), forced = null) {
     wanted.delete(`${c.cellId}\n${c.sessionId}`);
     if (session?.archived && c.archive?.state === 'pending') {
       Object.assign(c, { state: 'archived', resolvedAt: now, resolvedBy: c.archive.by });
+    } else if (session && c.archive?.state === 'pending' && now - c.archive.at >= ARCHIVE_FENCE_MS) {
+      Object.assign(c.archive, { state: 'uncertain', error: 'The archive did not finish; check the session before trying again.' });
     } else if (!session || session.archived) {
       Object.assign(c, { state: 'ended', resolvedAt: now, resolvedBy: 'aw:hive-recovery', reason: session ? 'Session archived outside a closeout.' : 'Session no longer exists.' });
     } else if (want) {
@@ -159,17 +171,27 @@ async function archive(rt, host, { sessionId, who, reason, open }) {
   if (!session) throw new HiveError(`Session ${sessionId} no longer exists; Hive will end its closeout.`, 'conflict');
   const ids = open().map(c => c.id);
   if (!session.archived) {
-    const graph = await rt.beads.loadSnapshot({ all: true });
-    const owed = obligations(rt, host, graph, sessionId);
-    if (owed.length) throw new HiveError(`Session ${sessionId} was not archived: ${owed.map(o => o.text).join('; ')}. Wait until it is free, or keep it with a reason and review_at if it has a genuine open obligation.`, 'refused');
     const at = Date.now();
-    rt.metadata.mutate(d => { for (const id of ids) d.closeouts[id].archive = { state: 'pending', at, by: who }; });
+    await withLock(ADMISSION_LOCK, async () => {
+      const graph = await rt.beads.loadSnapshot({ all: true });
+      const owed = obligations(rt, host, graph, sessionId);
+      if (owed.length) throw new HiveError(`Session ${sessionId} was not archived: ${owed.map(o => o.text).join('; ')}. Wait until it is free, or keep it with a reason and review_at if it has a genuine open obligation.`, 'refused');
+      rt.metadata.mutate(d => { for (const id of ids) d.closeouts[id].archive = { state: 'pending', at, by: who }; });
+    });
+    const settle = (state, error) => rt.metadata.mutate(d => { for (const id of ids) if (d.closeouts[id]?.archive?.at === at) Object.assign(d.closeouts[id].archive, { state, error }); });
+    let result;
     try {
-      await host.sessions.archive(sessionId, { cascade: false });
+      result = await host.sessions.archive(sessionId, { cascade: false });
     } catch (err) {
       const error = String(err?.message || err).slice(0, 300);
-      rt.metadata.mutate(d => { for (const id of ids) if (d.closeouts[id]?.archive?.at === at) Object.assign(d.closeouts[id].archive, { state: 'failed', error }); });
-      throw new HiveError(`Archiving ${sessionId} failed (${error}). Its closeout stays open; check the session before trying again.`, 'failed');
+      settle('failed', error);
+      throw new HiveError(`Archiving ${sessionId} failed (${error}). Its closeout and bindings stay; check the session before trying again.`, 'failed');
+    }
+    const refusal = result?.unpushed?.length ? `it has unpushed work: ${JSON.stringify(result.unpushed).slice(0, 300)}`
+      : Array.isArray(result?.archived) && !result.archived.includes(sessionId) ? 'core did not archive it' : null;
+    if (refusal) {
+      settle('refused', refusal);
+      throw new HiveError(`Core refused to archive ${sessionId}: ${refusal}. Its closeout and bindings stay; push or discard that work, or keep the session with a reason and review_at.`, 'refused');
     }
   }
   const now = Date.now();

@@ -469,7 +469,7 @@ export const finishBeadTool = hiveTool({
 
 export const closeoutTool = hiveTool({
   name: 'hive_closeout_session',
-  description: 'Queen only: resolve the closeout of a session whose cells have closed (hive_context attention.closeouts). archive (the default) re-checks that the session is not bound to open work, holding a claim, owing a review, starting, working or running a background shell, then archives it without its children and ends its bindings. An archived session can be restored while its working folder survives. keep is only for a genuine open obligation, such as owed follow-up work or a live environment, and needs a reason and a review_at date; the closeout is raised again on that date. Never closes or accepts work.',
+  description: 'Queen only: resolve the closeout of a session whose cells have closed (hive_context attention.closeouts). archive (the default) re-checks that the session is not bound to open work, holding a claim, owing a review, awaiting a request answer or its delivery, holding an unacknowledged CI wait, starting, working, waiting on a prompt or running a background shell. While it archives, the session cannot be bound or claim work. It then archives the session without its children and ends its bindings; a refusal from core leaves the closeout and bindings in place. An archived session can be restored while its working folder survives. keep is only for a genuine open obligation, such as owed follow-up work or a live environment, and needs a reason and a review_at date; the closeout is raised again on that date. Never closes or accepts work.',
   inputSchema: ({ z }) => ({
     session_id: z.string().min(1).max(128),
     decision: z.enum(['archive', 'keep']).optional().describe('Defaults to archive.'),
