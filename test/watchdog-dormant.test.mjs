@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { HiveRuntime } from '../server/runtime.js';
 import { reconcileInactiveBindings, startingSession, LAUNCH_GRACE_MS } from '../server/tracking.js';
-import { archiveSuggestions, collectWatchdog, createWatchdog, waitDeadline } from '../server/watchdog.js';
+import { collectWatchdog, createWatchdog, waitDeadline } from '../server/watchdog.js';
 
 const MIN = 60000;
 const T0 = Date.parse('2026-11-12T10:00:00Z');
@@ -128,32 +128,6 @@ test('a first-install backlog is one digest with at most ten items and no repeat
   assert.match(f.sent[0].text, /dormant_claim: 25/); assert.match(f.sent[0].text, /overdue_wait: 25/);
   await f.watchdog.run(); f.advance(MIN); await f.watchdog.run();
   assert.equal(f.sent.length, 1);
-});
-
-test('digests suggest archiving idle sessions whose last bead is closed, once, and never wake on their own', async t => {
-  const f = fixture(t);
-  f.bead('done', { status: 'closed', closedAt: new Date(T0).toISOString() });
-  f.bead('live', { ownerSessionId: 'busy' });
-  f.sessions.finished = { status: 'idle', lastActivity: T0 };
-  f.sessions.busy = { status: 'working', lastActivity: T0 };
-  f.sessions.other = { status: 'idle', lastActivity: T0 };
-  f.rt.metadata.mutate(d => { d.bindings.cell = [
-    { id: 'b1', sessionId: 'finished', beadId: 'done', role: 'worker', active: true, at: T0 },
-    { id: 'b2', sessionId: 'busy', beadId: 'live', role: 'worker', active: true, at: T0 },
-    { id: 'b3', sessionId: 'other', beadId: 'live', role: 'worker', active: true, at: T0 },
-    { id: 'b4', sessionId: 'other', beadId: 'done', role: 'worker', active: false, at: T0 - 1 },
-  ]; });
-  const cell = () => f.rt.metadata.cell('cell');
-  f.advance(29 * MIN); assert.deepEqual(archiveSuggestions(f.rt, f.host, cell(), f.now()), []);
-  f.advance(MIN);
-  assert.deepEqual(archiveSuggestions(f.rt, f.host, cell(), f.now()).map(s => s.session_id), ['finished']);
-  await f.watchdog.run(); assert.equal(f.sent.length, 0);
-  f.bead('stuck', { status: 'deferred', updatedAt: new Date(T0 - 48 * 60 * MIN).toISOString(), waitingFor: 'x' });
-  await f.watchdog.run();
-  assert.equal(f.sent.length, 1); assert.match(f.sent[0].text, /consider archiving: finished \(done\)/);
-  f.beads.stuck.updatedAt = new Date(T0 - 72 * 60 * MIN).toISOString(); f.beads.stuck.waitingFor = 'y';
-  await f.watchdog.run();
-  assert.equal(f.sent.length, 2); assert.doesNotMatch(f.sent[1].text, /archiving/);
 });
 
 for (const dormant of [false, true]) {

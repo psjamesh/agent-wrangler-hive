@@ -16,6 +16,7 @@ import { GROUP_KINDS, descendantIds } from './bead-model.js';
 import { orphanIds } from './clusters.js';
 import { humanWaitText } from './human-wait.js';
 import { observedWorkerActivityIndex, workerActivityIndex, workerLastActivity, saveWorkerActivity } from './worker-activity.js';
+import { closeoutAttention, syncCloseouts } from './closeouts.js';
 
 export const WATCHDOG_DEFAULTS = Object.freeze({ workerMinutes: 30, idleMinutes: 30, reviewMinutes: 60, messageMinutes: 30, queenResponseMinutes: 30, waitHours: 24, deferredDays: 7, untrackedMinutes: 30, waitGraceMinutes: 30, humanWaitMinutes: 10, pickupHeldMinutes: 5, idleReadyMinutes: 15 });
 const DAY_MS = 86400000;
@@ -351,6 +352,13 @@ export function collectWatchdog(rt, host, cell, now = Date.now(), index = watchd
       `Approval is stale: ${stale.prs.map(pr => `${pr.url} ${pr.text}`).join('; ')}. Do not treat ${bead.id} as shippable; request an exact-head re-review.`,
       { bead_id: bead.id, session_id: bead.ownerSessionId || null, pr_url: stale.url, review_id: review?.id || null, approved_commit: stale.approved, head_sha: stale.head });
   }
+  for (const { closeout: c, dueAt, reminder, owed } of closeoutAttention(rt, host, cell, settings, now)) {
+    const shell = owed.some(o => o.kind === 'shell') ? ' It runs a background shell: check whether it hosts a live environment first.' : '';
+    const reason = c.state === 'kept'
+      ? `Kept session's review date has passed (kept because: ${c.keep.reason}). Archive it with hive_closeout_session, or keep it again with a reason and a new review_at.`
+      : `Session is free and its cell(s) ${c.beadIds.join(', ')} are closed. Close it out with hive_closeout_session: archive by default, or keep it with a reason and review_at for a genuine open obligation.${shell}`;
+    add('closeout_due', c.id, [c.state, dueAt, reminder], dueAt, reason, { session_id: c.sessionId, bead_ids: c.beadIds, closeout_id: c.id });
+  }
   for (const message of doc.conversation[cell.id] || []) {
     const since = stamp(message.at);
     if (awaitingQueen(message) && since && now - since >= settings.messageMinutes * 60000) {
@@ -435,41 +443,16 @@ export function syncWaitAnchors(rt) {
   if (edits.length) rt.metadata.mutate(d => { for (const [id, a] of edits) d.cells[id].waitAnchors = a; });
 }
 
-export function archiveSuggestions(rt, host, cell, now = Date.now()) {
-  if (!cell?.enabled || cell.snapshot) return [];
-  const beads = rt.snapshots.graph.beads;
-  const doc = rt.metadata.read();
-  const minutes = watchdogSettings(cell).untrackedMinutes * 60000;
-  const last = new Map();
-  for (const b of doc.bindings?.[cell.id] || []) {
-    if (!b.beadId || !b.sessionId || b.sessionId === cell.queenSessionId) continue;
-    if (!last.has(b.sessionId) || stamp(b.at) >= stamp(last.get(b.sessionId).at)) last.set(b.sessionId, b);
-  }
-  const holders = new Set(Object.values(beads).filter(b => b.status !== 'closed' && b.ownerSessionId).map(b => b.ownerSessionId));
-  const reviewers = new Set(Object.values(doc.reviews || {}).filter(r => OPEN_REVIEW_STATES.has(r.state)).map(r => r.reviewerSessionId));
-  const out = [];
-  for (const [sid, binding] of last) {
-    const session = host?.sessions?.get?.(sid);
-    const bead = beads[binding.beadId];
-    if (!session || session.archived || session.status !== 'idle' || session.hasBackgroundShell || !bead || bead.status !== 'closed') continue;
-    if (holders.has(sid) || reviewers.has(sid) || session.waitingReason) continue;
-    const since = Math.max(stamp(session.lastActivity), stamp(session.createdAt), stamp(session.relaunchedAt), stamp(bead.closedAt));
-    if (since && now - since >= minutes) out.push({ session_id: sid, last_bead_id: bead.id, idle_ms: now - since });
-  }
-  return out;
-}
-
 const MAX_DIGESTS_PER_PASS = 10;
 const DELIVERY_TIMEOUT_MS = 15000;
 
-function digestText(items, archive = []) {
+function digestText(items) {
   const counts = new Map();
   for (const { flag } of items) counts.set(flag.kind, (counts.get(flag.kind) || 0) + 1);
   const shown = [...items.filter(({ flag }) => flag.kind === 'blocked_status_migrated'), ...items.filter(({ flag }) => flag.kind !== 'blocked_status_migrated').slice(0, 10)];
   return [
     `[Hive] Watchdog attention: ${items.length} newly flagged item(s). ${[...counts].map(([kind, count]) => `${kind}: ${count}`).join(', ')}.`,
     ...shown.map(({ cellId, flag }) => `- Cell ${cellId}: ${flag.reason} ${flag.bead_id ? `Bead ${flag.bead_id}. ` : ''}${flag.session_id ? `Session ${flag.session_id}${flag.session_link ? ` [Open session](${flag.session_link})` : ''}. ` : ''}${flag.message_id ? `Message ${flag.message_id}. ` : ''}Age ${Math.floor(flag.age_ms / 60000)} minutes.`),
-    ...(archive.length ? [`Idle sessions whose last bead is closed; consider archiving: ${archive.slice(0, 10).map(a => `${a.session_id} (${a.last_bead_id})`).join(', ')}${archive.length > 10 ? ` and ${archive.length - 10} more` : ''}.`] : []),
     'Read hive_context attention.watchdog for the full list. Investigate and update the work or answer the message. Do not infer completion or restart a worker automatically.',
   ].join('\n');
 }
@@ -493,6 +476,7 @@ export function createWatchdog({ runtime: rt, host, now = Date.now, setTimer = s
     if (usable()) await resolveLinkWaits(rt, host, now());
     if (!active() || (!usable() && !monitoringProblem(rt))) return;
     if (usable()) reconcileInactiveBindings(rt, host, now());
+    if (usable()) syncCloseouts(rt, host, now());
     const index = watchdogIndex(rt, host);
     if (usable()) {
       saveWorkerActivity(rt, host, index.activity);
@@ -536,18 +520,7 @@ export function createWatchdog({ runtime: rt, host, now = Date.now, setTimer = s
       });
       if (!items.length) continue;
       const at = now();
-      const archive = [];
-      for (const cellId of new Set(items.map(i => i.cellId))) {
-        const cell = rt.metadata.cell(cellId);
-        const key = items.find(i => i.cellId === cellId).key;
-        if (usable()) for (const s of archiveSuggestions(rt, host, cell, at)) if (cell.archiveSuggested?.[s.session_id] !== key) archive.push({ ...s, cellId, key });
-      }
       rt.metadata.mutate(d => {
-        if (usable()) for (const cellId of new Set(items.map(i => i.cellId))) {
-          const current = new Set(archiveSuggestions(rt, host, rt.metadata.cell(cellId), at).map(x => x.session_id));
-          const kept = d.cells[cellId].archiveSuggested;
-          if (kept) for (const sid of Object.keys(kept)) if (!current.has(sid)) delete kept[sid];
-        }
         for (const { cellId, key, flag } of items) {
           d.cells[cellId].watchdogFlags[flag.id].noticed[key] = { state: 'sending', at };
           if (flag.kind === 'missing_helper_recovered') {
@@ -558,10 +531,9 @@ export function createWatchdog({ runtime: rt, host, now = Date.now, setTimer = s
           const event = d.cells[cellId].linkWaits?.[flag.bead_id]?.resolution;
           if (flag.kind === 'prerequisites_resolved' && event?.id === flag.resolution_id) event.notice = { state: 'sending', at };
         }
-        for (const { cellId, key, session_id } of archive) (d.cells[cellId].archiveSuggested ||= {})[session_id] = key;
       });
       attempts++;
-      const result = await boundedDeliver(queen, digestText(items, archive));
+      const result = await boundedDeliver(queen, digestText(items));
       if (!active()) return;
       rt.metadata.mutate(d => {
         for (const { cellId, key, flag } of items) {

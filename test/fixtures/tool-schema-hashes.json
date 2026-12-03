@@ -22,6 +22,7 @@
   "hive_release_bead": "74bce3c90b5d0b21d151632c8867f4a8f8bc5c6f632bb56ae1f204ac3f0c962a",
   "hive_bind_session": "93466afa3d3a3530f8e64a062e8b99762296b394a32920bbbe54cea79ffc90d1",
   "hive_finish_bead": "3cad0afb89c1f92b3d496e513f6414ed15375c589a7f3fe04b3dd45bd84c213e",
+  "hive_closeout_session": "7de1bd862d38ccd12d5324a884abd43a7205169d7e76fe33b6d4ebce28719966",
   "hive_delete_beads": "030f0ea188ce9aab76dc769836ad414f9f813ca84c2229bbe51864680c624821",
   "hive_publish": "95ca202d10c9473c4d921a37057a4f47a59e97bee4222a114b5878d48f83f958",
   "hive_acknowledge_input": "3460183df20c8212b501e38bb152a51ea7a8b6dad2a0d48a85abf26dff131c92",

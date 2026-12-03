@@ -1,0 +1,174 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { HiveRuntime } from '../server/runtime.js';
+import { createWatchdog, collectWatchdog } from '../server/watchdog.js';
+import { syncCloseouts, queueCloseouts, resolveCloseout, closeoutContext } from '../server/closeouts.js';
+import { reconcileInactiveBindings } from '../server/tracking.js';
+
+const MIN = 60000;
+const T0 = Date.parse('2026-11-12T10:00:00Z');
+
+function fixture(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hive-closeouts-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const rt = new HiveRuntime({ env: { AW_DATA_DIR: dir } });
+  let now = T0;
+  t.mock.timers.enable({ apis: ['Date'], now: T0 });
+  const sessions = { queen: { status: 'idle' }, worker: { status: 'idle', lastActivity: T0 }, rev: { status: 'idle', lastActivity: T0 }, helper: { status: 'idle', lastActivity: T0 } };
+  const sent = [], archived = [];
+  const host = {
+    stores: { hive: rt },
+    sessions: {
+      get: id => sessions[id],
+      archive: async (id, opts) => { if (host.failArchive) throw new Error('core refused'); archived.push({ id, opts }); sessions[id].archived = true; },
+    },
+    deliver: async (id, text) => { sent.push({ id, text }); return { mode: 'live' }; },
+  };
+  rt.metadata.lifetime.attach(rt, host);
+  const beads = { root: { id: 'root', status: 'open', kind: 'goal' }, ws: { id: 'ws', parentId: 'root', status: 'open', kind: 'workstream' } };
+  rt.snapshots = { current: { loadedAt: now, error: null, graph: { beads, edges: [] } }, get graph() { return this.current.graph; } };
+  rt.beads.status.state = 'ready';
+  rt.beads.loadSnapshot = async () => rt.snapshots.graph;
+  rt.metadata.mutate(d => { d.cells.cell = { id: 'cell', rootBeadId: 'root', enabled: true, queenSessionId: 'queen' }; });
+  const bead = (id, extra = {}) => (beads[id] = { id, parentId: 'ws', kind: 'work', status: 'in_progress', updatedAt: new Date(now).toISOString(), evidence: [], ...extra });
+  const bind = (id, sessionId, beadId, role) => rt.metadata.mutate(d => { (d.bindings.cell ||= []).push({ id, sessionId, beadId, role, active: true, at: now }); });
+  const queen = { sessionId: 'queen', role: 'queen', cell: rt.metadata.cell('cell') };
+  const advance = ms => { now += ms; t.mock.timers.setTime(now); rt.snapshots.current.loadedAt = now; };
+  const watchdog = createWatchdog({ runtime: rt, host, now: () => now });
+  const closeouts = () => Object.values(rt.metadata.read().closeouts);
+  const flags = () => collectWatchdog(rt, host, rt.metadata.cell('cell'), now).filter(f => f.kind === 'closeout_due');
+  return { rt, host, sessions, beads, sent, archived, bead, bind, queen, advance, watchdog, closeouts, flags, now: () => now };
+}
+
+function finished(f) {
+  f.bead('done', { ownerSessionId: 'worker' });
+  f.bind('b1', 'worker', 'done', 'worker');
+  f.bind('b2', 'rev', 'done', 'reviewer');
+  f.bind('b3', 'helper', 'done', 'investigator');
+  f.bind('b4', 'queen', 'done', 'coordinator');
+}
+
+test('finishing a cell queues one closeout per bound session, never the queen, before the snapshot catches up', t => {
+  const f = fixture(t);
+  finished(f);
+  queueCloseouts(f.rt, f.host, 'cell', ['done']);
+  assert.deepEqual(f.closeouts().map(c => [c.sessionId, c.beadIds, c.state]).sort(), [['helper', ['done'], 'pending'], ['rev', ['done'], 'pending'], ['worker', ['done'], 'pending']]);
+  syncCloseouts(f.rt, f.host, f.now());
+  assert.equal(f.closeouts().filter(c => c.state === 'pending').length, 3, 'a stale snapshot does not cancel a just-queued closeout');
+  f.beads.done.status = 'closed';
+  f.advance(MIN);
+  syncCloseouts(f.rt, f.host, f.now());
+  assert.equal(f.closeouts().length, 3);
+});
+
+test('a cell closed outside hive_finish_bead is queued by the watchdog pass', async t => {
+  const f = fixture(t);
+  finished(f);
+  f.beads.done.status = 'closed';
+  await f.watchdog.run();
+  assert.equal(f.closeouts().length, 3);
+  assert.equal(f.sent.length, 0);
+});
+
+test('a closeout becomes due only once the session is free, and raises its own digest that repeats until resolved', async t => {
+  const f = fixture(t);
+  finished(f);
+  f.bead('next', { ownerSessionId: 'rev' });
+  f.bind('b5', 'rev', 'next', 'worker');
+  f.sessions.helper.status = 'working';
+  f.beads.done.status = 'closed';
+  await f.watchdog.run();
+  f.advance(29 * MIN);
+  assert.deepEqual(f.flags(), []);
+  f.advance(MIN);
+  assert.deepEqual(f.flags().map(x => x.session_id), ['worker']);
+  await f.watchdog.run();
+  assert.equal(f.sent.length, 1);
+  assert.match(f.sent[0].text, /closeout_due: 1/);
+  assert.match(f.sent[0].text, /hive_closeout_session/);
+  await f.watchdog.run();
+  assert.equal(f.sent.length, 1);
+  f.advance(24 * 60 * MIN);
+  await f.watchdog.run();
+  assert.equal(f.sent.length, 2, 'an ignored closeout is raised again within the same queen generation');
+  assert.equal(f.flags().find(x => x.session_id === 'worker').since, T0 + 30 * MIN);
+  assert.ok(!f.flags().some(x => x.session_id === 'rev'), 'a session still on open work is not due');
+  assert.ok(!f.flags().some(x => x.session_id === 'helper'), 'a working session is not due');
+});
+
+test('archive re-checks obligations, archives without children and ends every binding', async t => {
+  const f = fixture(t);
+  finished(f);
+  f.bead('next');
+  f.bind('b5', 'worker', 'next', 'worker');
+  f.beads.done.status = 'closed';
+  syncCloseouts(f.rt, f.host, f.now());
+  await assert.rejects(resolveCloseout(f.rt, f.host, f.queen, { session_id: 'worker' }), /not archived: it is bound to open cell next/);
+  assert.deepEqual(f.archived, []);
+  f.beads.next.status = 'closed';
+  f.sessions.worker.hasBackgroundShell = true;
+  await assert.rejects(resolveCloseout(f.rt, f.host, f.queen, { session_id: 'worker' }), /background shell/);
+  delete f.sessions.worker.hasBackgroundShell;
+  f.sessions.worker.status = 'working';
+  await assert.rejects(resolveCloseout(f.rt, f.host, f.queen, { session_id: 'worker' }), /working now/);
+  f.sessions.worker.status = 'idle';
+  const out = await resolveCloseout(f.rt, f.host, f.queen, { session_id: 'worker' });
+  assert.equal(out.archived, true);
+  assert.deepEqual(f.archived, [{ id: 'worker', opts: { cascade: false } }]);
+  const bindings = f.rt.metadata.read().bindings.cell.filter(b => b.sessionId === 'worker');
+  assert.ok(bindings.every(b => !b.active && b.unboundBecause === 'Closed out'));
+  assert.equal(f.closeouts().find(c => c.sessionId === 'worker').state, 'archived');
+  reconcileInactiveBindings(f.rt, f.host, f.now());
+  syncCloseouts(f.rt, f.host, f.now());
+  assert.equal(f.closeouts().find(c => c.sessionId === 'worker').state, 'archived');
+  await assert.rejects(resolveCloseout(f.rt, f.host, f.queen, { session_id: 'worker' }), /no open closeout/);
+});
+
+test('only the queen resolves closeouts, and a failed archive leaves the closeout open', async t => {
+  const f = fixture(t);
+  finished(f);
+  f.beads.done.status = 'closed';
+  syncCloseouts(f.rt, f.host, f.now());
+  await assert.rejects(resolveCloseout(f.rt, f.host, { ...f.queen, sessionId: 'worker', role: 'worker' }, { session_id: 'rev' }), /queen/);
+  f.host.failArchive = true;
+  await assert.rejects(resolveCloseout(f.rt, f.host, f.queen, { session_id: 'rev' }), /failed \(core refused\)/);
+  const c = f.closeouts().find(x => x.sessionId === 'rev');
+  assert.equal(c.state, 'pending');
+  assert.equal(c.archive.state, 'failed');
+  assert.ok(f.rt.metadata.read().bindings.cell.find(b => b.id === 'b2').active);
+});
+
+test('keep needs a reason and review date, and is raised again once the date passes', async t => {
+  const f = fixture(t);
+  finished(f);
+  f.beads.done.status = 'closed';
+  syncCloseouts(f.rt, f.host, f.now());
+  await assert.rejects(resolveCloseout(f.rt, f.host, f.queen, { session_id: 'helper', decision: 'keep', review_at: '2026-11-20' }), /reason is required/);
+  await assert.rejects(resolveCloseout(f.rt, f.host, f.queen, { session_id: 'helper', decision: 'keep', reason: 'Hosts the demo server' }), /review_at is required/);
+  await assert.rejects(resolveCloseout(f.rt, f.host, f.queen, { session_id: 'helper', decision: 'keep', reason: 'x', review_at: '2026-11-01' }), /future/);
+  await assert.rejects(resolveCloseout(f.rt, f.host, f.queen, { session_id: 'helper', decision: 'keep', reason: 'x', review_at: '2027-06-01' }), /within 90 days/);
+  const out = await resolveCloseout(f.rt, f.host, f.queen, { session_id: 'helper', decision: 'keep', reason: 'Hosts the demo server', review_at: '2026-11-20' });
+  assert.equal(out.review_at, '2026-11-20T00:00:00.000Z');
+  f.advance(60 * MIN);
+  assert.ok(!f.flags().some(x => x.session_id === 'helper'));
+  assert.equal(closeoutContext(f.rt, f.host, f.rt.metadata.cell('cell')).find(c => c.session_id === 'helper').keep_reason, 'Hosts the demo server');
+  f.advance(8 * 24 * 60 * MIN);
+  const flag = f.flags().find(x => x.session_id === 'helper');
+  assert.match(flag.reason, /review date has passed \(kept because: Hosts the demo server\)/);
+});
+
+test('closeouts end when the session is archived elsewhere and cancel when the cell reopens', t => {
+  const f = fixture(t);
+  finished(f);
+  f.beads.done.status = 'closed';
+  syncCloseouts(f.rt, f.host, f.now());
+  f.sessions.rev.archived = true;
+  f.advance(MIN);
+  f.beads.done.status = 'open';
+  syncCloseouts(f.rt, f.host, f.now());
+  const state = Object.fromEntries(f.closeouts().map(c => [c.sessionId, c.state]));
+  assert.deepEqual(state, { worker: 'cancelled', rev: 'ended', helper: 'cancelled' });
+});
