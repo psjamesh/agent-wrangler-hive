@@ -3,7 +3,8 @@ import { missedInput } from './missed-input.js';
 import { reportCiWait } from './ci-waits.js';
 import { hasBlockingPrerequisite } from './human-wait.js';
 import { setPickup, pickupState } from './pickup.js';
-import { collectWatchdog, watchdogSettings, archiveSuggestions } from './watchdog.js';
+import { collectWatchdog, watchdogSettings } from './watchdog.js';
+import { closeoutContext, queueCloseouts, resolveCloseout } from './closeouts.js';
 import { reviewPolicy } from './review-policy.js';
 import { attachmentsFor, deriveActivity } from './bead-sessions.js';
 import { optionsSchema as buildOptionsSchema } from './request-options.js';
@@ -321,7 +322,7 @@ export async function buildContext(rt, host, actor, { include_closed = false, be
         operations_to_reconcile: ops_,
         operations_note: ops_.length ? 'Writes that did not finish cleanly. Hive checks the store for each one\'s requested final state and settles it on its own when that state is there. For the rest, find out what happened (the holder of an item finishes it; never repeat a write blindly or take over a claim), then the queen or a coordinator records it with hive_reconcile_operation. This is bookkeeping for the agents, not a question for the human.' : undefined,
         claims_held_by_inactive_sessions: stale.map((s) => ({ session_id: s.session_id, claims: s.claims, status: s.known ? (s.archived ? 'archived' : sleepingReason(s) || s.status) : 'unknown' })),
-        archive_suggestions: archiveSuggestions(rt, host, cell),
+        closeouts: closeoutContext(rt, host, cell),
         note: stale.length ? 'A session that stopped, went idle or was archived has not finished its work. Check its last state before releasing or reassigning a claim; never close a bead just because its session stopped.' : undefined,
       },
       schedules: schedulesForCell(rt, cell.id),
@@ -460,7 +461,22 @@ export const finishBeadTool = hiveTool({
     evidence: z.array(evidenceSchema).max(20).optional(),
     override_reason: z.string().trim().min(1).max(2000).optional().describe('Queen/coordinator only: explicit reason to bypass the done evidence guard; recorded on the cell.'),
   }),
-}, ({ rt, actor, args }) => ops.finishBead(rt, actor, args));
+}, async ({ rt, host, actor, args }) => {
+  const out = await ops.finishBead(rt, actor, args);
+  queueCloseouts(rt, host, actor.cell.id, [out.bead_id]);
+  return out;
+});
+
+export const closeoutTool = hiveTool({
+  name: 'hive_closeout_session',
+  description: 'Queen only: resolve the closeout of a session whose cells have closed (hive_context attention.closeouts). archive (the default) re-checks that the session is not bound to open work, holding a claim, owing a review, awaiting a request answer or its delivery, holding an unacknowledged CI wait, starting, working, waiting on a prompt or running a background shell. While it archives, the session cannot be bound or claim work. It then archives the session without its children and ends its bindings; a refusal from core leaves the closeout and bindings in place. An archived session can be restored while its working folder survives. keep is only for a genuine open obligation, such as owed follow-up work or a live environment, and needs a reason and a review_at date; the closeout is raised again on that date. Never closes or accepts work.',
+  inputSchema: ({ z }) => ({
+    session_id: z.string().min(1).max(128),
+    decision: z.enum(['archive', 'keep']).optional().describe('Defaults to archive.'),
+    reason: z.string().max(2000).optional().describe('Required for keep: the open obligation. Optional note for archive.'),
+    review_at: z.string().max(40).optional().describe('Required for keep: when to raise it again, e.g. 2026-12-31, within 90 days.'),
+  }),
+}, ({ rt, host, actor, args }) => resolveCloseout(rt, host, actor, args));
 
 
 export const publishTool = hiveTool({
@@ -646,4 +662,4 @@ export const pickupTool = hiveTool({
 }, ({ rt, host, actor, args }) => setPickup(rt, host, actor, args));
 
 export const workTools = [pickupTool,
-  routineTool, ...requestTools, handoffQueenTool, reportPrWaitTool, spawnWorkerTool, reconcileWorkerTool, requestReviewTool, reviewVerdictTool, cancelReviewTool, contextTool, readyTool, createBeadsTool, updateBeadTool, linkBeadsTool, claimBeadTool, releaseBeadTool, bindSessionTool, finishBeadTool, deleteBeadsTool, publishTool, acknowledgeInputTool, reconcileOperationTool, updateThreadTool];
+  routineTool, ...requestTools, handoffQueenTool, reportPrWaitTool, spawnWorkerTool, reconcileWorkerTool, requestReviewTool, reviewVerdictTool, cancelReviewTool, contextTool, readyTool, createBeadsTool, updateBeadTool, linkBeadsTool, claimBeadTool, releaseBeadTool, bindSessionTool, finishBeadTool, closeoutTool, deleteBeadsTool, publishTool, acknowledgeInputTool, reconcileOperationTool, updateThreadTool];

@@ -11,6 +11,7 @@ import { openReview } from './review-state.js';
 import { humanWaitText, hasOpenRequest, HUMAN_WAIT_WARNING } from './human-wait.js';
 import { ADMISSION_LOCK, checkAdmission, exportedGraph, capacity, RESERVED_LAUNCH_STATES } from './admission.js';
 import { newId } from './metadata-store.js';
+import { archiveFenced, fencedMessage } from './archive-fence.js';
 import { assertAllowedReviewer } from './review-policy.js';
 import { BeadsError } from './beads.js';
 import {
@@ -1245,6 +1246,7 @@ export async function claimBead(rt, actor, { bead_id }, { launchId = null, reval
     const res = await rt.beads.claim(id, who, (context) => {
       requireNonHelper(rt, actor, 'claim beads');
       context.pickupOperationId = opId;
+      if (archiveFenced(rt.metadata.read(), actor.sessionId)) throw new HiveError(fencedMessage(actor.sessionId), 'conflict');
       validate(context);
       if (launchId) {
         const launch = rt.metadata.read().workerLaunches[launchId];
@@ -1335,6 +1337,7 @@ export function bindIfMissing(rt, cellId, sessionId, beadId, role, by) {
   if (list.some((b) => b.active && b.sessionId === sessionId && b.beadId === beadId)) return;
   try {
     rt.metadata.mutate((d) => {
+      if (archiveFenced(d, sessionId)) return;
       const l = d.bindings[cellId] || (d.bindings[cellId] = []);
       l.push({ id: newId('bind'), sessionId, beadId, role, boundBy: by, at: Date.now(), active: true });
     });
@@ -1430,6 +1433,7 @@ async function bindSessionNow(rt, host, actor, { bead_id, session_id, role, unbi
     reviewId = newId('review');
   }
   rt.metadata.mutate((d) => {
+    if (archiveFenced(d, target)) throw new HiveError(fencedMessage(target), 'conflict');
     const list = d.bindings[cell.id] || (d.bindings[cell.id] = []);
     const existing = list.find((b) => b.active && b.sessionId === target && b.beadId === beadId);
     if (existing && !reviewId) {

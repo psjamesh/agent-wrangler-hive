@@ -50,6 +50,7 @@ function emptyDoc() {
     restoring: {},
     prLabels: {},
     ciWaits: {},
+    closeouts: {},
   };
 }
 

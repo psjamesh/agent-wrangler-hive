@@ -1721,8 +1721,9 @@ for (const launcher of ['builder', 'queen']) test(`${launcher} launches a bound 
   await f.rt.snapshots.refresh();
   const session = f.board.get(launch.sessionId);
   Object.assign(session, { status: 'idle', lastActivity: 1000 });
-  const { archiveSuggestions } = await import('../server/watchdog.js');
-  assert.ok(archiveSuggestions(f.rt, f.host, f.doc().cells.cell, Date.now()).some(s => s.session_id === launch.sessionId));
+  const { syncCloseouts } = await import('../server/closeouts.js');
+  syncCloseouts(f.rt, f.host);
+  assert.ok(Object.values(f.doc().closeouts).some(c => c.sessionId === launch.sessionId && c.state === 'pending' && c.beadIds.includes('a')));
   session.archived = true;
   reconcileInactiveBindings(f.rt, f.host);
   assert.ok(attachmentsFor(f.rt, f.host, 'a').some(a => a.session_id === launch.sessionId && a.role === 'helper' && !a.live && a.ended_at));

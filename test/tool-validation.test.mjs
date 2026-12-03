@@ -20,6 +20,7 @@ const valid = {
   hive_claim_bead: { bead_id: 'a' }, hive_release_bead: { bead_id: 'a', force: true, reason: 'Handoff' },
   hive_bind_session: { bead_id: 'a', role: 'worker' },
   hive_finish_bead: { bead_id: 'a', outcome: 'done', summary: 'Done', evidence: [{ label: 'Tests' }] },
+  hive_closeout_session: { session_id: 'worker', decision: 'keep', reason: 'Hosts the demo server', review_at: '2026-12-31' },
   hive_delete_beads: { bead_ids: ['a'], reason: 'Mistake' },
   hive_publish: { text: 'Result', attachments: [{ file: 'result.png', alt: 'Result' }] },
   hive_acknowledge_input: { message_ids: ['msg'] }, hive_reconcile_operation: { op_id: 'op' },
