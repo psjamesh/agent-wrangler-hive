@@ -5,7 +5,7 @@ import { prRepository } from './pr-labels.js';
 import { sessionReference } from './session-links.js';
 import { requestOptions, requireOptionsForChoices } from './request-options.js';
 import { adoptAttachments, removeAttachments, removeAttachmentBatch } from './attachments.js';
-import { pruneConversation, audienceConversationDoc, preserveRequestAudience, preservePublicSequence } from './conversation.js';
+import { pruneConversation, audienceConversationDoc, preserveRequestAudience, preservePublicSequence, holdRequestDiscussion } from './conversation.js';
 import { isHumanRequest, maySeeRequest } from './request-visibility.js';
 import { newId } from './metadata-store.js';
 import { participation, requireBeadAccess } from './access.js';
@@ -324,6 +324,7 @@ function moveRequest(d, x, to, by) {
   if (!m || (from.threadId === to.threadId && from.replyTo === to.replyTo)) return;
   const t = threads[to.threadId];
   if (t?.id !== to.threadId || (to.replyTo && !list.some(m => m.id === to.replyTo && m.threadId === to.threadId))) fail('The destination changed before forwarding. Read hive_context and retry.', 'conflict');
+  holdRequestDiscussion(d, x.cellId, x);
   preservePublicSequence(d, x.cellId, t);
   t.hasRequests = true;
   t.count = (t.count || 0) + 1; m.n = t.count;

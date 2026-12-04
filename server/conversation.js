@@ -401,6 +401,21 @@ export function preservePublicSequence(doc, cellId, topic) {
   topic.humanSequenceBase = publicSequenceBase(doc, cellId, topic);
 }
 
+// Discussion left behind when its request moves stays with the queen and the
+// requester, whatever audience the request later reaches.
+const PRIVATE_SCOPE = 'private:';
+const heldPrivate = (doc, scope, viewer) => viewer.role === 'queen' || (viewer.role !== 'human' && Boolean(viewer.sessionId) && doc.requests?.[scope.slice(PRIVATE_SCOPE.length)]?.requesterSessionId === viewer.sessionId);
+const scopeVisible = (doc, scope, viewer) => !scope || (typeof scope === 'string' && scope.startsWith(PRIVATE_SCOPE) ? heldPrivate(doc, scope, viewer) : maySeeRequest(doc.requests?.[scope], viewer));
+
+export function holdRequestDiscussion(d, cellId, request) {
+  const scopeOf = requestScopes(d, cellId);
+  const held = (d.conversation[cellId] || []).filter(m => m.id !== request.messageId && m.author !== 'human' && scopeOf(m) === request.id);
+  for (const m of held) m.requestScopeId = `${PRIVATE_SCOPE}${request.id}`;
+  const topic = threadRecords(d, cellId)[request.threadId];
+  if (held.length && topic?.requestId === request.id) topic.requestId = `${PRIVATE_SCOPE}${request.id}`;
+  for (const t of ownThreads(threadRecords(d, cellId))) if (t.titleScopeId === request.id) t.titleScopeId = 'unavailable';
+}
+
 export function audienceConversationDoc(doc, cellId, viewer = { role: 'human' }) {
   const requests = Object.fromEntries(Object.entries(doc.requests || {}).filter(([, r]) => r.cellId === cellId && maySeeRequest(r, viewer)));
   const raw = doc.conversation[cellId] || [];
@@ -412,7 +427,7 @@ export function audienceConversationDoc(doc, cellId, viewer = { role: 'human' })
   const scopeOf = requestScopes(doc, cellId);
   const list = raw.filter(m => {
     const scope = scopeOf(m);
-    return !hiddenTopics.has(m.threadId) && (!scope || maySeeRequest(doc.requests?.[scope], viewer));
+    return !hiddenTopics.has(m.threadId) && scopeVisible(doc, scope, viewer);
   }).map(m => ({ ...m, ...(m.requestId && requests[m.requestId] ? { text: viewer.role === 'human' ? requestDisplay(requests[m.requestId]).title : requests[m.requestId].title } : {}) }));
   const visibleIds = new Set(list.map(m => m.id));
   const numbers = new Map();
@@ -435,7 +450,7 @@ export function audienceConversationDoc(doc, cellId, viewer = { role: 'human' })
     const first = firstRequest.get(t.id);
     const mine = mineBy.get(t.id) || [];
     const titleRequest = doc.requests?.[t.titleScopeId];
-    const named = Object.hasOwn(t, 'titleScopeId') && (t.titleScopeId === null || (maySeeRequest(titleRequest, viewer) && titleRequest.contentRevision === t.titleScopeRevision));
+    const named = Object.hasOwn(t, 'titleScopeId') && (t.titleScopeId === null || (maySeeRequest(titleRequest, viewer) && titleRequest.threadId === t.id && titleRequest.contentRevision === t.titleScopeRevision));
     return [t.id, { ...t, ...(t.origin === 'request' && t.titleBy !== 'human' && !named ? { title: (first && (viewer.role === 'human' ? requestDisplay(first).title : first.title)) || t.publicRequestTitle || 'Request', titleBy: first?.requesterSessionId || 'hive' } : {}), count: publicSequenceBase(doc, cellId, t, firsts) + mine.length, earlierRemoved: Boolean(t.earlierRemoved), createdAt: t.origin === 'request' ? mine[0]?.at || first?.createdAt || 0 : t.createdAt, lastAt: mine.at(-1)?.at || first?.createdAt || 0, lastMessageId: mine.at(-1)?.id || null }];
   }));
   const revision = [Object.values(requests).map(r => [r.id, r.contentRevision, r.routeRevision]).sort(), Object.values(threads).map(t => [t.id, t.humanPruneRevision || 0]).sort()];

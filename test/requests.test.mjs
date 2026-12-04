@@ -1735,3 +1735,39 @@ test('a cell records its originating topic, lists it first for its worker and sh
   assert.equal(out.isError, undefined, out.content?.[0]?.text);
   assert.equal(f.conv.originTopic(f.rt.metadata.read(), 'cell', 'hive-child').thread_id, origin.threadId);
 });
+
+test('rerouting from a public topic keeps the queen-worker discussion private, including later replies and pruning', async t => {
+  const f = await destinationFixture(t);
+  const a = await f.conv.recordHumanInput(f.rt, { cellId: 'cell', text: 'Source subject' });
+  const b = await f.conv.recordHumanInput(f.rt, { cellId: 'cell', text: 'Destination subject' });
+  const r = await f.create(worker, { thread_id: a.threadId });
+  const secret = await f.publish(queen, { text: 'SECRET DISCUSSION BEFORE FORWARD', reply_to: r.messageId });
+  const human = () => JSON.stringify(f.conv.humanConversationDoc(f.rt.metadata.read(), 'cell').conversation.cell);
+  assert.doesNotMatch(human(), /SECRET DISCUSSION/);
+  const moved = await requests.forwardRequest(f.rt, f.host, queen, { request_id: r.id, ...rev(r), thread_id: b.threadId });
+  assert.doesNotMatch(human(), /SECRET DISCUSSION/);
+  await f.publish(queen, { text: 'SECRET FOLLOW-UP', reply_to: secret.message_id });
+  assert.doesNotMatch(human(), /SECRET/);
+  await assert.rejects(f.publish(queen, { text: 'Answer from private', reply_to: secret.message_id, answers: [a.id] }), /Private discussion/);
+  const seen = viewer => f.conv.audienceConversationDoc(f.rt.metadata.read(), 'cell', viewer).conversation.cell.map(m => m.text).join('\n');
+  assert.match(seen({ role: 'queen', sessionId: queen }), /SECRET DISCUSSION BEFORE FORWARD/);
+  assert.match(seen({ role: 'worker', sessionId: worker }), /SECRET DISCUSSION BEFORE FORWARD/);
+  assert.doesNotMatch(seen({ role: 'worker', sessionId: other }), /SECRET/);
+  await requests.humanAnswer(f.rt, f.host, { request_id: r.id, ...rev(moved), text: 'Yes', receipt: 'held' });
+  f.rt.metadata.mutate(d => { f.conv.preserveRequestAudience(d, d.requests[r.id]); delete d.requests[r.id]; });
+  assert.doesNotMatch(human(), /SECRET/);
+  assert.ok(f.humanThread(b.threadId).some(m => m.id === r.messageId));
+});
+
+test('a moved request no longer authorizes its old topic title', async t => {
+  const f = await destinationFixture(t);
+  const h = await f.conv.recordHumanInput(f.rt, { cellId: 'cell', text: 'Public destination' });
+  const r = await f.create(worker, { title: 'SECRET ORIGINAL TITLE', new_topic: { title: 'SECRET ORIGINAL TITLE', reason: 'Private' } });
+  const s = await f.create(worker, { thread_id: r.threadId, title: 'Other public decision' });
+  f.conv.updateThread(f.rt, f.actor, { thread_id: r.threadId, title: 'SECRET ORIGINAL TITLE' });
+  await requests.forwardRequest(f.rt, f.host, queen, { request_id: r.id, ...rev(r), thread_id: h.threadId, title: 'Public rewritten title' });
+  await requests.forwardRequest(f.rt, f.host, queen, { request_id: s.id, ...rev(s) });
+  const list = f.conv.threadList(f.rt, { cellId: 'cell' });
+  assert.doesNotMatch(JSON.stringify(list), /SECRET ORIGINAL TITLE/);
+  assert.equal(list.threads.find(t => t.id === r.threadId).title, 'Other public decision');
+});
