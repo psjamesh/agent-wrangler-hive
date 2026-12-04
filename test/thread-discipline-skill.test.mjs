@@ -23,3 +23,11 @@ test('worker skill carries the originating topic into requests', () => {
   assert.match(skill, /One subject per message/);
   assert.match(skill, /what single subject is this/);
 });
+
+test('skills explain that requests cannot title a new topic', () => {
+  for (const name of ['hive-queen', 'hive-worker']) {
+    const skill = read(name);
+    assert.match(skill, /`hive_request_input` takes no title, and with `bead_id` alone it joins that cell's only topic/);
+    assert.match(skill, /publish a short opener.*then raise the request with that topic's `thread_id`/);
+  }
+});
