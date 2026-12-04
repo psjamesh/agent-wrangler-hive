@@ -43,6 +43,8 @@ test('skills name explicit destinations, new_topic and the child-cell rule', () 
   assert.match(queen, /pass the right `thread_id` \(or `reply_to`\) to `hive_forward_request`, naming a topic or message the human can see/);
   assert.match(queen, /only while the request is still queen-stage, before its first forward/);
   assert.doesNotMatch(queen, /Before the human has ever seen/);
+  assert.match(queen, /destination is fixed and `hive_answer_request` no longer applies/);
+  assert.doesNotMatch(queen, /destination is fixed; answer with `hive_answer_request`/);
   assert.match(queen, /Hive refuses `answers` ids from other topics/);
   assert.match(queen, /its own `bead_id`; the topic keeps the parent's anchor/);
   assert.match(read('hive-worker'), /`origin_topic`/);
