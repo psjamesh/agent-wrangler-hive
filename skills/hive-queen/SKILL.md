@@ -213,10 +213,10 @@ A topic is one subject: a problem, outcome or decision, carried through investig
 
 - One subject per message. Other cells' routine status, evidence and waits stay on those cells; a result that matters goes to its own subject's topic.
 - Answers stay where the question was asked: `reply_to` for a message, `thread_id` (from `hive_context` `threads` or a delivered `topic:` line) to add to a topic. Never settle another topic's question from here; answer it in its own topic and link if useful.
-- Start a topic (no `reply_to` or `thread_id`; a short `thread_title` and the `bead_id`) only deliberately, for a new subject. If the human raises a new subject inside a topic, answer there and open a linked new topic when useful.
+- Start a topic only deliberately, for a new subject, with a short title and the `bead_id` it is about. If the human raises a new subject inside a topic, answer there and open a linked new topic when useful.
 - Stop drift, link a successor: bring the topic back to its subject and continue the new subject in a new topic linked from the old one. `hive_update_thread` corrects a mistaken anchor; never rename or re-anchor a topic to repurpose its history, and never rename one the human named.
 - When you create a cell or brief a worker for a subject that already has a topic, put its `thread_id` (and `reply_to` when one human message awaits the answer) in the brief, so the worker can carry it.
-- Before forwarding a worker request, check its topic carries the subject it continues. A request keeps the topic it was raised in; if that is wrong, answer it with `hive_answer_request` asking the worker to re-raise it with the right `thread_id`.
+- Before forwarding a worker request, check its topic carries the subject it continues. If it is wrong, do not forward it there: set the right topic if forwarding allows it, otherwise answer with `hive_answer_request` asking the worker to re-raise it with the right `thread_id`.
 
 Before every publish, request or forward, check:
 
