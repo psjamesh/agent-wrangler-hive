@@ -3,6 +3,7 @@ import { inboxRows, needsRows, mergeRows, inboxRow, inboxFilters, inboxTotals, s
 import { searchTerms, topicMatches } from './inbox-search.js';
 import { beadReferences } from './bead-references.js';
 import { requestCard, needsHuman } from './requests.js';
+import { beadLinkOptions } from './bead-links.js';
 import { requestDisplay } from './request-state.js';
 import { conversationEpoch } from './view-state.js';
 import { confirmHive } from './confirm-dialog.js';
@@ -175,9 +176,7 @@ function messageItem({ m, cell, beads, graph, api, ui, ctx, target, replyKey }) 
     target && !reaction ? h('div', { class: 'hive-quote' }, `↪ ${target.text.slice(0, 160)}`) : null,
     m.requestId ? requestCard(cell.requests?.[m.requestId], { cell, graph, api, ui, ctx }) : reaction ? h('a', { class: 'hive-reaction-reply', href: hiveLink(cell.id, m.threadId, m.replyTo), 'aria-label': `${reactionLabel} — view source message`, title: target?.text || 'View source message' }, reactionGlyph(reaction), reactionLabel) : markdown(api, m.text, {
       sessions: graph?.sessions || [],
-      beadIds: beneath({ beads }, cell.rootBeadId), cellId: cell.id,
-      onHighlight: (id, source) => ctx.beadReference?.highlight?.(id, source),
-      onOpen: id => { ui.setPane('details', { render: false }); ui.selectBead(id); },
+      ...beadLinkOptions({ hive: { cells: graph?.hive?.cells, beads }, graph, cell, ui, ctx }),
     }),
     !m.requestId && m.sessionLink ? h('p', { class: 'hive-session-links' }, sessionReference(graph, m.sessionLink)) : null,
     !m.requestId ? messageImages(m, cell, ui, ctx) : null,

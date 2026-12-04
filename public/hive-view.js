@@ -339,6 +339,9 @@ function overviewMap(ctx, shown, { retiredCount, showRetired } = {}) {
       const beads = Object.values(latest.hive.beads).filter(b => b.id === c.rootBeadId || belongsTo(latest.hive.beads, b, c.rootBeadId));
       return rankBeads(beads, query).length || cellName(latest.graph, c).toLowerCase().includes(query.trim().toLowerCase());
     }).map(c => ({ id: c.id, field: 'title' }));
+  }, exactMatch: (latest, id) => {
+    const bead = latest.hive.beads[id];
+    return bead ? cells.find(c => c.rootBeadId === id || belongsTo(latest.hive.beads, bead, c.rootBeadId))?.id || null : null;
   } });
   return h('section', { class: 'hive-stage', 'aria-label': 'Hives' }, map.el);
 }
@@ -660,7 +663,7 @@ function cellMap(ctx, cell, related = null, previous = null) {
   };
   map.el.hiveConnectRelated = connectRelated;
   connectRelated(related);
-  if (ctx.beadReference) ctx.beadReference.highlight = map.highlightReference;
+  if (ctx.beadReference) Object.assign(ctx.beadReference, { highlight: map.highlightReference, reveal: map.el.hiveRevealTile });
   return h('section', { class: 'hive-stage', 'aria-label': 'Work map' }, map.el);
 }
 

@@ -18,7 +18,7 @@ import { prSummary, pullRequestsSection } from './pr-view.js';
 import { h, syncChildren, markdown, safeHref, relativeTime } from './dom.js';
 import { hexPath, primaryMark, fitLines } from './hex-grid.js';
 import {
-  sessionLabel, statusDot, STATUS_TEXT, childrenMap, agentSummary, capturedAgentSummary, cellBeadIds, waitingOn, workCounts, countsSentence, closedLabel, isDone, displayStatus, recordedWait,
+  sessionLabel, statusDot, STATUS_TEXT, childrenMap, agentSummary, capturedAgentSummary, cellBeadIds, waitingOn, workCounts, countsSentence, closedLabel, isDone, displayStatus, recordedWait, STATUS_LABEL,
 } from './model.js';
 import { renderConversation } from './conversation.js';
 import { workstreamClasses } from './cell-layout.js';
@@ -77,7 +77,6 @@ export function markWords(kind, bead) {
   return MARK_WORDS[kind] || '';
 }
 const kindLabel = kind => kind === 'workstream' ? 'Cluster' : kind;
-const STATUS_LABEL = { in_review: 'In review', open: 'Open', in_progress: 'In progress', deferred: 'Deferred', closed: 'Closed' };
 
 function sessionButton(ctx, sessionId, suffix = '') {
   const { graph, ui } = ctx;
@@ -173,8 +172,24 @@ export function beadTile(ctx, bead, tile, kids) {
     menu,
     classes: `hive-bead hive-status-${displayStatus(bead)}${isDone(bead) ? ' hive-done' : ''}${isHead ? ' is-head' : ''}${isHead && colour != null ? ` has-ws ${colour}${bead.parentId === layout.rootId ? ' is-top' : ''}` : ''} hive-kind-${bead.kind}`,
     ariaLabel: `${isHead ? 'Cluster ' : bead.kind === 'external' ? 'External prerequisite ' : ''}${bead.title}. ${groupName ? `In ${groupName}. ` : ''}${kind ? `${attention || (kind === 'waiting' && designWait ? 'Waiting on design' : markWords(kind, bead))}. ` : ''}${prWaiting.length && kind !== 'pr' ? 'PR needs review or merge. ' : ''}${detail}${prs ? ` ${prs}.` : ''}${owner ? ` Claimed by ${sessionLabel(graph, owner)}.` : ''} Enter ${waiting.length ? 'opens the waiting-for-you dialog' : 'shows its details'}; Shift and an arrow key moves ${isHead ? 'this cluster and its descendants' : 'it'}.${menu ? ' Shift+F10 shows its actions.' : ''}`,
-    title: `${bead.title}${externalWait ? '\nWaiting on something outside this hive' : ''}${groupName ? `\nIn ${groupName}` : ''}${marks.length ? `\n${marks.map(m => m.title).join('\n')}` : ''}\n${isHead ? `Cluster: ${countText}; ${own}` : `${bead.kind === 'external' ? 'External prerequisite' : kindLabel(bead.kind)}, ${own}`}\n${agentText}${prs ? `\n${prs}` : ''}${waitReasons.length ? `\nWaiting: ${waitReasons.join('; ')}` : ''}`,
+    title: `${bead.title}${externalWait ? '\nWaiting on something outside this hive' : ''}${groupName ? `\nIn ${groupName}` : ''}${marks.length ? `\n${marks.map(m => m.title).join('\n')}` : ''}\n${isHead ? `Cluster: ${countText}; ${own}` : `${bead.kind === 'external' ? 'External prerequisite' : kindLabel(bead.kind)}, ${own}`}\n${agentText}${prs ? `\n${prs}` : ''}${waitReasons.length ? `\nWaiting: ${waitReasons.join('; ')}` : ''}\n${bead.id}`,
   };
+}
+
+function copyIdButton(ctx, id) {
+  const button = h('button', {
+    type: 'button', class: 'hive-link-btn hive-copy-id', 'data-focus-key': `copy-id:${id}`, title: `Copy ${id}`, 'aria-label': `Copy cell ID ${id}`,
+    onclick: async () => {
+      try {
+        await navigator.clipboard.writeText(id);
+        button.textContent = 'Copied';
+        setTimeout(() => { button.textContent = 'Copy'; }, 1500);
+      } catch {
+        ctx.notice?.('Could not copy the cell ID. Select it and copy it instead.', { severity: 'error' });
+      }
+    },
+  }, 'Copy');
+  return button;
 }
 
 export function relationsFor(hive, ids, hidden = new Set()) {
@@ -288,7 +303,7 @@ function beadDetails(ctx, cell) {
     h('p', { class: 'hive-meta' },
       h('span', { class: `hive-status-pill hive-status-${displayStatus(bead)}` }, STATUS_LABEL[displayStatus(bead)] || bead.status),
       h('span', {}, kindLabel(bead.kind)),
-      h('code', {}, bead.id),
+      h('span', { class: 'hive-bead-id' }, h('code', {}, bead.id), copyIdButton(ctx, bead.id)),
       bead.updatedAt ? h('span', {}, `updated ${relativeTime(bead.updatedAt)}`) : null,
       inCell ? null : h('span', {}, 'in another hive')),
     bead.status === 'closed' ? h('p', {}, h('strong', {}, `Closed${bead.outcome ? ` as ${bead.outcome}` : ''}`), bead.closeReason ? ` — ${bead.closeReason}` : '') : null,

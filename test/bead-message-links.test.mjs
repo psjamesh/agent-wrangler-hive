@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { markdown } from '../public/dom.js';
+import { markdown, linkBeads } from '../public/dom.js';
 import client, { createUi } from '../public/client.js';
 import { renderConversation } from '../public/conversation.js';
 import { renderHexMap } from '../public/hex-grid.js';
@@ -32,16 +32,44 @@ function dom(t) {
   t.after(() => Object.assign(globalThis, old));
 }
 
-test('message markdown links known cell beads across formatting but leaves code, existing links and unknown ids alone', t => {
+test('message markdown links known cell beads across formatting and code but leaves existing links and unknown ids alone', t => {
   dom(t);
   const text = 'hive-one, hive-unknown; xhive-one hive-one_extra hive-one.txt';
   const el = markdown({ ui: { markdownPreview: () => `<p>${text} <strong>hive-two</strong> <code>hive-one</code></p><pre><code>hive-two</code></pre><a href="https://example.com">hive-one</a>` } }, '', {
     beadIds: new Set(['hive-one', 'hive-two']), cellId: 'cell-one',
   });
-  assert.deepEqual(el.querySelectorAll('a').map(a => a.textContent), ['hive-one', 'hive-two', 'hive-one']);
+  assert.deepEqual(el.querySelectorAll('a').map(a => a.textContent), ['hive-one', 'hive-two', 'hive-one', 'hive-two', 'hive-one']);
   assert.equal(el.querySelectorAll('a')[0].getAttribute('href'), '#view=ext:hive:overview&hive=cell-one&bead=hive-one&pane=details');
-  assert.equal(el.querySelectorAll('code').map(n => n.textContent).join(','), 'hive-one,hive-two');
+  assert.deepEqual(el.querySelectorAll('code').map(n => n.querySelectorAll('a').length), [1, 1]);
   assert.equal(el.querySelectorAll('a').at(-1).getAttribute('href'), 'https://example.com');
+});
+
+test('described references show title and status, link other hives without opening locally, and stay plain when unknown', t => {
+  dom(t);
+  const opened = [];
+  const describe = id => ({ 'hive-one': { cellId: 'cell-one', title: 'One · Open' }, 'hive-far': { cellId: 'cell-two', title: 'Far · Done · in Other hive' } })[id] || null;
+  const el = markdown({}, 'hive-one hive-far hive-gone', { beadIds: new Set(['hive-one']), cellId: 'cell-one', describe, onOpen: id => opened.push(id) });
+  const [one, far] = el.querySelectorAll('a');
+  assert.deepEqual(el.querySelectorAll('a').map(a => a.textContent), ['hive-one', 'hive-far']);
+  assert.equal(one.getAttribute('title'), 'One · Open');
+  assert.equal(far.getAttribute('title'), 'Far · Done · in Other hive');
+  assert.equal(far.getAttribute('href'), '#view=ext:hive:overview&hive=cell-two&bead=hive-far&pane=details');
+  far.fire('click'); one.fire('click');
+  assert.deepEqual(opened, ['hive-one']);
+});
+
+test('inert references are hover spans for text inside controls', t => {
+  dom(t);
+  const highlights = [];
+  const label = document.createElement('span');
+  label.append(document.createTextNode('Ship hive-one first'));
+  linkBeads(label, { beadIds: new Set(['hive-one']), cellId: 'c', inert: true, describe: () => ({ cellId: 'c', title: 'One · Open' }), onHighlight: (...args) => highlights.push(args) });
+  assert.equal(label.querySelectorAll('a').length, 0);
+  const span = label.querySelectorAll('span')[0];
+  assert.equal(span.textContent, 'hive-one');
+  assert.equal(span.getAttribute('title'), 'One · Open');
+  span.fire('pointerenter');
+  assert.deepEqual(highlights, [['hive-one', 'pointer']]);
 });
 
 test('plain messages linkify safely and pointer, focus and click call the bead actions', t => {

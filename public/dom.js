@@ -68,7 +68,7 @@ export function markdown(api, text, references = null) {
     a.target = '_blank';
     a.rel = 'noopener noreferrer';
   }
-  if (references?.beadIds) linkBeads(el, references);
+  if (references?.beadIds || references?.describe) linkBeads(el, references);
   return el;
 }
 
@@ -91,7 +91,7 @@ function linkBareSessions(el) {
   walk(el);
 }
 
-function linkBeads(el, { beadIds, cellId, onHighlight, onOpen }) {
+export function linkBeads(el, { beadIds, cellId, describe, onHighlight, onOpen, inert = false }) {
   const blocks = new Set(['DIV', 'P', 'BR', 'HR', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'BLOCKQUOTE', 'PRE', 'UL', 'OL', 'LI', 'TABLE', 'THEAD', 'TBODY', 'TR', 'TH', 'TD']);
   const segments = [];
   let text = '';
@@ -103,7 +103,7 @@ function linkBeads(el, { beadIds, cellId, onHighlight, onOpen }) {
     }
     const tag = node.tagName?.toUpperCase();
     if (blocks.has(tag)) text += '\n';
-    for (const child of node.childNodes || []) read(child, linkable && !['A', 'CODE', 'PRE'].includes(tag));
+    for (const child of node.childNodes || []) read(child, linkable && tag !== 'A');
     if (blocks.has(tag)) text += '\n';
   };
   read(el);
@@ -112,31 +112,46 @@ function linkBeads(el, { beadIds, cellId, onHighlight, onOpen }) {
   let index = 0;
   for (const match of beadReferenceMatches(text)) {
     const id = match[0];
-    if (!beadIds.has(id) || urls.some(url => match.index >= url.index && match.index < url.index + url[0].length)) continue;
+    const about = describe?.(id) || null;
+    const home = beadIds?.has(id) ? cellId : about?.cellId;
+    if (!home || urls.some(url => match.index >= url.index && match.index < url.index + url[0].length)) continue;
     while (segments[index] && segments[index].end <= match.index) index += 1;
     const segment = segments[index];
     if (!segment?.linkable || match.index < segment.start || match.index + id.length > segment.end) continue;
     if (!replacements.has(segment)) replacements.set(segment, []);
-    replacements.get(segment).push({ id, offset: match.index - segment.start });
+    replacements.get(segment).push({ id, offset: match.index - segment.start, home, title: about?.title || null });
   }
   for (const [{ node }, matches] of replacements) {
     const parts = [];
     let from = 0;
-    for (const { id, offset } of matches) {
-      parts.push(document.createTextNode(node.data.slice(from, offset)), h('a', {
-        href: hiveLink(cellId, null, null, { beadId: id, pane: 'details' }),
-        class: 'hive-bead-reference',
+    for (const { id, offset, home, title } of matches) {
+      const local = home === cellId;
+      const highlight = local ? {
         onpointerenter: () => onHighlight?.(id, 'pointer'),
         onpointerleave: () => onHighlight?.(null, 'pointer'),
-        onfocus: () => onHighlight?.(id, 'focus'),
-        onblur: () => onHighlight?.(null, 'focus'),
-        onfocusin: e => e.stopPropagation(),
-        onclick: e => { e.preventDefault(); e.stopPropagation(); onOpen?.(id); },
-      }, id));
+      } : {};
+      parts.push(document.createTextNode(node.data.slice(from, offset)), inert
+        ? h('span', { class: 'hive-bead-reference', title, ...highlight }, id)
+        : h('a', {
+          href: hiveLink(home, null, null, { beadId: id, pane: 'details' }),
+          class: 'hive-bead-reference',
+          title,
+          ...highlight,
+          onfocus: local ? () => onHighlight?.(id, 'focus') : null,
+          onblur: local ? () => onHighlight?.(null, 'focus') : null,
+          onfocusin: e => e.stopPropagation(),
+          onclick: e => {
+            e.stopPropagation();
+            if (!local) return;
+            e.preventDefault();
+            onOpen?.(id);
+          },
+        }, id));
       from = offset + id.length;
     }
     node.replaceWith(...parts, document.createTextNode(node.data.slice(from)));
   }
+  return el;
 }
 
 export function safeHref(url) {

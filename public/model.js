@@ -191,6 +191,13 @@ export function closedLabel(bead) {
   return bead.outcome ? `Closed, ${bead.outcome}` : 'Closed';
 }
 
+export const STATUS_LABEL = { in_review: 'In review', open: 'Open', in_progress: 'In progress', deferred: 'Deferred', closed: 'Closed' };
+
+export function statusText(bead) {
+  const status = displayStatus(bead);
+  return status === 'closed' ? closedLabel(bead) : (STATUS_LABEL[status] || status);
+}
+
 export function eligibleHandoverSources(hive, taskId) {
   return (hive.handoverSources || []).filter(s => !taskId || s.taskId === taskId);
 }
