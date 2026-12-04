@@ -323,6 +323,7 @@ function moveRequest(d, x, to, by) {
   const from = { threadId: x.threadId, replyTo: x.replyTo || null };
   if (!m || (from.threadId === to.threadId && from.replyTo === to.replyTo)) return;
   const t = threads[to.threadId];
+  if (t?.id !== to.threadId || (to.replyTo && !list.some(m => m.id === to.replyTo && m.threadId === to.threadId))) fail('The destination changed before forwarding. Read hive_context and retry.', 'conflict');
   preservePublicSequence(d, x.cellId, t);
   t.hasRequests = true;
   t.count = (t.count || 0) + 1; m.n = t.count;
