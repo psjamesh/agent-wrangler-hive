@@ -13,6 +13,7 @@ import { isSessionId } from './bead-model.js';
 import { HiveError } from './ops.js';
 import { safeDeliver } from './sessions.js';
 import { hiveLink } from '../public/deep-links.js';
+import { candidateTopics, destinationMode, missingDestination, newTopicArg, originThreadFor, requireSingleDestination, sessionBeadIds } from './destinations.js';
 export { needsHuman } from '../public/request-state.js';
 
 export const OPEN_PER_SESSION = 20;
@@ -162,6 +163,8 @@ export async function createRequest(rt, host, id, args) {
   if (replyTo && !target) fail('Unknown or unavailable message in this hive.');
   if (target && args.thread_id && args.thread_id !== target.threadId) fail('reply_to belongs to another topic; thread_id must match its topic.');
   const threadId = target?.threadId || args.thread_id;
+  const newTopic = newTopicArg(args.new_topic);
+  requireSingleDestination({ replyTo, threadId: args.thread_id, newTopic });
   let topic = threadId ? topics[threadId] : null;
   if (threadId && (!topic || topic.id !== threadId || !/^thr_[0-9a-f]{12}$/.test(threadId))) fail('Unknown topic in this hive.');
   const sessionLink = sessionReference(host, args) || old?.sessionLink;
@@ -172,7 +175,7 @@ export async function createRequest(rt, host, id, args) {
       const retained = (old.attachments || []).map(a => ({ file: a.file, alt: a.alt }));
       if (JSON.stringify(submitted) !== JSON.stringify(retained)) fail('Dedupe updates retain their images. Use a new request to change attachments.');
     }
-    if ((args.bead_id && args.bead_id !== old.beadId) || (threadId && threadId !== old.threadId) || (replyTo && replyTo !== old.replyTo)) fail('A dedupe update cannot move request context.');
+    if ((args.bead_id && args.bead_id !== old.beadId) || (threadId && threadId !== old.threadId) || (replyTo && replyTo !== old.replyTo) || newTopic) fail('A dedupe update cannot move request context.');
     const nextKind = args.kind || old.kind;
     const expiresAt = args.expires_at === undefined ? old.expiresAt : args.expires_at;
     if (expiresAt && (!Number.isSafeInteger(expiresAt) || expiresAt <= Date.now())) fail('expires_at must be a future timestamp in milliseconds.');
@@ -196,11 +199,14 @@ export async function createRequest(rt, host, id, args) {
     if (access.cell.id !== actor.cell.id) fail('The cell belongs to another hive.');
     bead = access.bead;
   }
-  if (bead && !threadId && !replyTo) {
-    const matching = Object.values(topics).filter(t => t.beadId === bead.id);
+  let destinationWarning = null;
+  if (!threadId && !replyTo && !newTopic) {
+    const doc = rt.metadata.read(), beadIds = [bead?.id, ...sessionBeadIds(doc, actor.cell.id, id)].filter(Boolean);
+    const candidates = candidateTopics(visible, actor.cell.id, { beads: rt.snapshots?.graph?.beads, beadIds, originThreadId: originThreadFor(doc, actor.cell.id, beadIds) });
+    const matching = bead ? Object.values(topics).filter(t => t.beadId === bead.id) : [];
+    destinationWarning = missingDestination(destinationMode(actor.cell), candidates, { started: matching.length === 1 ? `Hive used the only topic anchored to ${bead.id} this time.` : 'Hive started a new topic this time.' });
     if (matching.length === 1) topic = matching[0];
   }
-  if (bead && topic?.beadId && topic.beadId !== bead.id) fail('Topic and cell context disagree.');
   const at = Date.now(), rid = newId('hreq'), mid = newId('msg'), tid = topic?.id || newId('thr');
   const kept = args.attachments === undefined ? [] : await adoptAttachments(rt, actor.cell.id, mid, args.attachments, { sessionId: actor.sessionId });
   let r, removed = [];
@@ -226,7 +232,7 @@ export async function createRequest(rt, host, id, args) {
     rt.metadata.mutate(d => {
       d.requests[rid] = r;
       d.threads[r.cellId] ||= {};
-      const t = topic ? d.threads[r.cellId][tid] : (d.threads[r.cellId][tid] = { id: tid, cellId: r.cellId, title, titleBy: id, beadId: r.beadId, createdAt: at, createdBy: id, count: 0, origin: 'request', requestId: rid });
+      const t = topic ? d.threads[r.cellId][tid] : (d.threads[r.cellId][tid] = { id: tid, cellId: r.cellId, title: newTopic?.title || title, titleBy: id, beadId: r.beadId, createdAt: at, createdBy: id, count: 0, origin: 'request', requestId: rid, ...(newTopic ? { reason: newTopic.reason } : {}) });
       preservePublicSequence(d, r.cellId, t);
       t.hasRequests = true;
       t.count++; t.lastAt = at; t.lastMessageId = mid;
@@ -256,7 +262,7 @@ export async function createRequest(rt, host, id, args) {
   ready(rt);
   if (r.audience === 'queen') await notifyQueen(rt, host, rid);
   await reconcileRequestSubjects(rt, host);
-  return present(rt.metadata.read().requests?.[rid] || r);
+  return { ...present(rt.metadata.read().requests?.[rid] || r), ...(destinationWarning ? { destination_warning: destinationWarning } : {}) };
 }
 async function send(rt, host, id, field, target, body) {
   if (!deliveries.has(runtimeKey(rt))) deliveries.set(runtimeKey(rt), new Set());
@@ -298,17 +304,53 @@ function queenRequest(rt, host, callerId, args, allowRewriteRefresh = false) {
   expected(r, args);
   return r;
 }
+function forwardDestination(rt, r, args) {
+  const replyTo = bounded(args.reply_to, 'reply_to', 80) || null;
+  const threadArg = bounded(args.thread_id, 'thread_id', 80) || null;
+  if (!replyTo && !threadArg) return null;
+  if (r.audience !== 'queen' || r.forwarded) fail('A request keeps its destination once the human has seen it.', 'conflict');
+  const doc = rt.metadata.read(), visible = audienceConversationDoc(doc, r.cellId);
+  const target = replyTo ? visible.conversation[r.cellId]?.find(m => m.id === replyTo) : null;
+  if (replyTo && !target) fail('The destination message is unknown or not visible to the human.');
+  if (target && threadArg && threadArg !== target.threadId) fail('reply_to belongs to another topic; thread_id must match its topic.');
+  const threadId = target?.threadId || threadArg;
+  if (!/^thr_[0-9a-f]{12}$/.test(threadId) || visible.threads[r.cellId]?.[threadId]?.id !== threadId) fail('The destination topic is unknown or not visible to the human.');
+  return { threadId, replyTo };
+}
+function moveRequest(d, x, to, by) {
+  const list = d.conversation[x.cellId] || [], threads = d.threads[x.cellId] || {};
+  const m = list.find(m => m.id === x.messageId);
+  const from = { threadId: x.threadId, replyTo: x.replyTo || null };
+  if (!m || (from.threadId === to.threadId && from.replyTo === to.replyTo)) return;
+  const t = threads[to.threadId];
+  preservePublicSequence(d, x.cellId, t);
+  t.hasRequests = true;
+  t.count = (t.count || 0) + 1; m.n = t.count;
+  if (!t.lastMessageId || m.at >= (t.lastAt || 0)) { t.lastAt = m.at; t.lastMessageId = m.id; }
+  m.threadId = to.threadId; x.threadId = to.threadId;
+  if (to.replyTo) { m.replyTo = to.replyTo; x.replyTo = to.replyTo; } else { delete m.replyTo; delete x.replyTo; }
+  const old = threads[from.threadId], rest = list.filter(m => m.threadId === from.threadId);
+  if (old && !rest.length && old.origin === 'request' && old.requestId === x.id) delete threads[from.threadId];
+  else if (old?.lastMessageId === m.id) { old.lastMessageId = rest.at(-1)?.id || null; old.lastAt = rest.at(-1)?.at || old.createdAt; }
+  x.destinationHistory = [...(x.destinationHistory || []), { from, to: { threadId: to.threadId, replyTo: to.replyTo }, by, at: Date.now(), revision: x.revision, routeRevision: x.routeRevision }];
+}
 export async function forwardRequest(rt, host, id, args) {
   const note = bounded(args.recommendation, 'recommendation', 4000);
   const title = args.title === undefined ? undefined : bounded(args.title, 'title', 200, true);
   const body = args.body === undefined ? undefined : bounded(args.body, 'body', 20000, true);
+  const asked = (args.thread_id || args.reply_to) ? { threadId: args.thread_id || null, replyTo: args.reply_to || null } : null;
   const previous = get(rt, args.request_id);
-  if (previous.state === 'open' && previous.audience === 'human' && previous.forwarded?.by === id && previous.forwarded.fromRevision === args.revision && previous.forwarded.fromRouteRevision === args.route_revision && previous.forwarded.recommendation === note && previous.forwarded.title === title && previous.forwarded.body === body) {
+  if (previous.state === 'open' && previous.audience === 'human' && previous.forwarded?.by === id && previous.forwarded.fromRevision === args.revision && previous.forwarded.fromRouteRevision === args.route_revision && previous.forwarded.recommendation === note && previous.forwarded.title === title && previous.forwarded.body === body && JSON.stringify(previous.forwarded.destination || null) === JSON.stringify(asked)) {
     const actor = member(rt, host, id, previous.cellId);
     if (actor.role === 'queen' && (actor.cell.queenGeneration || 0) === previous.queenGeneration) return previous;
   }
+  if (asked && (previous.audience !== 'queen' || previous.forwarded)) fail('A request keeps its destination once the human has seen it.', 'conflict');
   const r = queenRequest(rt, host, id, args, title !== undefined || body !== undefined);
-  return update(rt, r.id, x => { x.audience = 'human'; x.queenSessionId = id; x.queenGeneration = rt.metadata.cell(r.cellId).queenGeneration || 0; x.requesterSessionLink = { sessionId: x.requesterSessionId, label: 'Open requester session' }; x.routeRevision++; x.forwarded = { by: id, at: Date.now(), recommendation: note, contentRevision: r.contentRevision, ...(title === undefined ? {} : { title }), ...(body === undefined ? {} : { body }), fromRevision: r.revision, fromRouteRevision: r.routeRevision }; });
+  const destination = forwardDestination(rt, r, args);
+  return update(rt, r.id, (x, d) => {
+    if (destination) moveRequest(d, x, destination, id);
+    x.audience = 'human'; x.queenSessionId = id; x.queenGeneration = rt.metadata.cell(r.cellId).queenGeneration || 0; x.requesterSessionLink = { sessionId: x.requesterSessionId, label: 'Open requester session' }; x.routeRevision++; x.forwarded = { by: id, at: Date.now(), recommendation: note, contentRevision: r.contentRevision, ...(title === undefined ? {} : { title }), ...(body === undefined ? {} : { body }), ...(asked ? { destination: asked } : {}), fromRevision: r.revision, fromRouteRevision: r.routeRevision };
+  });
 }
 async function answer(rt, host, r, args, author, sessionId = null) {
   const optionId = args.option_id === undefined || args.option_id === null || args.option_id === '' ? null : args.option_id;

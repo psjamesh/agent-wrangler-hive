@@ -12,6 +12,7 @@ import { requireBeadAccess, requireQueen, requireCoordinator, cellOfBead, resolv
 import { HiveError, text, refuseSnapshot } from './ops.js';
 import { safeDeliver } from './sessions.js';
 import { runtimeKey } from './lifetime.js';
+import { candidateTopics, destinationMode, missingDestination, newTopicArg, requireSingleDestination, originThreadFor, sessionBeadIds } from './destinations.js';
 
 const MESSAGE_MAX = 20000;
 const CELL_MESSAGE_CAP = 2000;
@@ -197,11 +198,11 @@ export function autoTitle(body) {
   return clip(line.replace(/\s+/g, ' '), AUTO_TITLE);
 }
 
-function makeThread(d, cellId, { title, titleBy, beadId, by, origin, at }) {
+function makeThread(d, cellId, { title, titleBy, beadId, by, origin, at, reason }) {
   const id = newId('thr');
   threadsOf(d, cellId)[id] = {
     id, cellId, title, titleBy, beadId: beadId || null, createdAt: at, createdBy: by,
-    lastAt: at, lastMessageId: null, count: 0, earlierRemoved: false, origin,
+    lastAt: at, lastMessageId: null, count: 0, earlierRemoved: false, origin, ...(reason ? { reason } : {}),
   };
   return threadsOf(d, cellId)[id];
 }
@@ -566,6 +567,39 @@ function messageWrite(rt, cellId, run) {
   next.finally(() => { if (queues.get(cellId) === next) queues.delete(cellId); }).catch(() => {});
   return next;
 }
+function destinationCandidates(rt, actor, cellId, beadId) {
+  const doc = rt.metadata.read();
+  const beadIds = [beadId, ...sessionBeadIds(doc, cellId, actor.sessionId)].filter(Boolean);
+  return candidateTopics(audienceConversationDoc(doc, cellId, actor), cellId, { beads: rt.snapshots.graph?.beads, beadIds, originThreadId: originThreadFor(doc, cellId, beadIds) });
+}
+
+// The conversation topic a cell's work continues. Workers see it in their
+// brief and context and pass it explicitly; it is never used implicitly.
+export function recordOriginTopic(d, cellId, beadId, threadId, by) {
+  if (threadId === '' || threadId === null) { if (d.originTopics?.[beadId]?.cellId === cellId) delete d.originTopics[beadId]; return null; }
+  if (typeof threadId !== 'string' || !THREAD_ID.test(threadId)) throw new HiveError('thread_id must be a topic id (thr_…).');
+  if (!threadIn(threadRecords(humanConversationDoc(d, cellId), cellId), threadId)) throw new HiveError('The originating topic must be a conversation topic the human can see in this hive.');
+  d.originTopics ||= {};
+  d.originTopics[beadId] = { cellId, threadId, by, at: Date.now() };
+  return threadId;
+}
+
+export function setOriginTopic(rt, actor, beadId, threadId) {
+  if (rt.metadata.error) throw new HiveError(rt.metadata.error, 'metadata-unavailable');
+  const { bead, cell } = requireBeadAccess(rt, actor, beadId);
+  if (cell.id !== actor.cell.id) throw new HiveError(`Cell ${beadId} is in another hive.`);
+  if (!['queen', 'coordinator'].includes(actor.role) && bead.ownerSessionId !== actor.sessionId) throw new HiveError('Only the queen, a coordinator or the cell\'s claim holder can set its originating topic.', 'access');
+  rt.metadata.mutate(d => { recordOriginTopic(d, cell.id, beadId, threadId, actor.sessionId); });
+  rt.changed();
+  return originTopic(rt.metadata.read(), cell.id, beadId);
+}
+
+export function originTopic(doc, cellId, beadId) {
+  const o = doc.originTopics?.[beadId];
+  const t = o?.cellId === cellId ? threadIn(threadRecords(humanConversationDoc(doc, cellId), cellId), o.threadId) : null;
+  return t ? { thread_id: t.id, title: t.title, anchor: t.beadId || null, link: hiveLink(cellId, t.id), set_by: o.by, set_at: new Date(o.at).toISOString() } : null;
+}
+
 export function publish(rt, actor, args, host = rt.host) {
   const { sessionId, cell: { id: cellId } } = actor;
   return messageWrite(rt, cellId, () => publishMessage(rt, host, resolveCaller(rt, host, sessionId, cellId), args));
@@ -601,7 +635,7 @@ function publishedHumanAsk(body) {
   });
 }
 
-async function publishMessage(rt, host, actor, { text: body, bead_id, reply_to, thread_id, thread_title, answers, attachments, session_id, session_label }) {
+async function publishMessage(rt, host, actor, { text: body, bead_id, reply_to, thread_id, thread_title, new_topic, answers, attachments, session_id, session_label }) {
   if (rt.metadata.error) throw new HiveError(rt.metadata.error, 'metadata-unavailable');
   const cell = actor.cell;
   const sessionLink = sessionReference(host, { session_id, session_label });
@@ -611,11 +645,16 @@ async function publishMessage(rt, host, actor, { text: body, bead_id, reply_to, 
   const replyTo = replyRef(rt, cell.id, reply_to);
   const threadId = threadRef(thread_id);
   requireAudienceTarget(rt.metadata.read(), cell.id, threadId, replyTo, actor);
-  const title = thread_title === '' ? undefined : text(thread_title, 'thread_title', THREAD_TITLE_MAX);
-  if (title && (replyTo || threadId)) throw new HiveError(TITLE_ONLY_NEW);
+  const newTopic = newTopicArg(new_topic);
+  const legacyTitle = thread_title === '' ? undefined : text(thread_title, 'thread_title', THREAD_TITLE_MAX);
+  if (legacyTitle && (replyTo || threadId)) throw new HiveError(TITLE_ONLY_NEW);
+  requireSingleDestination({ replyTo, threadId, newTopic, threadTitle: legacyTitle });
+  const title = newTopic?.title || legacyTitle;
   const listed = answersRef(rt, cell.id, answers);
   let queen = actor.role === 'queen';
   if (listed.length && !queen) throw new HiveError('Only the queen answers the human\'s messages. Tell the queen what you found so it can answer.');
+  if (listed.length && !replyTo && !threadId) throw new HiveError('answers settles human messages only in the topic that holds them. Pass reply_to or thread_id for that topic, and answer messages in other topics there.');
+  const destinationWarning = replyTo || threadId || newTopic ? null : missingDestination(destinationMode(cell), destinationCandidates(rt, actor, cell.id, beadId), { started: 'Hive started a new topic this time.' });
   const id = newId('msg');
   if (attachments?.length) requireQueen(actor, 'attach images');
   const kept = await adoptAttachments(rt, cell.id, id, attachments, { sessionId: actor.sessionId });
@@ -637,7 +676,7 @@ async function publishMessage(rt, host, actor, { text: body, bead_id, reply_to, 
       const list = messagesOf(d, cell.id);
       const target = replyTo ? list.find((x) => x.id === replyTo) : null;
       const t = joinThread(d, cell.id, { replyTo, threadId })
-        || makeThread(d, cell.id, { title: title || autoTitle(clean), titleBy: title ? actor.sessionId : 'hive', beadId, by: actor.sessionId, origin: 'new', at });
+        || makeThread(d, cell.id, { title: title || autoTitle(clean), titleBy: title ? actor.sessionId : 'hive', beadId, by: actor.sessionId, origin: 'new', at, reason: newTopic?.reason });
       const m = { id, cellId: cell.id, author: 'session', sessionId: actor.sessionId, role: actor.role, ...(sessionLink ? { sessionLink } : {}), text: clean, attachments: kept, beadId, replyTo, threadId: t.id, at, context: contextAt(rt, beadId, target, t) };
       const related = mentions.filter(id => id !== beadId && id !== t.beadId);
       if (related.length) m.relatedBeadIds = related;
@@ -648,6 +687,8 @@ async function publishMessage(rt, host, actor, { text: body, bead_id, reply_to, 
         const links = new Set(listed);
         if (target?.author === 'human') links.add(target.id);
         if (links.size && scope && !maySeeRequest(d.requests?.[scope])) throw new HiveError('Private discussion cannot answer human messages. Post a separate visible answer.');
+        const outside = listed.filter(hid => list.find(x => x.id === hid)?.threadId !== t.id);
+        if (outside.length) throw new HiveError(`answers: ${outside.join(', ')} ${outside.length === 1 ? 'is' : 'are'} in another topic. Answer each human message in its own topic.`);
         for (const hid of links) {
           const h = list.find((x) => x.id === hid && x.author === 'human');
           if (!h) continue;
@@ -675,6 +716,11 @@ async function publishMessage(rt, host, actor, { text: body, bead_id, reply_to, 
   rt.changed();
   const link = hiveLink(cell.id, topic, id);
   const result = { message_id: id, cell_id: cell.id, thread_id: topic, link, acknowledged_reply_target: acknowledged, answered };
+  if (destinationWarning) result.destination_warning = destinationWarning;
+  if (newTopic && queen) {
+    const pending = humanConversationDoc(rt.metadata.read(), cell.id).conversation[cell.id].filter(m => awaitingQueen(m) && m.threadId !== topic);
+    if (pending.length) result.pending_human_input = pending.slice(-5).map(m => ({ message_id: m.id, thread_id: m.threadId, link: hiveLink(cell.id, m.threadId, m.id) }));
+  }
   if (publishedHumanAsk(body)) result.warning = 'This published message looks like it asks the human to decide, approve or act. Use hive_request_input with reply_to instead: put the whole answer, including findings, in its body and choices in options. The publish succeeded; do not leave the ask only in this message.';
   return result;
 }
@@ -1124,7 +1170,7 @@ export function threadList(rt, { cellId, after, limit }) {
   };
 }
 
-// Queen or coordinator: retitle a topic or move it to another item. A topic
+// Queen or coordinator: retitle a topic or correct its anchor. A topic
 // the human named keeps its name; hive-wide topics are the queen's.
 export function updateThread(rt, actor, { thread_id, title, bead_id }) {
   if (rt.metadata.error) throw new HiveError(rt.metadata.error, 'metadata-unavailable');
@@ -1241,7 +1287,8 @@ export async function cellContextConversation(rt, host, actor, { recent = 20, be
   actor = resolveCaller(rt, host, actor.sessionId, actor.cell.id);
   const doc = audienceConversationDoc(rt.metadata.read(), actor.cell.id, actor);
   const visibleThreads = threadRecords(doc, actor.cell.id);
-  const anchoredIds = new Set(ownThreads(visibleThreads).filter(t => t.beadId === bead_id).map(t => t.id));
+  const origin = bead_id ? originTopic(rt.metadata.read(), actor.cell.id, bead_id) : null;
+  const anchoredIds = new Set(ownThreads(visibleThreads).filter(t => t.beadId === bead_id || t.id === origin?.thread_id).map(t => t.id));
   const list = (doc.conversation[actor.cell.id] || []).filter(m => !bead_id || anchoredIds.has(m.threadId) || m.beadId === bead_id || contextOf(m)?.beadId === bead_id || m.relatedBeadIds?.includes(bead_id));
   const threadIds = new Set([...anchoredIds, ...list.map(m => m.threadId)]);
   const threads = bead_id ? Object.fromEntries(Object.entries(visibleThreads).filter(([id]) => threadIds.has(id))) : visibleThreads;
@@ -1265,6 +1312,7 @@ export async function cellContextConversation(rt, host, actor, { recent = 20, be
     at: new Date(m.at).toISOString(),
   });
   const out = {
+    ...(origin ? { origin_topic: origin } : {}),
     attachments_inbox: inbox,
     conversation: list.slice(-recent).map(shape),
     threads: ownThreads(threads)

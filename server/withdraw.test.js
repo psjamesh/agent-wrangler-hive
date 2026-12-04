@@ -64,7 +64,7 @@ test('a queen answer after a withdrawal still records, and Undo of a since-answe
   const f = await fixture(t);
   const a = await recordHumanInput(f.rt, { cellId: f.cell.id, text: 'Never mind' });
   withdrawMessage(f.rt, { cellId: f.cell.id, messageId: a.id });
-  await publish(f.rt, f.actor, { text: 'Noted, ignoring it', answers: [a.id] });
+  await publish(f.rt, f.actor, { text: 'Noted, ignoring it', thread_id: a.threadId, answers: [a.id] });
   undoWithdraw(f.rt, { cellId: f.cell.id, messageId: a.id });
   assert.equal(awaitingQueen(f.list().find((m) => m.id === a.id)), false);
   assert.equal(waiting(f).count, 0);

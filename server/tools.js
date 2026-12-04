@@ -22,7 +22,7 @@ import { sessionSummary } from './sessions.js';
 import { handoffQueen } from './queen-handoff.js';
 import { ungovernedDescendants } from './tracking.js';
 import { BLOCKED_STATUS_HELP, descendantIds, openDescendants, LINK_TYPES, OUTCOMES, SETTABLE_STATUSES } from './bead-model.js';
-import { cellContextConversation, publish, acknowledgeInput, updateThread } from './conversation.js';
+import { cellContextConversation, publish, acknowledgeInput, updateThread, setOriginTopic } from './conversation.js';
 
 const KNOWN_CODES = new Set(['access', 'invalid', 'conflict', 'refused', 'uncertain', 'partial', 'failed', 'busy', 'setup-required', 'metadata-unavailable']);
 
@@ -99,6 +99,7 @@ function schemaContext(z) {
     auto_compact_tokens: z.number().int().positive().optional(),
     codex_approval: z.enum(['on-request', 'never']).optional().describe('Codex approval policy when the hive uses Use my Codex config; omitted leaves core defaults unchanged. An explicit hive Codex approvals setting takes precedence. Valid values are ignored for other agents. Cannot change a retained reviewer\'s configuration.'),
     worktree: strictObject({ branch: z.string().optional(), folderName: z.string().optional(), auto: z.boolean().optional(), base: z.string().optional() }).optional(),
+    thread_id: z.string().max(80).optional().describe('Conversation topic (thr_…) this work continues. Recorded as the cell\'s originating topic and given to every session launched on it, which passes it as thread_id when posting or asking about this subject.'),
   };
 
   const reviewArgs = {
@@ -406,8 +407,16 @@ export const updateBeadTool = hiveTool({
     expected_updated_at: z.string().max(80).optional().describe('Optional guard: the cell\'s updated_at as hive_context showed it. The update is refused if the cell has changed since. Omit to overwrite as before.'),
     add_evidence: z.array(evidenceSchema).max(20).optional(),
     remove_evidence_labels: z.array(z.string().max(200)).max(50).optional(),
+    origin_thread_id: z.string().max(80).optional().describe('Queen, coordinator or claim holder: the conversation topic this work continues (thr_…), shown to its workers so their posts and requests pass it as thread_id. Empty string clears it. The topic may be anchored to another cell.'),
   }),
-}, ({ rt, actor, args }) => ops.updateBead(rt, actor, args));
+}, async ({ rt, actor, args }) => {
+  const { origin_thread_id, ...rest } = args;
+  const fields = Object.keys(rest).filter(k => !['bead_id', 'hive_id', 'cell_id'].includes(k) && rest[k] !== undefined);
+  const updated = origin_thread_id === undefined || fields.length ? await ops.updateBead(rt, actor, rest) : null;
+  if (origin_thread_id === undefined) return updated;
+  const origin = setOriginTopic(rt, actor, args.bead_id, origin_thread_id);
+  return { ...(updated && typeof updated === 'object' ? updated : {}), origin_topic: origin };
+});
 
 export const linkBeadsTool = hiveTool({
   name: 'hive_link_beads',
@@ -481,22 +490,23 @@ export const closeoutTool = hiveTool({
 
 export const publishTool = hiveTool({
   name: 'hive_publish',
-  description: 'Returns a relative hash link to the posted message. Pass session_id (and optionally session_label) when the human should act in a specific board session. Publish a deliberate message to the human in your hive\'s conversation: an informational answer, trade-off, concern, meaningful milestone or result, a significant change of approach, scope or timing, or a material blocker. It is shown as coming from your session. If any part of an answer asks the human to decide, approve or act, send the whole answer as one hive_request_input with reply_to, findings in its body and choices in options. A hive_publish never ends with a question or a “needs from you” ask. Keep follow-up decisions in the existing request’s thread_id. When nothing is being asked, answer here with reply_to set to its id, or list the human messages this answers in answers: text in your terminal is not shown in Hive. Every human message waits for a visible answer from the queen; only such an answer settles it, and it also acknowledges receipt. The human marks queen messages read, reacts to them or replies; that arrives as state in hive_context, not as messages. Inform the human even when they need not act. Leave routine bookkeeping, unchanged status and worker chatter on the cells, and do not post timed status updates. Messages are grouped into topics: a reply joins its message\'s topic, thread_id posts into a topic, and otherwise a new topic starts, named thread_title or the message\'s first line.',
-  inputSchema: ({ z, imageAttachments, beadId, sessionLinkArgs }) => ({
+  description: 'Returns a relative hash link to the posted message. Pass session_id (and optionally session_label) when the human should act in a specific board session. Publish a deliberate message to the human in your hive\'s conversation: an informational answer, trade-off, concern, meaningful milestone or result, a significant change of approach, scope or timing, or a material blocker. It is shown as coming from your session. If any part of an answer asks the human to decide, approve or act, send the whole answer as one hive_request_input with reply_to, findings in its body and choices in options. A hive_publish never ends with a question or a “needs from you” ask. Keep follow-up decisions in the existing request’s thread_id. When nothing is being asked, answer here with reply_to set to its id, or list the human messages this answers in answers: text in your terminal is not shown in Hive. Every human message waits for a visible answer from the queen; only such an answer settles it, and it also acknowledges receipt. The human marks queen messages read, reacts to them or replies; that arrives as state in hive_context, not as messages. Inform the human even when they need not act. Leave routine bookkeeping, unchanged status and worker chatter on the cells, and do not post timed status updates. One message covers one subject. Every message names its destination: reply_to answers a message and joins its topic, thread_id continues a topic (even one anchored to another cell), and new_topic {title, reason} starts a topic only for an independent subject. Without a destination Hive warns and lists candidate topics (this hive may refuse instead); it never picks the latest topic for you.',
+  inputSchema: ({ z, strictObject, imageAttachments, beadId, sessionLinkArgs }) => ({
     ...sessionLinkArgs,
     text: z.string().min(1).max(20000).describe('Markdown. Self-contained: enough context to respond without opening a terminal.'),
-    bead_id: beadId.optional().describe('The cell this is about, if any. A new topic is anchored to it.'),
-    reply_to: z.string().max(80).optional().describe('Message id you are replying to.'),
-    thread_id: z.string().max(80).optional().describe('Topic to post into, from hive_context threads. Not needed with reply_to.'),
-    thread_title: z.string().min(1).max(120).optional().describe('Name for the new topic this message starts. Only without reply_to and thread_id.'),
+    bead_id: beadId.optional().describe('The cell this is about, if any. It does not choose the topic; a new topic is anchored to it.'),
+    reply_to: z.string().max(80).optional().describe('Message id you are replying to. The message joins its topic.'),
+    thread_id: z.string().max(80).optional().describe('Topic to post into, from hive_context threads or origin_topic. Not needed with reply_to.'),
+    new_topic: strictObject({ title: z.string().min(1).max(120), reason: z.string().min(1).max(500).describe('Why this subject needs its own topic rather than an existing one.') }).optional().describe('Start a topic for an independent subject. Not with reply_to or thread_id.'),
+    thread_title: z.string().min(1).max(120).optional().describe('Deprecated: use new_topic. Without a reason it counts as a missing destination.'),
     attachments: imageAttachments.describe('Queen only. PNG, JPEG, GIF or WebP files saved in attachments_inbox from hive_context. Bare names only, never paths. Up to 4, each at most 5 MB. The inbox belongs to your session in this hive; only files staged there can be attached. Other sessions may use the same filenames independently.'),
-    answers: z.array(z.string().min(1).max(80)).max(20).optional().describe('Queen only. Ids of human messages in this hive that this message answers, besides reply_to.'),
+    answers: z.array(z.string().min(1).max(80)).max(20).optional().describe('Queen only. Ids of human messages in the destination topic that this message also answers, besides reply_to. Needs reply_to or thread_id; ids in other topics are refused, so answer those in their own topic.'),
   }),
 }, ({ rt, host, actor, args }) => publish(rt, actor, args, host));
 
 export const updateThreadTool = hiveTool({
   name: 'hive_update_thread',
-  description: 'Queen or coordinator only. Rename a conversation topic, or move it to the item it is now about (bead_id), so it shows when the human selects that item. A topic the human named keeps its name. Only the queen can change a hive-wide topic or make one hive-wide (bead_id: "").',
+  description: 'Queen or coordinator only. Rename a conversation topic, or correct a mistaken anchor (bead_id) so it shows when the human selects the item it was always about. Do not repurpose a topic whose subject has drifted: start a linked new topic for the new subject instead. A topic the human named keeps its name. Only the queen can change a hive-wide topic or make one hive-wide (bead_id: "").',
   inputSchema: ({ z, beadId }) => ({
     thread_id: z.string().min(1).max(80),
     title: z.string().min(1).max(120).optional(),
@@ -597,7 +607,7 @@ function requestTool(name, description, inputShape, run) {
 
 
 const requestTools = [
-  requestTool('hive_request_input', 'Ask for a decision or action inside your active Hive. Pass reply_to when a request answers a human message: it joins the topic of that message, inherits its cell, and a queen request counts as an answer. With thread_id alone, the cell comes from the topic. With bead_id alone, reuse its topic when exactly one is available in the hive; otherwise start a new topic. Pass session_id (and optionally session_label) when the human should act in a specific board session. Forwarding automatically links the requester too. Attach screenshots with attachments; images stay with the request when forwarded. Worker/reviewer/helper requests go to its queen, who answers or forwards the same request to the human with an optional plain-English title and body rewrite. Queens ask the human directly. Do not also call request_human_input. Outside Hive use that standard tool instead. Offer 2-4 options where there is a choice, recommended first with (Recommended) in its label, and explain your recommendation in the body. Caller identity comes from MCP, never arguments.', ({ z, strictObject, imageAttachments, cellIdArg, beadId, sessionLinkArgs, optionsSchema }) => ({
+  requestTool('hive_request_input', 'Ask for a decision or action inside your active Hive. Every request names its destination: reply_to when it answers a message (it joins that topic, and a queen request counts as an answer), thread_id to continue a topic, or new_topic {title, reason} for an independent subject. bead_id is the cell the request is about and may differ from the topic anchor, so a child cell can ask in its parent\'s topic; with thread_id alone the cell comes from the topic. Without a destination Hive warns and lists candidate topics, using the only topic anchored to bead_id if there is exactly one, otherwise a new topic; this hive may refuse instead. Use your cell\'s origin_topic from hive_context when the request continues that subject. Pass session_id (and optionally session_label) when the human should act in a specific board session. Forwarding automatically links the requester too. Attach screenshots with attachments; images stay with the request when forwarded. Worker/reviewer/helper requests go to its queen, who answers or forwards the same request to the human with an optional plain-English title and body rewrite. Queens ask the human directly. Do not also call request_human_input. Outside Hive use that standard tool instead. Offer 2-4 options where there is a choice, recommended first with (Recommended) in its label, and explain your recommendation in the body. Caller identity comes from MCP, never arguments.', ({ z, strictObject, imageAttachments, cellIdArg, beadId, sessionLinkArgs, optionsSchema }) => ({
     cell_id: cellIdArg,
     ...sessionLinkArgs,
     attachments: imageAttachments.describe('PNG, JPEG, GIF or WebP files saved in attachments_inbox from hive_context. Bare names only, never paths. Up to 4, each at most 5 MB. The inbox belongs to your session in this hive; only files staged there can be attached. Other sessions may use the same filenames independently. All requesters may attach; forwarding keeps the images. Dedupe updates retain images; use a new request to change them.'),
@@ -607,14 +617,16 @@ const requestTools = [
     kind: z.enum(['question', 'decision', 'approval', 'manual-action']).optional(),
     subject_pin: strictObject({ kind: z.enum(['pr', 'document']), url: z.string().min(1).max(2000).optional(), path: z.string().min(1).max(2000).optional(), revision: z.string().min(1).max(200) }).optional().describe('Optional exact subject for kind approval. PR: canonical GitHub url and full head SHA as revision. Document: url or path, and revision. Retained on the answer; changed versions warn the queen without adding approval gates. Pins cannot change in dedupe updates. Keep PRs linked for core observation; report document changes with hive_observe_request_subject.'),
     reply_to: z.string().max(80).optional().describe('Message id this request replies to. Pass when answering a human message. Conflicting thread_id is rejected.'),
-    bead_id: beadId.optional(), thread_id: z.string().max(80).optional(), blocking: z.boolean().optional(),
+    bead_id: beadId.optional().describe('Cell this request is about. It does not choose the topic.'), thread_id: z.string().max(80).optional().describe('Topic this request continues, from hive_context threads or origin_topic.'),
+    new_topic: strictObject({ title: z.string().min(1).max(120), reason: z.string().min(1).max(500).describe('Why this subject needs its own topic rather than an existing one.') }).optional().describe('Start a topic for an independent subject. Not with reply_to or thread_id.'),
+    blocking: z.boolean().optional(),
     dedupe_key: z.string().max(120).optional(), expires_at: z.number().int().positive().optional().describe('Optional future Unix timestamp in milliseconds.'),
   }), requests.createRequest),
   requestTool('hive_observe_request_subject', 'Requester or current queen: report the current revision of a document pinned on a native approval request. Retains the original pin and answer; changed revisions show a warning and notify the queen. PR pins use shared core observations instead. This does not grant, revoke or require approval.', ({ z, requestIdArg }) => ({ request_id: requestIdArg, revision: z.string().min(1).max(200) }), requests.observeRequestSubject),
   requestTool('hive_list_my_requests', 'Recover your own native requests, audience, answers and delivery state. Remains available after leaving a hive. Human and queen answers are explicitly attributed. Does not read the Needs You extension.', ({ cellIdArg }) => ({ cell_id: cellIdArg }), (rt, host, caller, args) => ({ requests: requests.listMine(rt, host, caller, args.cell_id) })),
   requestTool('hive_withdraw_request', 'Withdraw only your own native request, including when an answer arrived in chat. Remains available after leaving a hive. Never withdraw a legacy ibx request here.', ({ z, requestIdArg }) => ({ request_id: requestIdArg, reason: z.string().max(2000).optional() }), requests.withdrawRequest),
   requestTool('hive_answer_request', 'Current queen only: answer a request still routed to you, within your own authority. It is attributed as a queen answer, never a human answer. Use current revisions from hive_context.', ({ z, requestRevisionArgs }) => ({ ...requestRevisionArgs, option_id: z.string().max(32).optional().describe('Stable id from the current options.'), text: z.string().max(20000).optional().describe('Standalone answer or optional note with an option (up to 4000 characters for requests with options).') }), requests.answerRequest),
-  requestTool('hive_forward_request', 'Current queen only: forward your queued native request to the human or refresh a stale rewrite on an open forwarded request. Supply optional human-facing title and body to rewrite its main text in plain English; the original is preserved behind a disclosure. An optional recommendation is shown separately. Preserves options and answer routing to the requester. Do not create a second standard request.', ({ z, requestRevisionArgs }) => ({ ...requestRevisionArgs, title: z.string().min(1).max(200).optional(), body: z.string().min(1).max(20000).optional(), recommendation: z.string().max(4000).optional() }), requests.forwardRequest),
+  requestTool('hive_forward_request', 'Current queen only: forward your queued native request to the human or refresh a stale rewrite on an open forwarded request. Supply optional human-facing title and body to rewrite its main text in plain English; the original is preserved behind a disclosure. An optional recommendation is shown separately. Preserves options and answer routing to the requester. Before the human has ever seen the request, thread_id or reply_to sets or corrects its public destination: only the request message moves, into a topic the human can see; queen-worker discussion keeps its visibility, the change is revision-guarded and recorded in destinationHistory. Do not create a second standard request.', ({ z, requestRevisionArgs }) => ({ ...requestRevisionArgs, title: z.string().min(1).max(200).optional(), body: z.string().min(1).max(20000).optional(), recommendation: z.string().max(4000).optional(), thread_id: z.string().max(80).optional().describe('Public topic the request belongs in. Only before first human exposure.'), reply_to: z.string().max(80).optional().describe('Public message the request answers; it joins that topic. Only before first human exposure.') }), requests.forwardRequest),
 ];
 export const handoffQueenTool = hiveTool({
   name: 'hive_handoff_queen',
