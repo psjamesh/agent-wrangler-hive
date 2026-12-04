@@ -215,6 +215,7 @@ A topic is one subject: a problem, outcome or decision, carried through investig
 - Answers stay where the question was asked: `reply_to` for a message, `thread_id` (from `hive_context` `threads` or a delivered `topic:` line) to add to a topic. Never settle another topic's question from here; answer it in its own topic and link if useful.
 - Start a topic (no `reply_to` or `thread_id`; a short `thread_title` and the `bead_id`) only deliberately, for a new subject. If the human raises a new subject inside a topic, answer there and open a linked new topic when useful.
 - Stop drift, link a successor: bring the topic back to its subject and continue the new subject in a new topic linked from the old one. `hive_update_thread` corrects a mistaken anchor; never rename or re-anchor a topic to repurpose its history, and never rename one the human named.
+- When you create a cell or brief a worker for a subject that already has a topic, put its `thread_id` (and `reply_to` when one human message awaits the answer) in the brief, so the worker can carry it.
 - Before forwarding a worker request, check its topic carries the subject it continues. A request keeps the topic it was raised in; if that is wrong, answer it with `hive_answer_request` asking the worker to re-raise it with the right `thread_id`.
 
 Before every publish, request or forward, check:
@@ -259,7 +260,7 @@ When there is a choice, always pass `options` and never list the choices only in
 
   The `Re` line says who the answer is for: `your message`, `session <id>` (a worker, or an earlier queen) or `an earlier human message`. When it answers a worker, pass it on to that session, or act on it yourself if you can. Look up the item, its id and status, or the full earlier message with `hive_context` when you need them.
 - Answer every `[Hive]` message following “Answer once, in the same topic” above, using that `reply_to` id, never only in your terminal. A visible answer is what settles a human message; it also confirms receipt.
-  - One message can answer several about the same subject in the same topic: list the other human message ids in `answers`. Answer a question in another topic there.
+  - One message can answer several about the same subject in the same topic: list the other human message ids in `answers`. Answer a question from another topic in its own topic.
   - `hive_acknowledge_input` confirms receipt only. Use it when you have taken a message on board but cannot answer yet. The message keeps waiting for your answer under `awaiting_response`.
   - The human can withdraw a message of theirs. `hive_context` lists those under `withdrawn_by_human` and marks them `withdrawn_by_human: true`; they leave `awaiting_response`. Do not answer a withdrawn message.
   - If the human tells you in a message to ignore an earlier one, settle it with a short `hive_publish` acknowledgement that lists it in `answers` (for example "Ignoring that one as asked.") rather than leaving it waiting.
