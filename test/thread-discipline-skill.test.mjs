@@ -30,14 +30,19 @@ test('skills name explicit destinations, new_topic and the child-cell rule', () 
     assert.match(skill, /Every publish and request names its destination/);
     assert.match(skill, /`new_topic: \{title, reason\}`/);
     assert.match(skill, /`thread_title` is deprecated; a request still requires its own `title`/);
-    assert.match(skill, /never chooses/);
+    assert.match(skill, /warning mode still saves the post or request/);
+    assert.match(skill, /check the result rather than sending it again/);
+    assert.match(skill, /requires destinations refuses; retry only then/);
+    assert.doesNotMatch(skill, /never chooses/);
     assert.doesNotMatch(skill, /Topic and cell context disagree/);
     assert.doesNotMatch(skill, /takes no `thread_title`/);
     assert.doesNotMatch(skill, /short opener/);
   }
   const queen = read('hive-queen');
   assert.match(queen, /pass its `thread_id` to `hive_spawn_worker` \(or set `origin_thread_id` with `hive_update_bead`\)/);
-  assert.match(queen, /pass the right `thread_id` \(or `reply_to`\) to `hive_forward_request`/);
+  assert.match(queen, /pass the right `thread_id` \(or `reply_to`\) to `hive_forward_request`, naming a topic or message the human can see/);
+  assert.match(queen, /only while the request is still queen-stage, before its first forward/);
+  assert.doesNotMatch(queen, /Before the human has ever seen/);
   assert.match(queen, /Hive refuses `answers` ids from other topics/);
   assert.match(queen, /its own `bead_id`; the topic keeps the parent's anchor/);
   assert.match(read('hive-worker'), /`origin_topic`/);
