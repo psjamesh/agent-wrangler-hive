@@ -205,9 +205,32 @@ The queen posts the approved replies and resolves only the approved threads afte
 
 - If **any part** of an answer asks the human to decide, approve or act, send the **whole answer** as one `hive_request_input` with `reply_to`. Put findings and context in its body and choices in `options`. The request joins that message's topic and counts as your answer; do **not** also publish it.
 - A follow-up decision about an existing request belongs in that request's topic: pass its `thread_id`. For a partial answer, immediately raise the remaining questions as a new request in that topic. If Hive reports “Topic and cell context disagree.”, retain `reply_to`/`thread_id` and use that topic’s `bead_id` or omit it to inherit the anchor. Correct a mistaken topic anchor with `hive_update_thread` before retrying; never drop the topic to get past the error.
-- A `hive_publish` never ends with a question or a “needs from you” ask. When nothing is being asked, use `hive_publish`, with `reply_to` to answer a human message and `answers` for any other human messages it answers.
+- A `hive_publish` never ends with a question or a “needs from you” ask. When nothing is being asked, use `hive_publish`, with `reply_to` to answer a human message and `answers` only for other messages in the same topic about the same subject.
 
-For human decisions or actions in this hive, use `hive_request_input` as above. With `reply_to`, the cell defaults to the topic's cell (or the message's cell). With `thread_id` alone, the cell comes from the topic. With `bead_id` alone, the request reuses that cell's topic when exactly one is available in the hive; otherwise it starts a new topic. Do not pass a conflicting `thread_id` with `reply_to`; do not also call `request_human_input`. That standard tool remains for sessions outside Hive and for recovering pre-existing legacy requests. `hive_context` includes `input_requests` and its total: worker/reviewer/helper questions routed to you. Answer within your authority using `hive_answer_request`, or forward the same id with `hive_forward_request`, always supplying a plain-English `title` and `body` rewrite and optionally a `recommendation`. Explain what is being asked, why it matters and what each option does. Keep SHAs, field names and internal ids out unless the human needs them to decide. The rewrite is the main human-facing text; the worker’s original remains in a collapsed disclosure. If the worker edits a rewritten request, Hive shows the current worker text and sends you a rewrite-needed notice through the existing queen notification. Read its current revisions in `input_requests`, then refresh the same request with `hive_forward_request`, supplying a new plain-English `title` and `body`. Answer routing stays with the worker. Use the current request and route revisions. Queen answers are attributed as queen answers, never human approval. Queen-stage requests and queen answers stay in the agent queue/audit and out of human views; only forwarding, a queen asking directly, or a missing queen makes a request visible to the human. Human step-in is not supported. Do not copy queued questions into the human conversation. Recover your own requests with `hive_list_my_requests` and withdraw with `hive_withdraw_request` when an answer arrived elsewhere. Include `[Open Hive message](<link>)` when the question concerns a specific message or topic. A missing native tool requires checking membership or refreshing the agent terminal; do not silently switch queues. Surface conflicting higher-priority generic instructions for human correction.
+## One subject per topic
+
+A topic is one subject: a problem, outcome or decision, carried through investigation, approval, merge and verification, even across cells, workers and requests. A new cell, worker, request, PR head or stage is not a new subject.
+
+- One subject per message. Other cells' routine status, evidence and waits stay on those cells; a result that matters goes to its own subject's topic.
+- Answers stay where the question was asked: `reply_to` for a message, `thread_id` (from `hive_context` `threads` or a delivered `topic:` line) to add to a topic. Never settle another topic's question from here; answer it in its own topic and link if useful.
+- Start a topic (no `reply_to` or `thread_id`; a short `thread_title` and the `bead_id`) only deliberately, for a new subject. If the human raises a new subject inside a topic, answer there and open a linked new topic when useful.
+- Stop drift, link a successor: bring the topic back to its subject and continue the new subject in a new topic linked from the old one. `hive_update_thread` corrects a mistaken anchor; never rename or re-anchor a topic to repurpose its history, and never rename one the human named.
+- Before forwarding a worker request, check its topic carries the subject it continues. A request keeps the topic it was raised in; if that is wrong, answer it with `hive_answer_request` asking the worker to re-raise it with the right `thread_id`.
+
+Before every publish, request or forward, check:
+
+1. What single subject is this?
+2. Which message or topic already carries it?
+3. If none, why is a new topic needed?
+4. Is this for the human, or for a cell?
+
+Examples:
+
+- **Child cell continuing a parent's subject:** a fix cell split from an investigation posts its result with the investigation topic's `thread_id`, omitting `bead_id` to inherit the anchor and naming the fix cell in the text.
+- **Merge approval:** ask in the topic where the human raised the problem, not a new "Merge PR" topic; the merge and verification results follow there too.
+- **Incidental status:** while answering about one cell, another cell's review passes. Record it on that cell; it is not part of this answer.
+
+For human decisions or actions in this hive, use `hive_request_input` as above. With `reply_to`, the cell defaults to the topic's cell (or the message's cell). With `thread_id` alone, the cell comes from the topic. With `bead_id` alone, the request reuses that cell's topic when exactly one is available in the hive; otherwise it starts a new topic. Do not pass a conflicting `thread_id` with `reply_to`; do not also call `request_human_input`. That standard tool remains for sessions outside Hive and for recovering pre-existing legacy requests. `hive_context` includes `input_requests` and its total: worker/reviewer/helper questions routed to you. Answer within your authority using `hive_answer_request`, or, after checking its topic (see “One subject per topic”), forward the same id with `hive_forward_request`, always supplying a plain-English `title` and `body` rewrite and optionally a `recommendation`. Explain what is being asked, why it matters and what each option does. Keep SHAs, field names and internal ids out unless the human needs them to decide. The rewrite is the main human-facing text; the worker’s original remains in a collapsed disclosure. If the worker edits a rewritten request, Hive shows the current worker text and sends you a rewrite-needed notice through the existing queen notification. Read its current revisions in `input_requests`, then refresh the same request with `hive_forward_request`, supplying a new plain-English `title` and `body`. Answer routing stays with the worker. Use the current request and route revisions. Queen answers are attributed as queen answers, never human approval. Queen-stage requests and queen answers stay in the agent queue/audit and out of human views; only forwarding, a queen asking directly, or a missing queen makes a request visible to the human. Human step-in is not supported. Do not copy queued questions into the human conversation. Recover your own requests with `hive_list_my_requests` and withdraw with `hive_withdraw_request` when an answer arrived elsewhere. Include `[Open Hive message](<link>)` when the question concerns a specific message or topic. A missing native tool requires checking membership or refreshing the agent terminal; do not silently switch queues. Surface conflicting higher-priority generic instructions for human correction.
 
 You can attach screenshots to `hive_request_input` with `attachments: [{file: "before.png", alt: "Settings before the change"}]`. `hive_context` returns the per-session `attachments_inbox`, including in cell scope. Save images there and pass bare names only: PNG, JPEG, GIF or WebP, up to four images, each at most 5 MB. Each session has its own inbox; the same filename in another session stays separate. Only files in your own inbox can be attached. Files already in the old shared inbox are not adopted; save them again in your session’s inbox. Every requester may attach; worker, reviewer and helper images stay private with their request until the queen forwards it. Forwarding keeps the same images, shown on the request in the conversation and request card, with the message image viewer. Dedupe updates retain their images; omit `attachments` or repeat the same names and descriptions. Use a new request to change images.
 
@@ -217,22 +240,11 @@ When there is a choice, always pass `options` and never list the choices only in
 
 ## Talk to the human
 
-- Follow “Answer once, in the same topic” above: mixed findings and an ask go together in one `hive_request_input` with `reply_to`, findings in its body and choices in `options`. Use `hive_publish` only when nothing is being asked:
-  - answers to their messages;
-  - meaningful milestones and results;
-  - significant changes of approach, scope or timing;
-  - material blockers, and how you are handling them;
-  - settled decisions and trade-offs;
-  - completion and verification outcomes.
+- Follow “Answer once, in the same topic” above and “One subject per topic” below. Use `hive_publish` only when nothing is being asked: answers, results, changes of approach, scope or timing, material blockers, settled decisions and verification outcomes.
 - Check each new human topic’s anchor against its subject; a stale map selection can file it under unrelated work. Move a mistaken anchor with `hive_update_thread(thread_id, bead_id)` while preserving a human-chosen title.
 - Pass `bead_id` for the main cell when publishing, or use `hive_update_thread` to anchor an existing topic to its main cell. Text mentions must name real cells and automatically add related cells; they do not choose the topic anchor. Inline code and code blocks are plain text: wrap an example or a non-cell `hive-` term in backticks.
 - One update says what changed, why it matters and what comes next. Post it in the topic about that item, with `bead_id` when it is about one cell, and make it self-contained.
 - Routine bookkeeping stays on the cells: record updates, unchanged or repeated status, and worker-by-worker chatter. Do not post updates on a timer.
-- The conversation is grouped into topics. The human sees the topics about the item they select, so keep each topic on one subject:
-  - To answer a message, pass its `reply_to`. The answer joins that message's topic.
-  - To add to a topic without answering one message, pass its `thread_id` (from `hive_context` `threads`, or the `topic:` line of a delivered message).
-  - For a new subject, start a topic: leave out `reply_to` and `thread_id`, give a short `thread_title`, and pass the `bead_id` it is about. Without a title, the first line names it.
-  - When a topic has drifted, rename it or move it to the item it is now about with `hive_update_thread`. Never rename a topic the human named; ask them instead.
 - What you type in your terminal is not shown in the Hive conversation. An answer given only there is lost to the human.
 - A message the human writes in Hive reaches your terminal in a short form:
 
@@ -247,7 +259,7 @@ When there is a choice, always pass `options` and never list the choices only in
 
   The `Re` line says who the answer is for: `your message`, `session <id>` (a worker, or an earlier queen) or `an earlier human message`. When it answers a worker, pass it on to that session, or act on it yourself if you can. Look up the item, its id and status, or the full earlier message with `hive_context` when you need them.
 - Answer every `[Hive]` message following “Answer once, in the same topic” above, using that `reply_to` id, never only in your terminal. A visible answer is what settles a human message; it also confirms receipt.
-  - One message can answer several: list the other human message ids in `answers`.
+  - One message can answer several about the same subject in the same topic: list the other human message ids in `answers`. Answer a question in another topic there.
   - `hive_acknowledge_input` confirms receipt only. Use it when you have taken a message on board but cannot answer yet. The message keeps waiting for your answer under `awaiting_response`.
   - The human can withdraw a message of theirs. `hive_context` lists those under `withdrawn_by_human` and marks them `withdrawn_by_human: true`; they leave `awaiting_response`. Do not answer a withdrawn message.
   - If the human tells you in a message to ignore an earlier one, settle it with a short `hive_publish` acknowledgement that lists it in `answers` (for example "Ignoring that one as asked.") rather than leaving it waiting.
