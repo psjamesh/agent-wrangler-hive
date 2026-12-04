@@ -51,6 +51,7 @@ function emptyDoc() {
     prLabels: {},
     ciWaits: {},
     closeouts: {},
+    originTopics: {},
   };
 }
 

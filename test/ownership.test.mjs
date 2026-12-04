@@ -2821,3 +2821,20 @@ test('a move into another hive must land inside one of that hive’s clusters', 
   await assert.rejects(updateBead(f.rt, both, { bead_id: 'a', parent_id: 'other-root' }), err => /must sit inside a cluster/.test(err.message) && /other-ws/.test(err.message) && !/- ws "ws"/.test(err.message));
   await updateBead(f.rt, both, { bead_id: 'a', parent_id: 'other-ws' });
 });
+
+test('a launch carries its cell\'s originating topic into the brief, including later launches', async () => {
+  const f = fixture(0);
+  await dispatchFixture(f);
+  const intents = [];
+  const spawn = f.host.sessions.spawn;
+  f.host.sessions.spawn = async opts => { intents.push(opts.intent); return spawn(opts); };
+  f.rt.metadata.mutate(d => { d.threads.cell = { thr_0123456789ab: { id: 'thr_0123456789ab', cellId: 'cell', title: 'Compaction labels', beadId: 'ws', origin: 'new', count: 0 }, thr_ba9876543210: { id: 'thr_ba9876543210', cellId: 'cell', title: 'Private', origin: 'request', count: 0 } }; });
+  await assert.rejects(workers.spawnWorker(f.rt, f.host, f.actor(), { bead_id: 'a', intent: 'build it', thread_id: 'thr_ba9876543210' }), /human can see/);
+  const out = await workers.spawnWorker(f.rt, f.host, f.actor(), { bead_id: 'a', intent: 'build it', thread_id: 'thr_0123456789ab' });
+  assert.equal(f.doc().originTopics.a.threadId, 'thr_0123456789ab');
+  assert.match(intents.at(-1), /continues the conversation topic "Compaction labels" \(thread_id thr_0123456789ab\)/);
+  await workers.spawnWorker(f.rt, f.host, f.actor(out.session_id), { bead_id: 'a', intent: 'check' }, { role: 'investigator' });
+  assert.match(intents.at(-1), /thread_id "thr_0123456789ab"/);
+  await workers.spawnWorker(f.rt, f.host, f.actor(), { bead_id: 'b', intent: 'build it' });
+  assert.doesNotMatch(intents.at(-1), /continues the conversation topic/);
+});

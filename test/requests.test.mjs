@@ -608,8 +608,9 @@ for (const destination of ['reply_to', 'thread_id']) test(`private ${destination
   const privatePublication = await f.conv.publish(f.rt, f.actor, args, f.host);
   assert.deepEqual(privatePublication.answered, []);
   assert.doesNotMatch(JSON.stringify(f.projection()), /Private discussion answer/);
-  const publicPublication = await f.conv.publish(f.rt, f.actor, { text: 'Visible answer to both', reply_to: first.id, answers: [second.id] }, f.host);
-  assert.deepEqual(publicPublication.answered.sort(), [first.id, second.id].sort());
+  await assert.rejects(f.conv.publish(f.rt, f.actor, { text: 'Visible answer to both', reply_to: first.id, answers: [second.id] }, f.host), /another topic/);
+  assert.deepEqual((await f.conv.publish(f.rt, f.actor, { text: 'Visible answer one', reply_to: first.id }, f.host)).answered, [first.id]);
+  assert.deepEqual((await f.conv.publish(f.rt, f.actor, { text: 'Visible answer two', reply_to: second.id }, f.host)).answered, [second.id]);
   assert.equal(f.conv.inboxPage(f.rt, { cellId: 'cell', awaiting: 'queen' }).count, 0);
   assert.equal((await f.conv.cellContextConversation(f.rt, f.host, f.actor)).awaiting_response_total, 0);
 });
@@ -896,13 +897,16 @@ test('worker request replies stay private and do not answer human messages', asy
   await assert.rejects(f.create(other, { reply_to: r.messageId }), /Unknown|unavailable/);
 });
 
-test('thread-only request takes the topic bead while an explicit conflicting bead is rejected', async t => {
+test('thread-only request takes the topic bead while an explicit bead keeps its own work association', async t => {
   const f = await routingFixture(t);
   const h = await f.conv.recordHumanInput(f.rt, { cellId: 'cell', text: 'Scope question', beadId: 'hive-work' });
   const r = await f.create(queen, { thread_id: h.threadId });
   assert.equal(r.beadId, 'hive-work');
   assert.equal(r.threadId, h.threadId);
-  await assert.rejects(f.create(queen, { thread_id: h.threadId, bead_id: 'hive-other' }), /Topic and cell context disagree/);
+  const other = await f.create(queen, { thread_id: h.threadId, bead_id: 'hive-other' });
+  assert.equal(other.threadId, h.threadId);
+  assert.equal(other.beadId, 'hive-other');
+  assert.equal(f.rt.metadata.read().threads.cell[h.threadId].beadId, 'hive-work');
 });
 
 test('bead-only request reuses its sole visible topic in the cell', async t => {
@@ -1545,4 +1549,257 @@ for (const legacy of [false, true]) test(`queen answers stay answered after ${le
   assert.equal(seen.find(m => m.id === asked.messageId)?.text, 'Ship now or wait?');
   assert.deepEqual(seen.find(m => m.id === hid).response.answers.map(a => a.messageId), [asked.messageId]);
   assert.doesNotMatch(JSON.stringify(seen), /SECRET PRIVATE TITLE/);
+});
+
+async function destinationFixture(t) {
+  const f = await routingFixture(t);
+  f.rt.snapshots.graph.beads['hive-cluster'] = { id: 'hive-cluster', parentId: 'hive-root', title: 'Compaction labels', status: 'open', kind: 'workstream' };
+  f.rt.snapshots.graph.beads['hive-child'] = { id: 'hive-child', parentId: 'hive-cluster', title: 'Capture screenshots', status: 'open', ownerSessionId: worker };
+  f.rt.metadata.mutate(d => { d.bindings.cell = [{ active: true, sessionId: worker, beadId: 'hive-child', role: 'worker' }]; });
+  f.publish = (sessionId, args) => f.conv.publish(f.rt, { sessionId, role: sessionId === queen ? 'queen' : 'worker', cell: f.rt.metadata.cell('cell') }, args, f.host);
+  f.require = () => f.rt.metadata.mutate(d => { d.cells.cell.threadDestinations = 'require'; });
+  f.topics = () => Object.keys(f.rt.metadata.read().threads.cell || {}).sort();
+  f.humanThread = threadId => f.conv.threadHistory(f.rt, { cellId: 'cell', threadId }).messages;
+  return f;
+}
+
+test('publish without a destination warns with candidates, and refuses once the hive requires destinations', async t => {
+  const f = await destinationFixture(t);
+  const h = await f.conv.recordHumanInput(f.rt, { cellId: 'cell', text: 'How are the labels going?', beadId: 'hive-cluster' });
+  const warned = await f.publish(queen, { text: 'Labels are in progress.' });
+  assert.notEqual(warned.thread_id, h.threadId);
+  assert.match(warned.destination_warning, /No destination given/);
+  assert.ok(warned.destination_warning.includes(h.threadId) && warned.destination_warning.includes(`awaiting answer: ${h.id}`));
+  f.require();
+  const before = f.topics(), version = f.rt.metadata.version;
+  await assert.rejects(f.publish(queen, { text: 'Another update.' }), err => /No destination given/.test(err.message) && err.message.includes(h.threadId));
+  await assert.rejects(f.publish(queen, { text: 'Named only.', thread_title: 'Legacy title' }), /No destination given/);
+  await assert.rejects(f.publish(queen, { text: 'Both.', thread_id: h.threadId, new_topic: { title: 'X', reason: 'Y' } }), /cannot be combined/);
+  await assert.rejects(f.publish(queen, { text: 'No reason.', new_topic: { title: 'X' } }), /reason/);
+  assert.deepEqual(f.topics(), before);
+  assert.equal(f.rt.metadata.version, version);
+  const continued = await f.publish(queen, { text: 'Screenshots attached soon.', thread_id: h.threadId });
+  assert.equal(continued.thread_id, h.threadId);
+  assert.equal(continued.destination_warning, undefined);
+});
+
+test('an explicit new topic works with unrelated human input pending and records its reason', async t => {
+  const f = await destinationFixture(t);
+  f.require();
+  const h = await f.conv.recordHumanInput(f.rt, { cellId: 'cell', text: 'Unrelated question', beadId: 'hive-other' });
+  const out = await f.publish(queen, { text: 'Keychain fix is merged.', new_topic: { title: 'Keychain fix', reason: 'Independent subject with no existing topic.' } });
+  assert.equal(out.destination_warning, undefined);
+  assert.deepEqual(out.pending_human_input.map(p => p.message_id), [h.id]);
+  const topic = f.rt.metadata.read().threads.cell[out.thread_id];
+  assert.equal(topic.title, 'Keychain fix');
+  assert.equal(topic.reason, 'Independent subject with no existing topic.');
+  assert.equal(f.conv.awaitingQueen(f.rt.metadata.read().conversation.cell.find(m => m.id === h.id)), true);
+});
+
+test('requests without a destination warn in phase 1, refuse when required, and never pick the latest of several topics', async t => {
+  const f = await destinationFixture(t);
+  const first = await f.conv.recordHumanInput(f.rt, { cellId: 'cell', text: 'First about work', beadId: 'hive-work' });
+  const latest = await f.conv.recordHumanInput(f.rt, { cellId: 'cell', text: 'Latest about work', beadId: 'hive-work' });
+  const warned = await f.create(queen, { bead_id: 'hive-work' });
+  assert.ok(![first.threadId, latest.threadId].includes(warned.threadId));
+  assert.match(warned.destination_warning, /No destination given/);
+  assert.ok(warned.destination_warning.includes(first.threadId) && warned.destination_warning.includes(latest.threadId));
+  f.require();
+  const before = f.topics(), count = Object.keys(f.rt.metadata.read().requests).length;
+  await assert.rejects(f.create(worker, { bead_id: 'hive-work' }), /No destination given/);
+  await assert.rejects(f.create(worker, {}), /No destination given/);
+  assert.deepEqual(f.topics(), before);
+  assert.equal(Object.keys(f.rt.metadata.read().requests).length, count);
+  const fresh = await f.create(worker, { bead_id: 'hive-work', new_topic: { title: 'Force-push approval', reason: 'Separate maintenance decision.' } });
+  assert.ok(!before.includes(fresh.threadId));
+  assert.equal(f.rt.metadata.read().threads.cell[fresh.threadId].reason, 'Separate maintenance decision.');
+  assert.equal(fresh.destination_warning, undefined);
+});
+
+test('cross-topic answers are refused while several answers within the destination topic settle together', async t => {
+  const f = await destinationFixture(t);
+  const a = await f.conv.recordHumanInput(f.rt, { cellId: 'cell', text: 'First question' });
+  const a2 = await f.conv.recordHumanInput(f.rt, { cellId: 'cell', text: 'Follow-up', threadId: a.threadId });
+  const b = await f.conv.recordHumanInput(f.rt, { cellId: 'cell', text: 'Are all the statuses needed?' });
+  const before = structuredClone(f.rt.metadata.read());
+  await assert.rejects(f.publish(queen, { text: 'Marks all as answered.', thread_id: a.threadId, answers: [a.id, b.id] }), /another topic/);
+  await assert.rejects(f.publish(queen, { text: 'Marks all as answered.', answers: [b.id] }), /reply_to or thread_id/);
+  await assert.rejects(f.publish(queen, { text: 'New overview.', new_topic: { title: 'Overview', reason: 'Requested summary' }, answers: [a.id] }), /reply_to or thread_id/);
+  assert.deepEqual(f.rt.metadata.read(), before);
+  const out = await f.publish(queen, { text: 'Both answered here.', reply_to: a2.id, answers: [a.id] });
+  assert.deepEqual(out.answered.sort(), [a.id, a2.id].sort());
+  const list = f.rt.metadata.read().conversation.cell;
+  assert.equal(f.conv.awaitingQueen(list.find(m => m.id === b.id)), true);
+});
+
+test('a child-cell request joins its parent-anchored topic and later approvals stay there through forwarding', async t => {
+  const f = await destinationFixture(t);
+  const h = await f.conv.recordHumanInput(f.rt, { cellId: 'cell', text: 'Can I see the compaction labels?', beadId: 'hive-cluster' });
+  await f.publish(queen, { text: 'The builder will capture screenshots.', reply_to: h.id });
+  const topicsBefore = f.topics();
+  const shots = await f.create(worker, { thread_id: h.threadId, bead_id: 'hive-child', title: 'Which label style?', body: 'Screenshots attached.', options: [{ id: 'auto', label: 'Auto (Recommended)' }, { id: 'manual', label: 'Manual' }] });
+  assert.equal(shots.threadId, h.threadId);
+  assert.equal(shots.beadId, 'hive-child');
+  assert.equal(f.rt.metadata.read().threads.cell[h.threadId].beadId, 'hive-cluster');
+  assert.ok(!f.humanThread(h.threadId).some(m => m.id === shots.messageId), 'unforwarded request stays private');
+  await f.publish(queen, { text: 'QUEEN PRIVATE NOTE', reply_to: shots.messageId });
+  const forwarded = await requests.forwardRequest(f.rt, f.host, queen, { request_id: shots.id, ...rev(shots) });
+  assert.equal(forwarded.id, shots.id);
+  assert.ok(f.humanThread(h.threadId).some(m => m.id === shots.messageId));
+  const answered = await requests.humanAnswer(f.rt, f.host, { request_id: shots.id, ...rev(forwarded), option_id: 'auto', receipt: 'shots' });
+  assert.equal(answered.answer.optionId, 'auto');
+  assert.equal(f.sent.at(-1).id, worker);
+  const merge = await f.create(worker, { thread_id: h.threadId, bead_id: 'hive-child', title: 'Merge the label change?', body: 'Approved head ready.', kind: 'approval' });
+  assert.equal(merge.threadId, h.threadId);
+  assert.deepEqual(f.topics(), topicsBefore);
+});
+
+test('the queen sets a public destination before forwarding, keeping id, options, audience and an audit trail', async t => {
+  const f = await destinationFixture(t);
+  const h = await f.conv.recordHumanInput(f.rt, { cellId: 'cell', text: 'Keychain fix status?', beadId: 'hive-work' });
+  const options = [{ id: 'push', label: 'Force-push (Recommended)' }, { id: 'rebase', label: 'Rebase' }];
+  const r = await f.create(worker, { bead_id: 'hive-work', new_topic: { title: 'Force-push', reason: 'Worker thought it separate' }, title: 'Force-push the fix branch?', body: 'Needed after rebase.', options });
+  const privateTopic = r.threadId;
+  await f.publish(queen, { text: 'PRIVATE QUEEN NOTE', reply_to: r.messageId });
+  await assert.rejects(requests.forwardRequest(f.rt, f.host, queen, { request_id: r.id, ...rev(r), thread_id: privateTopic }), /not visible to the human/);
+  const other = await f.create(worker, { bead_id: 'hive-work', new_topic: { title: 'Other', reason: 'Other subject' } });
+  await assert.rejects(requests.forwardRequest(f.rt, f.host, queen, { request_id: r.id, ...rev(r), thread_id: other.threadId }), /not visible to the human/);
+  await assert.rejects(requests.forwardRequest(f.rt, f.host, queen, { request_id: r.id, revision: r.revision + 1, route_revision: r.routeRevision, thread_id: h.threadId }), /revision/);
+  assert.equal(f.rt.metadata.read().requests[r.id].threadId, privateTopic);
+  const moved = await requests.forwardRequest(f.rt, f.host, queen, { request_id: r.id, ...rev(r), reply_to: h.id, recommendation: 'Push it.' });
+  assert.equal(moved.id, r.id);
+  assert.equal(moved.threadId, h.threadId);
+  assert.equal(moved.replyTo, h.id);
+  assert.equal(moved.audience, 'human');
+  assert.deepEqual(moved.options, f.rt.metadata.read().requests[r.id].options);
+  assert.deepEqual(moved.options.map(o => o.id), ['push', 'rebase']);
+  assert.deepEqual(moved.destinationHistory.map(e => [e.from.threadId, e.to.threadId, e.to.replyTo, e.by]), [[privateTopic, h.threadId, h.id, queen]]);
+  assert.equal(moved.destinationHistory[0].revision, r.revision);
+  const message = f.rt.metadata.read().conversation.cell.find(m => m.id === r.messageId);
+  assert.equal(message.threadId, h.threadId);
+  assert.ok(f.humanThread(h.threadId).some(m => m.id === r.messageId));
+  assert.ok(f.rt.metadata.read().threads.cell[privateTopic], 'the private discussion keeps its topic');
+  const human = JSON.stringify([f.conv.threadList(f.rt, { cellId: 'cell' }), f.humanThread(h.threadId), f.projection()]);
+  assert.doesNotMatch(human, /PRIVATE QUEEN NOTE/);
+  const listed = f.conv.threadList(f.rt, { cellId: 'cell' }).threads.map(t => t.id);
+  assert.ok(listed.includes(h.threadId) && !listed.includes(privateTopic));
+  assert.equal(f.conv.awaitingQueen(f.rt.metadata.read().conversation.cell.find(m => m.id === h.id)), true, 'a worker request never answers the human');
+  await assert.rejects(requests.forwardRequest(f.rt, f.host, queen, { request_id: r.id, ...rev(moved), thread_id: h.threadId }), /once the human has seen it/);
+  const answered = await requests.humanAnswer(f.rt, f.host, { request_id: r.id, ...rev(moved), option_id: 'push', receipt: 'moved' });
+  assert.equal(answered.id, r.id);
+  assert.equal(answered.answer.optionId, 'push');
+  assert.equal(answered.answer.inputRevision, moved.revision);
+});
+
+test('rerouting an unshared request topic removes the empty private topic', async t => {
+  const f = await destinationFixture(t);
+  const h = await f.conv.recordHumanInput(f.rt, { cellId: 'cell', text: 'Status?' });
+  const r = await f.create(worker, { new_topic: { title: 'Mine', reason: 'Guess' } });
+  await requests.forwardRequest(f.rt, f.host, queen, { request_id: r.id, ...rev(r), thread_id: h.threadId });
+  assert.equal(f.rt.metadata.read().threads.cell[r.threadId], undefined);
+  assert.equal(f.rt.metadata.read().requests[r.id].threadId, h.threadId);
+});
+
+test('a queen request is human-facing from the start and cannot be rerouted', async t => {
+  const f = await destinationFixture(t);
+  const h = await f.conv.recordHumanInput(f.rt, { cellId: 'cell', text: 'Status?' });
+  const r = await f.create(queen, { new_topic: { title: 'Mine', reason: 'Separate decision' } });
+  assert.equal(r.audience, 'human');
+  await assert.rejects(requests.forwardRequest(f.rt, f.host, queen, { request_id: r.id, ...rev(r), thread_id: h.threadId }), /queen|human has seen/);
+  assert.equal(f.rt.metadata.read().requests[r.id].threadId, r.threadId);
+});
+
+test('a cell records its originating topic, lists it first for its worker and shows it in bead context', async t => {
+  const f = await destinationFixture(t);
+  const origin = await f.conv.recordHumanInput(f.rt, { cellId: 'cell', text: 'Compaction labels please', beadId: 'hive-cluster' });
+  await f.conv.recordHumanInput(f.rt, { cellId: 'cell', text: 'Other', beadId: 'hive-child' });
+  const queenActor = { sessionId: queen, role: 'queen', cell: f.rt.metadata.cell('cell'), cells: [{ cell: f.rt.metadata.cell('cell'), role: 'queen' }] };
+  const workerActor = { sessionId: worker, role: 'worker', cell: f.rt.metadata.cell('cell'), cells: [{ cell: f.rt.metadata.cell('cell'), role: 'worker' }] };
+  const privateRequest = await f.create(worker, { new_topic: { title: 'Private', reason: 'Private' } });
+  assert.throws(() => f.conv.setOriginTopic(f.rt, queenActor, 'hive-child', privateRequest.threadId), /human can see/);
+  assert.throws(() => f.conv.setOriginTopic(f.rt, { ...workerActor }, 'hive-work', origin.threadId), /claim holder/);
+  const set = f.conv.setOriginTopic(f.rt, queenActor, 'hive-child', origin.threadId);
+  assert.equal(set.thread_id, origin.threadId);
+  assert.equal(set.anchor, 'hive-cluster');
+  const ctx = await f.conv.cellContextConversation(f.rt, f.host, workerActor, { bead_id: 'hive-child' });
+  assert.equal(ctx.origin_topic.thread_id, origin.threadId);
+  assert.ok(ctx.threads.some(t => t.thread_id === origin.threadId));
+  const warned = await f.create(worker, { bead_id: 'hive-child' });
+  assert.match(warned.destination_warning, new RegExp(`Candidate topics: ${origin.threadId} "[^"]*" \\(anchor hive-cluster\\) \\[origin of this work\\]`));
+  assert.notEqual(warned.threadId, origin.threadId, 'the origin is listed, never used implicitly');
+  f.conv.setOriginTopic(f.rt, { ...workerActor }, 'hive-child', '');
+  assert.equal(f.conv.originTopic(f.rt.metadata.read(), 'cell', 'hive-child'), null);
+  const { workTools } = await import('../server/tools.js');
+  const update = workTools.find(tool => tool.name === 'hive_update_bead');
+  const out = await update.handler({ host: f.host, caller: queen }, { bead_id: 'hive-child', origin_thread_id: origin.threadId });
+  assert.equal(out.isError, undefined, out.content?.[0]?.text);
+  assert.equal(f.conv.originTopic(f.rt.metadata.read(), 'cell', 'hive-child').thread_id, origin.threadId);
+});
+
+test('rerouting from a public topic keeps the queen-worker discussion private, including later replies and pruning', async t => {
+  const f = await destinationFixture(t);
+  const a = await f.conv.recordHumanInput(f.rt, { cellId: 'cell', text: 'Source subject' });
+  const b = await f.conv.recordHumanInput(f.rt, { cellId: 'cell', text: 'Destination subject' });
+  const r = await f.create(worker, { thread_id: a.threadId });
+  const secret = await f.publish(queen, { text: 'SECRET DISCUSSION BEFORE FORWARD', reply_to: r.messageId });
+  const human = () => JSON.stringify(f.conv.humanConversationDoc(f.rt.metadata.read(), 'cell').conversation.cell);
+  assert.doesNotMatch(human(), /SECRET DISCUSSION/);
+  const moved = await requests.forwardRequest(f.rt, f.host, queen, { request_id: r.id, ...rev(r), thread_id: b.threadId });
+  assert.doesNotMatch(human(), /SECRET DISCUSSION/);
+  await f.publish(queen, { text: 'SECRET FOLLOW-UP', reply_to: secret.message_id });
+  assert.doesNotMatch(human(), /SECRET/);
+  await assert.rejects(f.publish(queen, { text: 'Answer from private', reply_to: secret.message_id, answers: [a.id] }), /Private discussion/);
+  const seen = viewer => f.conv.audienceConversationDoc(f.rt.metadata.read(), 'cell', viewer).conversation.cell.map(m => m.text).join('\n');
+  assert.match(seen({ role: 'queen', sessionId: queen }), /SECRET DISCUSSION BEFORE FORWARD/);
+  assert.match(seen({ role: 'worker', sessionId: worker }), /SECRET DISCUSSION BEFORE FORWARD/);
+  assert.doesNotMatch(seen({ role: 'worker', sessionId: other }), /SECRET/);
+  await requests.humanAnswer(f.rt, f.host, { request_id: r.id, ...rev(moved), text: 'Yes', receipt: 'held' });
+  f.rt.metadata.mutate(d => { f.conv.preserveRequestAudience(d, d.requests[r.id]); delete d.requests[r.id]; });
+  assert.doesNotMatch(human(), /SECRET/);
+  assert.ok(f.humanThread(b.threadId).some(m => m.id === r.messageId));
+});
+
+test('a moved request no longer authorizes its old topic title', async t => {
+  const f = await destinationFixture(t);
+  const h = await f.conv.recordHumanInput(f.rt, { cellId: 'cell', text: 'Public destination' });
+  const r = await f.create(worker, { title: 'SECRET ORIGINAL TITLE', new_topic: { title: 'SECRET ORIGINAL TITLE', reason: 'Private' } });
+  const s = await f.create(worker, { thread_id: r.threadId, title: 'Other public decision' });
+  f.conv.updateThread(f.rt, f.actor, { thread_id: r.threadId, title: 'SECRET ORIGINAL TITLE' });
+  await requests.forwardRequest(f.rt, f.host, queen, { request_id: r.id, ...rev(r), thread_id: h.threadId, title: 'Public rewritten title' });
+  await requests.forwardRequest(f.rt, f.host, queen, { request_id: s.id, ...rev(s) });
+  const list = f.conv.threadList(f.rt, { cellId: 'cell' });
+  assert.doesNotMatch(JSON.stringify(list), /SECRET ORIGINAL TITLE/);
+  assert.equal(list.threads.find(t => t.id === r.threadId).title, 'Other public decision');
+});
+
+test('held discussion in a private source topic stays reachable for the queen and requester only', async t => {
+  const f = await destinationFixture(t);
+  const h = await f.conv.recordHumanInput(f.rt, { cellId: 'cell', text: 'Public destination' });
+  const r = await f.create(worker, { new_topic: { title: 'Private topic', reason: 'Private' } });
+  const secret = await f.publish(queen, { text: 'PRIVATE SOURCE DISCUSSION', reply_to: r.messageId });
+  await requests.forwardRequest(f.rt, f.host, queen, { request_id: r.id, ...rev(r), thread_id: h.threadId });
+  const ids = viewer => f.conv.audienceConversationDoc(f.rt.metadata.read(), 'cell', viewer).conversation.cell.map(m => m.id);
+  for (const viewer of [{ role: 'queen', sessionId: queen }, { role: 'worker', sessionId: worker }]) assert.ok(ids(viewer).includes(secret.message_id), viewer.role);
+  assert.ok(!ids({ role: 'worker', sessionId: other }).includes(secret.message_id));
+  assert.ok(!ids({ role: 'human' }).includes(secret.message_id));
+  const reply = await f.publish(queen, { text: 'PRIVATE SOURCE REPLY', reply_to: secret.message_id });
+  assert.equal(reply.thread_id, r.threadId);
+  assert.doesNotMatch(JSON.stringify(f.conv.threadList(f.rt, { cellId: 'cell' })), /Private topic|PRIVATE SOURCE/);
+  assert.doesNotMatch(JSON.stringify(f.conv.humanConversationDoc(f.rt.metadata.read(), 'cell').conversation.cell), /PRIVATE SOURCE/);
+});
+
+test('the requester keeps held discussion after its moved request is pruned', async t => {
+  const f = await destinationFixture(t);
+  const a = await f.conv.recordHumanInput(f.rt, { cellId: 'cell', text: 'Source' });
+  const b = await f.conv.recordHumanInput(f.rt, { cellId: 'cell', text: 'Destination' });
+  const r = await f.create(worker, { thread_id: a.threadId });
+  const secret = await f.publish(queen, { text: 'PRIVATE RETAINED DISCUSSION', reply_to: r.messageId });
+  const moved = await requests.forwardRequest(f.rt, f.host, queen, { request_id: r.id, ...rev(r), thread_id: b.threadId });
+  await requests.humanAnswer(f.rt, f.host, { request_id: r.id, ...rev(moved), text: 'Yes', receipt: 'held-prune' });
+  f.rt.metadata.mutate(d => { f.conv.preserveRequestAudience(d, d.requests[r.id]); delete d.requests[r.id]; });
+  const ids = viewer => f.conv.audienceConversationDoc(f.rt.metadata.read(), 'cell', viewer).conversation.cell.map(m => m.id);
+  assert.ok(ids({ role: 'worker', sessionId: worker }).includes(secret.message_id));
+  assert.ok(ids({ role: 'queen', sessionId: queen }).includes(secret.message_id));
+  assert.ok(!ids({ role: 'worker', sessionId: other }).includes(secret.message_id));
+  assert.ok(!ids({ role: 'human' }).includes(secret.message_id));
 });
