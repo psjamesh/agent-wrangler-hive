@@ -23,6 +23,7 @@ class Node {
   set textContent(s) { this.childNodes = []; this.append(new Node(null, s)); }
   set innerHTML(s) { const stack = [this]; for (const part of s.split(/(<[^>]+>)/).filter(Boolean)) { if (part.startsWith('</')) stack.pop(); else if (part.startsWith('<')) { const n = new Node(part.match(/^<(\w+)/)[1]); const href = part.match(/href="([^"]+)"/); if (href) n.setAttribute('href', href[1]); stack.at(-1).append(n); stack.push(n); } else stack.at(-1).append(new Node(null, part)); } }
   querySelectorAll(selector) { return this.childNodes.flatMap(n => [...(n.nodeType === 1 && (selector === 'a[href]' ? n.tagName === 'A' && n.getAttribute('href') : n.tagName === selector.toUpperCase()) ? [n] : []), ...n.querySelectorAll(selector)]); }
+  isEqualNode(o) { return this.nodeType === o.nodeType && this.data === o.data && JSON.stringify(this.attributes) === JSON.stringify(o.attributes) && this.childNodes.length === o.childNodes.length && this.childNodes.every((n, i) => n.isEqualNode(o.childNodes[i])); }
   getBoundingClientRect() { return { x: 0, y: 0, width: 800, height: 600, left: 0, top: 0, right: 800, bottom: 600 }; }
 }
 function dom(t) {
@@ -246,4 +247,34 @@ for (const scenario of [
   const graph = { sessions: ['worker', 'queen', 'target'].map(sessionId => ({ sessionId })) };
   const el = requestCard(r, { cell: { id: 'cell', queenSessionId: 'queen' }, graph, api: {}, ui: createUi(), ctx: { busy: () => false } });
   assert.deepEqual(el.querySelectorAll('a[href]').map(a => a.getAttribute('href')), scenario.expected);
+});
+
+test('search highlighting inside an id keeps one hover reference with its title', async t => {
+  dom(t);
+  const { marked, previewReferences } = await import('../public/global-inbox.js');
+  const { h } = await import('../public/dom.js');
+  const cell = { id: 'cell-one', rootBeadId: 'hive-root' };
+  const hive = { cells: { 'cell-one': cell }, beads: { 'hive-root': { id: 'hive-root' }, 'hive-one': { id: 'hive-one', parentId: 'hive-root', title: 'One', status: 'open' } } };
+  const el = previewReferences({ hive }, cell.id, h('span', {}, marked('See hive-one and hive-one.', 'one')));
+  const refs = el.querySelectorAll('span').filter(n => n.getAttribute('class') === 'hive-bead-reference');
+  assert.deepEqual(refs.map(n => [n.textContent, n.getAttribute('title'), n.querySelectorAll('mark').length]), [['hive-one', 'One · Open', 1], ['hive-one', 'One · Open', 1]]);
+  assert.equal(el.textContent, 'See hive-one and hive-one.');
+});
+
+test('answered choices link their ids', t => {
+  dom(t);
+  const cell = { id: 'cell-one', rootBeadId: 'hive-root' };
+  const hive = { cells: { 'cell-one': cell }, beads: { 'hive-root': { id: 'hive-root' }, 'hive-one': { id: 'hive-one', parentId: 'hive-root', title: 'One', status: 'open' } } };
+  const card = requestCard({ id: 'r', audience: 'human', state: 'answered', title: 'Question', body: 'Body', options: [{ id: 'yes', label: 'Ship hive-one' }], answer: { author: 'human', optionId: 'yes' }, delivery: { state: 'delivered' } }, { cell, graph: { sessions: [] }, api: {}, ui: createUi(), ctx: { hive, busy: () => false } });
+  assert.equal(card.querySelectorAll('a').filter(n => n.textContent === 'hive-one').length, 1);
+});
+
+test('cached message references refresh their status', t => {
+  dom(t);
+  const cell = { id: 'cell-one', rootBeadId: 'hive-root', enabled: true, messages: [{ id: 'm', author: 'session', text: 'hive-one', at: 1 }] };
+  const hive = { cells: { 'cell-one': cell }, beads: { 'hive-root': { id: 'hive-root' }, 'hive-one': { id: 'hive-one', parentId: 'hive-root', title: 'One', status: 'open' } } };
+  const args = { cell, hive, graph: { sessions: [] }, api: {}, ui: createUi(), ctx: { uiVersion: 0, busy: () => false } };
+  renderConversation(args);
+  Object.assign(hive.beads['hive-one'], { status: 'closed', outcome: 'done' });
+  assert.equal(renderConversation(args).list.querySelectorAll('a')[0].getAttribute('title'), 'One · Done');
 });

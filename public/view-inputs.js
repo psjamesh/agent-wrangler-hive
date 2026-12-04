@@ -3,7 +3,8 @@ import { cellWaitingItems } from './waiting-model.js';
 import { closedKey } from './workstream-view.js';
 
 const names = graph => (graph?.sessions || []).map(s => [s.sessionId, s.name, s.label, s.lastLabel, s.status, s.archived, s.dormant, Boolean(s.exitOutput)]);
-const beadNames = hive => Object.values(hive.beads).map(b => [b.id, b.title, b.parentId]);
+const beadNames = hive => Object.values(hive.beads).map(b => [b.id, b.title, b.parentId, b.status, b.outcome, b.reviewState]);
+const cellNames = ctx => [Object.values(ctx.hive.cells || {}).map(c => [c.id, c.rootBeadId, c.taskId]), (ctx.graph?.tasks?.tasks || []).map(t => [t.id, t.name])];
 
 export function conversationInputs(ctx, cell) {
   const thread = ctx.ui.openThread?.(cell.id);
@@ -13,7 +14,7 @@ export function conversationInputs(ctx, cell) {
     thread ? cell.threads?.find(t => t.id === thread) : cell.threads,
     thread ? null : [cell.threadsAfter, cell.threadsTruncated],
     cell.inbox, cell.requests, cell.requestCounts, cell.topicRelations,
-    ctx.hive.metaEpoch, beadNames(ctx.hive), names(ctx.graph), queenNeedsAttention(ctx.graph, cell), queenNotResponding(ctx.graph, cell), queenStopped(ctx.graph, cell), queenSuspended(ctx.graph, cell), ctx.uiVersion, ctx.ui.selectedBeadId?.(), ctx.ui.topicAboutFor?.(cell.id),
+    ctx.hive.metaEpoch, beadNames(ctx.hive), cellNames(ctx), names(ctx.graph), queenNeedsAttention(ctx.graph, cell), queenNotResponding(ctx.graph, cell), queenStopped(ctx.graph, cell), queenSuspended(ctx.graph, cell), ctx.uiVersion, ctx.ui.selectedBeadId?.(), ctx.ui.topicAboutFor?.(cell.id),
     ['hive-send', 'hive-thread-history', 'hive-thread-list', 'hive-inbox', 'hive-thread-rename', 'hive-ack', 'hive-ack-undo', 'hive-withdraw', 'hive-withdraw-undo', 'hive-deliver', 'hive-request-answer', 'hive-request-dismiss', 'hive-request-retry'].map(ctx.busy),
   ]);
 }
