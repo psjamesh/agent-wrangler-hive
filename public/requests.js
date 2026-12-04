@@ -42,7 +42,7 @@ export function answerRequestOption(r, optionId, { ui, ctx }) {
   if (signature(r) !== formFor(ui, r).signature) { ctx.onError?.(); return false; }
   return submitRequest(ui, r, ctx, 'hive-request-answer', { option_id: optionId, text: ui.draftFor(`request:${r.id}`).trim() });
 }
-export function requestCard(r, { cell, graph, api, ui, ctx }) {
+export function requestCard(r, { cell, graph, api, ui, ctx, links = null }) {
   if (!r) return h('div', { class: 'hive-muted' }, 'This request is no longer available.');
   if (!visibleToHuman(r)) return null;
   const form = formFor(ui, r), key = `request:${r.id}`, sig = signature(r);
@@ -50,7 +50,7 @@ export function requestCard(r, { cell, graph, api, ui, ctx }) {
   const busy = form.pending || ctx.busy('hive-request-answer') || ctx.busy('hive-request-dismiss') || ctx.busy('hive-request-retry');
   const author = requestAuthor(graph, r);
   const display = requestDisplay(r);
-  const beadLinks = beadLinkOptions({ graph, cell, ui, ctx });
+  const beadLinks = links || beadLinkOptions({ hive: ctx?.hive, graph, cell, ui, ctx });
   const md = text => markdown(api, text, { sessions: graph?.sessions || [], ...beadLinks });
   const linked = el => beadLinks.cellId ? linkBeads(el, beadLinks) : el;
   const inert = el => beadLinks.cellId ? linkBeads(el, { ...beadLinks, inert: true }) : el;

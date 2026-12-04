@@ -1,5 +1,5 @@
 import { schedulesView } from './routine-view.js';
-import { inboxRows, needsRows, mergeRows, inboxRow, inboxFilters, inboxTotals, searchedInbox, searchStatus, marked, orderInboxTopics } from './global-inbox.js';
+import { inboxRows, needsRows, mergeRows, inboxRow, previewReferences, inboxFilters, inboxTotals, searchedInbox, searchStatus, marked, orderInboxTopics } from './global-inbox.js';
 import { searchTerms, topicMatches } from './inbox-search.js';
 import { beadReferences } from './bead-references.js';
 import { requestCard, needsHuman } from './requests.js';
@@ -9,7 +9,7 @@ import { conversationEpoch } from './view-state.js';
 import { confirmHive } from './confirm-dialog.js';
 import { imageDraft, imageComposer, messageImages } from './attachments.js';
 import { conversationInputs } from './view-inputs.js';
-import { h, syncChildren, markdown, relativeTime, sessionReference } from './dom.js';
+import { h, syncChildren, markdown, relativeTime, sessionReference, linkBeads } from './dom.js';
 import { hiveLink } from './deep-links.js';
 import { reactionGlyph } from './reaction-glyphs.js';
 
@@ -141,7 +141,8 @@ export function ackControls(m, cell, ui, ctx) {
     s?.kind === 'reply' ? h('span', { class: 'hive-badge' }, 'Answered by your reply') : null);
 }
 
-function messageItem({ m, cell, beads, graph, api, ui, ctx, target, replyKey }) {
+function messageItem({ m, cell, hive, beads, graph, api, ui, ctx, target, replyKey }) {
+  const links = beadLinkOptions({ hive: hive || ctx.hive || graph?.hive, graph, cell, ui, ctx });
   const controls = [
     cell.enabled && !cell.snapshot ? h('button', { type: 'button', class: 'hive-link-btn', onclick: () => ui.setReplyFor(replyKey, m.id) }, 'Reply') : null,
     m.author === 'session' ? ackControls(m, cell, ui, ctx) : null,
@@ -174,9 +175,9 @@ function messageItem({ m, cell, beads, graph, api, ui, ctx, target, replyKey }) 
       h('span', { class: 'hive-muted' }, relativeTime(m.at)),
       m.beadId ? h('button', { type: 'button', class: 'hive-chip', onclick: () => ui.selectBead(m.beadId) }, beads[m.beadId]?.title || m.beadId) : null),
     target && !reaction ? h('div', { class: 'hive-quote' }, `↪ ${target.text.slice(0, 160)}`) : null,
-    m.requestId ? requestCard(cell.requests?.[m.requestId], { cell, graph, api, ui, ctx }) : reaction ? h('a', { class: 'hive-reaction-reply', href: hiveLink(cell.id, m.threadId, m.replyTo), 'aria-label': `${reactionLabel} — view source message`, title: target?.text || 'View source message' }, reactionGlyph(reaction), reactionLabel) : markdown(api, m.text, {
+    m.requestId ? requestCard(cell.requests?.[m.requestId], { cell, graph, api, ui, ctx, links }) : reaction ? h('a', { class: 'hive-reaction-reply', href: hiveLink(cell.id, m.threadId, m.replyTo), 'aria-label': `${reactionLabel} — view source message`, title: target?.text || 'View source message' }, reactionGlyph(reaction), reactionLabel) : markdown(api, m.text, {
       sessions: graph?.sessions || [],
-      ...beadLinkOptions({ hive: { cells: graph?.hive?.cells, beads }, graph, cell, ui, ctx }),
+      ...links,
     }),
     !m.requestId && m.sessionLink ? h('p', { class: 'hive-session-links' }, sessionReference(graph, m.sessionLink)) : null,
     !m.requestId ? messageImages(m, cell, ui, ctx) : null,
@@ -715,7 +716,7 @@ function listView({ cell, hive, beads, graph, ui, ctx, topics, scope, all, selec
         h('span', { class: 'hive-muted hive-topic-time' }, relativeTime(t.lastAt))),
       h('span', { class: 'hive-topic-line' },
         h('span', { class: 'hive-chip hive-topic-context' }, contextLabel(t, cell, beads)),
-        p ? h('span', { class: 'hive-muted hive-topic-preview' }, `${p.scheduled ? 'Schedule' : p.author === 'human' ? 'You' : sessionName(graph, p.sessionId)}: ${p.text}`) : h('span', { class: 'hive-muted hive-topic-preview' }, 'Earlier messages were removed.')))));
+        p ? previewReferences({ ...ctx, hive, graph }, cell.id, h('span', { class: 'hive-muted hive-topic-preview' }, `${p.scheduled ? 'Schedule' : p.author === 'human' ? 'You' : sessionName(graph, p.sessionId)}: ${p.text}`)) : h('span', { class: 'hive-muted hive-topic-preview' }, 'Earlier messages were removed.')))));
   }
   if (!shown.length) list.append(h('li', { class: 'hive-muted' }, topics.length ? 'No topics about this yet.' : 'No messages yet. The queen and workers publish decisions and questions here; what you send goes to the queen.'));
   const older = ui.olderCursor(cell.id, epoch);
@@ -925,7 +926,7 @@ function threadView({ cell, hive, beads, graph, api, ui, ctx, t, window, epoch }
     }
     if (!visibleIds.has(m.id)) continue;
     const target = m.replyTo ? byId.get(m.replyTo) : null;
-    list.append(messageItem({ m, cell, beads, graph, api, ui, ctx, target, replyKey: key }));
+    list.append(messageItem({ m, cell, hive, beads, graph, api, ui, ctx, target, replyKey: key }));
   }
   if (!loading && searching && !visible.length) list.append(h('li', { class: 'hive-muted' }, `No messages match “${ui.searchQuery().trim()}”.`));
   if (loading) list.append(h('li', { class: 'hive-muted' }, 'Loading…'));
@@ -1039,8 +1040,9 @@ function threadView({ cell, hive, beads, graph, api, ui, ctx, t, window, epoch }
       },
     });
   };
+  const hintLinks = beadLinkOptions({ hive, graph, cell, ui, ctx });
   if (decision) hint.append(
-    h('span', {}, warning),
+    hintLinks.cellId ? linkBeads(h('span', {}, warning), hintLinks) : h('span', {}, warning),
     h('div', { class: 'hive-request-actions' },
       h('button', { type: 'button', class: 'hive-link-btn', 'data-focus-key': `topic-answer:${key}`, disabled: ctx.busy('hive-send'), onclick: moveAnswer }, 'Answer it'),
       h('button', { type: 'button', class: 'hive-link-btn', 'data-focus-key': `topic-message:${key}`, disabled: ctx.busy('hive-send'), onclick: submit }, 'Send as message')));
@@ -1072,7 +1074,7 @@ function renderStream({ cell, hive, graph, api, ui, ctx }) {
   const byId = new Map(cell.messages.map((m) => [m.id, m]));
   for (const m of cell.messages) {
     const target = m.replyTo ? byId.get(m.replyTo) : null;
-    list.append(messageItem({ m, cell, beads, graph, api, ui, ctx, target, replyKey: cell.id }));
+    list.append(messageItem({ m, cell, hive, beads, graph, api, ui, ctx, target, replyKey: cell.id }));
   }
   if (!cell.messages.length) list.append(h('li', { class: 'hive-muted' }, 'No messages yet. The queen and workers publish decisions and questions here; what you send goes to the queen.'));
 

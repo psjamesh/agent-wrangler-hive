@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { markdown, linkBeads } from '../public/dom.js';
 import client, { createUi } from '../public/client.js';
 import { renderConversation } from '../public/conversation.js';
+import { requestCard } from '../public/requests.js';
 import { renderHexMap } from '../public/hex-grid.js';
 
 class Node {
@@ -103,21 +104,26 @@ test('reference highlighting reuses map focus and restores pointer, keyboard and
 });
 
 for (const sessionId of ['queen', 'worker']) {
-  test(`${sessionId} messages only link beads belonging to their cell and open Details`, t => {
+  test(`${sessionId} messages open their own cells in Details and link other hives' cells to that hive`, t => {
     dom(t);
     const values = new Map([['cell', JSON.stringify('cell-one')]]);
     client.register({ api: { storage: { get: k => values.get(k), set: (k, v) => values.set(k, v), remove: k => values.delete(k) } }, register() {} });
     const ui = createUi();
     const highlights = [];
-    const hive = { beads: {
-      'hive-root': { id: 'hive-root' },
-      'hive-one': { id: 'hive-one', parentId: 'hive-root', title: 'One' },
-      'hive-two': { id: 'hive-two', parentId: 'another-root' },
-    } };
     const cell = { id: 'cell-one', rootBeadId: 'hive-root', enabled: true, queenSessionId: 'queen', messages: [{ id: 'm', author: 'session', sessionId, text: 'hive-one hive-two hive-missing', at: 1 }] };
-    const out = renderConversation({ cell, hive, graph: { sessions: [] }, api: {}, ui, ctx: { busy: () => false, beadReference: { highlight: (...args) => highlights.push(args) } } });
+    const hive = { cells: { 'cell-one': cell, 'cell-two': { id: 'cell-two', taskId: 'task-two', rootBeadId: 'another-root' } }, beads: {
+      'hive-root': { id: 'hive-root' },
+      'hive-one': { id: 'hive-one', parentId: 'hive-root', title: 'One', status: 'open' },
+      'another-root': { id: 'another-root', title: 'Elsewhere' },
+      'hive-two': { id: 'hive-two', parentId: 'another-root', title: 'Two', status: 'closed', outcome: 'done' },
+    } };
+    const out = renderConversation({ cell, hive, graph: { sessions: [], tasks: { tasks: [{ id: 'task-two', name: 'Other hive' }] } }, api: {}, ui, ctx: { busy: () => false, beadReference: { highlight: (...args) => highlights.push(args) } } });
     const links = out.list.querySelectorAll('a');
-    assert.deepEqual(links.map(a => a.textContent), ['hive-one']);
+    assert.deepEqual(links.map(a => a.textContent), ['hive-one', 'hive-two']);
+    assert.equal(links[0].getAttribute('title'), 'One · Open');
+    assert.equal(links[1].getAttribute('title'), 'Two · Done · in Other hive');
+    assert.equal(links[1].getAttribute('href'), '#view=ext:hive:overview&hive=cell-two&bead=hive-two&pane=details');
+    links[1].fire('focus');
     links[0].fire('focus');
     assert.deepEqual(highlights, [['hive-one', 'focus']]);
     links[0].fire('click');
@@ -125,6 +131,27 @@ for (const sessionId of ['queen', 'worker']) {
     assert.equal(ui.pane(), 'details');
   });
 }
+
+test('request cards link ids in titles, bodies, rewrites and recommendations, with hover-only references in options', t => {
+  dom(t);
+  const values = new Map([['cell', JSON.stringify('cell-one')]]);
+  client.register({ api: { storage: { get: k => values.get(k), set: (k, v) => values.set(k, v), remove: k => values.delete(k) } }, register() {} });
+  const ui = createUi();
+  const request = {
+    id: 'r', audience: 'human', state: 'open', title: 'Ship hive-one?', body: 'Original hive-one', createdAt: 1, threadId: 't', messageId: 'm', requesterSessionId: 'worker', contentRevision: 1,
+    forwarded: { title: 'Ship hive-one first?', body: 'Rewrite `hive-one`', recommendation: 'Do hive-one', contentRevision: 1 },
+    options: [{ id: 'yes', label: 'Ship hive-one', description: 'Then hive-one again' }],
+  };
+  const cell = { id: 'cell-one', rootBeadId: 'hive-root', enabled: true, queenSessionId: 'queen', requests: { r: request }, threads: [{ id: 't', title: 'Topic' }], messages: [{ id: 'm', threadId: 't', author: 'session', sessionId: 'worker', requestId: 'r', text: request.title, at: 1 }] };
+  const hive = { cells: { 'cell-one': cell }, beads: { 'hive-root': { id: 'hive-root' }, 'hive-one': { id: 'hive-one', parentId: 'hive-root', title: 'One', status: 'open' } } };
+  const card = requestCard(request, { cell, graph: { sessions: [] }, api: {}, ui, ctx: { hive, busy: () => false, send() {}, notice() {} } });
+  const linked = card.querySelectorAll('a').filter(a => a.textContent === 'hive-one');
+  assert.equal(linked.length, 5);
+  for (const a of linked) assert.equal(a.getAttribute('title'), 'One · Open');
+  const option = card.querySelectorAll('button')[0];
+  assert.equal(option.querySelectorAll('a').length, 0);
+  assert.deepEqual(option.querySelectorAll('span').filter(s => s.getAttribute('class') === 'hive-bead-reference').map(s => s.textContent), ['hive-one', 'hive-one']);
+});
 
 for (const rendered of [false, true]) {
   test(`bead links exclude URI contents with ${rendered ? 'rendered Markdown' : 'the plain text fallback'}`, t => {
