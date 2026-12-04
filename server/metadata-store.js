@@ -52,6 +52,7 @@ function emptyDoc() {
     ciWaits: {},
     closeouts: {},
     originTopics: {},
+    threadDrift: {},
   };
 }
 
