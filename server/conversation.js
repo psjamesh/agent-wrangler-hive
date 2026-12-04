@@ -404,22 +404,24 @@ export function preservePublicSequence(doc, cellId, topic) {
 // Discussion left behind when its request moves stays with the queen and the
 // requester, whatever audience the request later reaches.
 const PRIVATE_SCOPE = 'private:';
-const heldPrivate = (doc, scope, viewer) => viewer.role === 'queen' || (viewer.role !== 'human' && Boolean(viewer.sessionId) && doc.requests?.[scope.slice(PRIVATE_SCOPE.length)]?.requesterSessionId === viewer.sessionId);
-const scopeVisible = (doc, scope, viewer) => !scope || (typeof scope === 'string' && scope.startsWith(PRIVATE_SCOPE) ? heldPrivate(doc, scope, viewer) : maySeeRequest(doc.requests?.[scope], viewer));
+const isHeld = scope => typeof scope === 'string' && scope.startsWith(PRIVATE_SCOPE);
+const heldPrivate = (scope, viewer) => viewer.role === 'queen' || (viewer.role !== 'human' && Boolean(viewer.sessionId) && scope.slice(PRIVATE_SCOPE.length).split(':')[1] === viewer.sessionId);
+const scopeVisible = (doc, scope, viewer) => !scope || (isHeld(scope) ? heldPrivate(scope, viewer) : maySeeRequest(doc.requests?.[scope], viewer));
 
 export function holdRequestDiscussion(d, cellId, request) {
   const scopeOf = requestScopes(d, cellId);
   const held = (d.conversation[cellId] || []).filter(m => m.id !== request.messageId && m.author !== 'human' && scopeOf(m) === request.id);
-  for (const m of held) m.requestScopeId = `${PRIVATE_SCOPE}${request.id}`;
+  const scope = `${PRIVATE_SCOPE}${request.id}:${request.requesterSessionId}`;
+  for (const m of held) m.requestScopeId = scope;
   const topic = threadRecords(d, cellId)[request.threadId];
-  if (held.length && topic?.requestId === request.id) topic.requestId = `${PRIVATE_SCOPE}${request.id}`;
+  if (held.length && topic?.requestId === request.id) topic.requestId = scope;
   for (const t of ownThreads(threadRecords(d, cellId))) if (t.titleScopeId === request.id) t.titleScopeId = 'unavailable';
 }
 
 export function audienceConversationDoc(doc, cellId, viewer = { role: 'human' }) {
   const requests = Object.fromEntries(Object.entries(doc.requests || {}).filter(([, r]) => r.cellId === cellId && maySeeRequest(r, viewer)));
   const raw = doc.conversation[cellId] || [];
-  const visibleTopics = new Set([...Object.values(requests).map(r => r.threadId), ...raw.filter(m => m.author === 'human').map(m => m.threadId)]);
+  const visibleTopics = new Set([...Object.values(requests).map(r => r.threadId), ...raw.filter(m => m.author === 'human' || (isHeld(m.requestScopeId) && heldPrivate(m.requestScopeId, viewer))).map(m => m.threadId)]);
   const records = threadRecords(doc, cellId);
   const firsts = new Map();
   for (const m of raw) if (!firsts.has(m.threadId)) firsts.set(m.threadId, m);

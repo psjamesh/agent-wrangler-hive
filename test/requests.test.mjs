@@ -1771,3 +1771,35 @@ test('a moved request no longer authorizes its old topic title', async t => {
   assert.doesNotMatch(JSON.stringify(list), /SECRET ORIGINAL TITLE/);
   assert.equal(list.threads.find(t => t.id === r.threadId).title, 'Other public decision');
 });
+
+test('held discussion in a private source topic stays reachable for the queen and requester only', async t => {
+  const f = await destinationFixture(t);
+  const h = await f.conv.recordHumanInput(f.rt, { cellId: 'cell', text: 'Public destination' });
+  const r = await f.create(worker, { new_topic: { title: 'Private topic', reason: 'Private' } });
+  const secret = await f.publish(queen, { text: 'PRIVATE SOURCE DISCUSSION', reply_to: r.messageId });
+  await requests.forwardRequest(f.rt, f.host, queen, { request_id: r.id, ...rev(r), thread_id: h.threadId });
+  const ids = viewer => f.conv.audienceConversationDoc(f.rt.metadata.read(), 'cell', viewer).conversation.cell.map(m => m.id);
+  for (const viewer of [{ role: 'queen', sessionId: queen }, { role: 'worker', sessionId: worker }]) assert.ok(ids(viewer).includes(secret.message_id), viewer.role);
+  assert.ok(!ids({ role: 'worker', sessionId: other }).includes(secret.message_id));
+  assert.ok(!ids({ role: 'human' }).includes(secret.message_id));
+  const reply = await f.publish(queen, { text: 'PRIVATE SOURCE REPLY', reply_to: secret.message_id });
+  assert.equal(reply.thread_id, r.threadId);
+  assert.doesNotMatch(JSON.stringify(f.conv.threadList(f.rt, { cellId: 'cell' })), /Private topic|PRIVATE SOURCE/);
+  assert.doesNotMatch(JSON.stringify(f.conv.humanConversationDoc(f.rt.metadata.read(), 'cell').conversation.cell), /PRIVATE SOURCE/);
+});
+
+test('the requester keeps held discussion after its moved request is pruned', async t => {
+  const f = await destinationFixture(t);
+  const a = await f.conv.recordHumanInput(f.rt, { cellId: 'cell', text: 'Source' });
+  const b = await f.conv.recordHumanInput(f.rt, { cellId: 'cell', text: 'Destination' });
+  const r = await f.create(worker, { thread_id: a.threadId });
+  const secret = await f.publish(queen, { text: 'PRIVATE RETAINED DISCUSSION', reply_to: r.messageId });
+  const moved = await requests.forwardRequest(f.rt, f.host, queen, { request_id: r.id, ...rev(r), thread_id: b.threadId });
+  await requests.humanAnswer(f.rt, f.host, { request_id: r.id, ...rev(moved), text: 'Yes', receipt: 'held-prune' });
+  f.rt.metadata.mutate(d => { f.conv.preserveRequestAudience(d, d.requests[r.id]); delete d.requests[r.id]; });
+  const ids = viewer => f.conv.audienceConversationDoc(f.rt.metadata.read(), 'cell', viewer).conversation.cell.map(m => m.id);
+  assert.ok(ids({ role: 'worker', sessionId: worker }).includes(secret.message_id));
+  assert.ok(ids({ role: 'queen', sessionId: queen }).includes(secret.message_id));
+  assert.ok(!ids({ role: 'worker', sessionId: other }).includes(secret.message_id));
+  assert.ok(!ids({ role: 'human' }).includes(secret.message_id));
+});
