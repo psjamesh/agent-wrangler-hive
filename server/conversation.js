@@ -12,6 +12,7 @@ import { requireBeadAccess, requireQueen, requireCoordinator, cellOfBead, resolv
 import { HiveError, text, refuseSnapshot } from './ops.js';
 import { safeDeliver } from './sessions.js';
 import { runtimeKey } from './lifetime.js';
+import { appendDrift, noteNewTopic, noteRepeat, recordDrift } from './thread-drift.js';
 import { candidateTopics, destinationMode, missingDestination, newTopicArg, requireSingleDestination, originThreadFor, sessionBeadIds } from './destinations.js';
 
 const MESSAGE_MAX = 20000;
@@ -670,7 +671,15 @@ async function publishMessage(rt, host, actor, { text: body, bead_id, reply_to, 
   const listed = answersRef(rt, cell.id, answers);
   let queen = actor.role === 'queen';
   if (listed.length && !queen) throw new HiveError('Only the queen answers the human\'s messages. Tell the queen what you found so it can answer.');
-  if (listed.length && !replyTo && !threadId) throw new HiveError('answers settles human messages only in the topic that holds them. Pass reply_to or thread_id for that topic, and answer messages in other topics there.');
+  const crossTopic = destination => {
+    const list = rt.metadata.read().conversation?.[cell.id] || [];
+    const outside = listed.map(hid => list.find(m => m.id === hid)).filter(m => m && m.threadId !== destination);
+    if (outside.length) recordDrift(rt, cell.id, { kind: 'cross_topic_answers', thread_id: destination || null, bead_id: beadId || null, session_id: actor.sessionId, outside: outside.slice(0, 5).map(m => ({ message_id: m.id, thread_id: m.threadId })) });
+  };
+  if (listed.length && !replyTo && !threadId) {
+    crossTopic(null);
+    throw new HiveError('answers settles human messages only in the topic that holds them. Pass reply_to or thread_id for that topic, and answer messages in other topics there.');
+  }
   const destinationWarning = replyTo || threadId || newTopic ? null : missingDestination(destinationMode(cell), destinationCandidates(rt, actor, cell.id, beadId), { started: 'Hive started a new topic this time.' });
   const id = newId('msg');
   if (attachments?.length) requireQueen(actor, 'attach images');
@@ -692,7 +701,8 @@ async function publishMessage(rt, host, actor, { text: body, bead_id, reply_to, 
       inboxCell(d, cell.id);
       const list = messagesOf(d, cell.id);
       const target = replyTo ? list.find((x) => x.id === replyTo) : null;
-      const t = joinThread(d, cell.id, { replyTo, threadId })
+      const joined = joinThread(d, cell.id, { replyTo, threadId });
+      const t = joined
         || makeThread(d, cell.id, { title: title || autoTitle(clean), titleBy: title ? actor.sessionId : 'hive', beadId, by: actor.sessionId, origin: 'new', at, reason: newTopic?.reason });
       const m = { id, cellId: cell.id, author: 'session', sessionId: actor.sessionId, role: actor.role, ...(sessionLink ? { sessionLink } : {}), text: clean, attachments: kept, beadId, replyTo, threadId: t.id, at, context: contextAt(rt, beadId, target, t) };
       const related = mentions.filter(id => id !== beadId && id !== t.beadId);
@@ -705,7 +715,7 @@ async function publishMessage(rt, host, actor, { text: body, bead_id, reply_to, 
         if (target?.author === 'human') links.add(target.id);
         if (links.size && scope && !maySeeRequest(d.requests?.[scope])) throw new HiveError('Private discussion cannot answer human messages. Post a separate visible answer.');
         const outside = listed.filter(hid => list.find(x => x.id === hid)?.threadId !== t.id);
-        if (outside.length) throw new HiveError(`answers: ${outside.join(', ')} ${outside.length === 1 ? 'is' : 'are'} in another topic. Answer each human message in its own topic.`);
+        if (outside.length) throw Object.assign(new HiveError(`answers: ${outside.join(', ')} ${outside.length === 1 ? 'is' : 'are'} in another topic. Answer each human message in its own topic.`), { crossTopic: t.id });
         for (const hid of links) {
           const h = list.find((x) => x.id === hid && x.author === 'human');
           if (!h) continue;
@@ -724,11 +734,18 @@ async function publishMessage(rt, host, actor, { text: body, bead_id, reply_to, 
       list.push(m);
       touch(t, m);
       topic = t.id;
+      const beside = !joined && noteNewTopic(d, cell.id, { thread: t, beadId, messageId: id, sessionId: actor.sessionId, explicit: Boolean(newTopic) });
+      if (destinationWarning && !beside) appendDrift(d, cell.id, { kind: 'missing_destination', thread_id: t.id, message_id: id, bead_id: beadId || null, session_id: actor.sessionId, started: !joined });
+      if (!m.requestScopeId) noteRepeat(d, cell.id, m);
       if (queen) bumpInbox(d, cell.id);
       prune(d, cell.id, list, removed);
       pruneThreads(d, cell.id);
     });
-  } catch (err) { await removeAttachments(rt, cell.id, id); throw err; }
+  } catch (err) {
+    await removeAttachments(rt, cell.id, id);
+    if (err.crossTopic) crossTopic(err.crossTopic);
+    throw err;
+  }
   await removeAttachmentBatch(rt, cell.id, removed);
   rt.changed();
   const link = hiveLink(cell.id, topic, id);
