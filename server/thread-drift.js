@@ -82,7 +82,8 @@ export function noteRepeat(d, cellId, m) {
 
 // A request topic Hive opened implicitly for a cell, whose subject then
 // finished in another topic: the cell closed and its latest session message
-// is elsewhere. Explicit new_topic requests and moved requests are excluded.
+// is elsewhere. Explicit new_topic requests and moved requests are excluded;
+// a request pruned from history counts as settled.
 export function noteCompletedElsewhere(d, cellId, beads, now = Date.now()) {
   const threads = Object.values(d.threads?.[cellId] || {});
   const requestTopics = threads.filter(t => t?.origin === 'request' && !t.reason && t.beadId && typeof t.requestId === 'string' && t.requestId.startsWith('hreq_'));
@@ -92,7 +93,8 @@ export function noteCompletedElsewhere(d, cellId, beads, now = Date.now()) {
     const bead = beads?.[t.beadId];
     const closedAt = stamp(bead?.closedAt);
     if (bead?.status !== 'closed' || !closedAt || now - closedAt > COMPLETION_WINDOW_MS) continue;
-    if (d.requests?.[t.requestId]?.threadId !== t.id || d.requests[t.requestId].state === 'open') continue;
+    const request = d.requests?.[t.requestId];
+    if (request && (request.threadId !== t.id || request.state === 'open')) continue;
     const last = list.findLast(m => m.author === 'session' && m.beadId === t.beadId && !String(m.requestScopeId || '').startsWith('private:'));
     if (!last || last.threadId === t.id || last.at < (t.createdAt || 0)) continue;
     appendDrift(d, cellId, {

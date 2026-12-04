@@ -312,7 +312,7 @@ export async function buildContext(rt, host, actor, { include_closed = false, be
       capacity: capacity(rt),
       attention: {
         ...(actor.role === 'queen' ? { missed_input: missedInput(doc, cell) } : {}),
-        watchdog: collectWatchdog(rt, host, cell).filter(flag => ['queen', 'coordinator'].includes(actor.role) || !DRIFT_KINDS.has(flag.kind)),
+        watchdog: collectWatchdog(rt, host, cell).filter(flag => actor.role === 'queen' || !DRIFT_KINDS.has(flag.kind)),
         workstreams_needing_refresh: Object.values(doc.workstreamRefresh || {}).filter(entry => entry.cellId === cell.id && ids.has(entry.bead_id) && beads[entry.bead_id]?.kind === 'workstream' && beads[entry.bead_id].status !== 'closed'),
         waiting_beads: open.filter((b) => hasBlockingPrerequisite(rt.snapshots.graph, b.id)).map((b) => ({ bead_id: b.id, title: b.title, status: b.status, owner_session_id: b.ownerSessionId, waiting_for: b.waitingFor })),
         in_progress_without_owner: open.filter((b) => b.status === 'in_progress' && !b.assignee).map((b) => ({ bead_id: b.id, title: b.title, next_action: b.nextAction || undefined })),

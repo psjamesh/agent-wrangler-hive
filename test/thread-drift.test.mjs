@@ -89,6 +89,23 @@ test('an implicit request topic whose cell then finishes in another topic is not
   assert.equal(f.rt.metadata.read().threadDrift.cell.length, 1);
 });
 
+test('a request pruned from history still counts as settled for completion elsewhere', async t => {
+  const f = fixture(t);
+  const at = f.now();
+  f.rt.metadata.mutate(d => {
+    d.threads.cell = {
+      thr_request00001: { id: 'thr_request00001', origin: 'request', requestId: 'hreq_000000000001', beadId: 'work', createdAt: at },
+      thr_parent000001: { id: 'thr_parent000001', origin: 'new', beadId: 'ws', createdAt: at - MIN },
+    };
+    d.conversation.cell = [{ id: 'msg_done000001', author: 'session', sessionId: 'queen', threadId: 'thr_parent000001', beadId: 'work', at: at + MIN }];
+  });
+  Object.assign(f.beads.work, { status: 'closed', closedAt: new Date(at + 2 * MIN).toISOString() });
+  f.advance(3 * MIN);
+  await f.watchdog.run();
+  assert.equal(f.sent.length, 1);
+  assert.match(f.sent[0].text, /request_topic_completed_elsewhere/);
+});
+
 test('digest lines carry thread ids and mark recovered notices as needing no action', () => {
   const text = digestText([
     { cellId: 'cell', flag: { kind: 'unanswered_message', reason: 'Human message is awaiting the queen’s answer.', message_id: 'msg_x', thread_id: 'thr_x', age_ms: 31 * MIN } },

@@ -10,7 +10,7 @@ The watchdog reports thread drift privately to the queen in its digest. These re
 | `request_topic_completed_elsewhere` | Hive opened a request topic implicitly for a cell, the request was settled, and the cell then closed with its latest session message in another topic. |
 | `repeated_report` | The same session posted almost the same text again (word-set similarity of at least 0.9, with at least 8 distinct words) in the same topic or about the same cell within a day, and the human posted nothing in that topic in between. |
 
-Every digest line includes its thread ids. Drift reasons hold only ids, never titles or message text. The board projection omits drift flags, and `hive_context` shows them only to the queen and coordinators, because a request topic may still be private.
+Every digest line includes its thread ids. Drift reasons hold only ids, never titles or message text. The board projection omits drift flags, and `hive_context` shows them only to the queen, because a request topic may still be private.
 
 The digest tells the queen not to post it or summarise it in the conversation. Recovered, resolved or unchanged items need no message. The queen posts only when the human must decide or act, or a material impact changed, and then in that subject's own thread.
 
@@ -18,6 +18,8 @@ The digest tells the queen not to post it or summarise it in the conversation. R
 
 - Cells match exactly: by the message's cell, its topic's anchor or the cell's originating topic. Ancestry is not used, so a question about a cluster does not match work on its child cells. This keeps false positives low, but it misses drift onto unrelated cells.
 - `topic_beside_unanswered` also fires for an explicit `new_topic`, marked as explicit, because an independent subject can still sit beside a related unanswered question. The queen decides.
-- `request_topic_completed_elsewhere` needs the cell to close within a day of detection. Request topics started with an explicit `new_topic`, and requests the queen moved, are excluded.
+- `request_topic_completed_elsewhere` needs the cell to close within a day of detection. Request topics started with an explicit `new_topic`, and requests the queen moved, are excluded. A request already pruned from history counts as settled.
+- It matches the completing message by its own cell only. A completion posted about the parent cluster, or that names the cell only in its text, is missed.
 - `repeated_report` compares word sets. A long status message that changes only one or two words can match. Short messages and messages that differ in names or numbers across many words do not. It covers session posts, not the watchdog's own digests, which are already sent once per flag.
-- Only new writes are checked. History is not backfilled.
+- Only new writes are checked. History is not backfilled. Refusals in a hive that requires destinations are not recorded.
+- Only the queen can trigger `cross_topic_answers`, so it repeats an error she has already seen. A refused cross-topic post still writes nothing to the conversation; it records only this drift note. Other refusals leave metadata untouched.
