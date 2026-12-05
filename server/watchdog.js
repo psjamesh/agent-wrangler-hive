@@ -450,16 +450,19 @@ const DELIVERY_TIMEOUT_MS = 15000;
 
 const NOTICE_KINDS = new Set(['missing_helper_recovered', 'blocked_status_migrated']);
 
-export function digestText(items) {
+const digestShown = items => [...items.filter(({ flag }) => flag.kind === 'blocked_status_migrated'), ...items.filter(({ flag }) => flag.kind !== 'blocked_status_migrated').slice(0, 10)];
+
+export function digestText(items, deferred = 0) {
   const counts = new Map();
   for (const { flag } of items) counts.set(flag.kind, (counts.get(flag.kind) || 0) + 1);
-  const shown = [...items.filter(({ flag }) => flag.kind === 'blocked_status_migrated'), ...items.filter(({ flag }) => flag.kind !== 'blocked_status_migrated').slice(0, 10)];
+  const shown = digestShown(items);
   const threads = flag => [...new Set([flag.thread_id, ...(flag.thread_ids || [])].filter(Boolean))];
   const drift = items.some(({ flag }) => DRIFT_KINDS.has(flag.kind));
   return [
     `[Hive] Watchdog attention (private to you): ${items.length} newly flagged item(s). ${[...counts].map(([kind, count]) => `${kind}: ${count}`).join(', ')}.`,
     ...shown.map(({ cellId, flag }) => `- Cell ${cellId}: ${flag.reason} ${flag.bead_id ? `Bead ${flag.bead_id}. ` : ''}${flag.session_id ? `Session ${flag.session_id}${flag.session_link ? ` [Open session](${flag.session_link})` : ''}. ` : ''}${flag.message_id ? `Message ${flag.message_id}. ` : ''}${threads(flag).length ? `Thread ${threads(flag).join(', ')}. ` : ''}${NOTICE_KINDS.has(flag.kind) ? 'Notice only; no action needed. ' : ''}Age ${Math.floor(flag.age_ms / 60000)} minutes.`),
     'Read hive_context attention.watchdog for the full list. Update the affected cells; answer an unanswered human message in its own thread. Do not post or summarise this digest in the conversation: recovered, resolved or unchanged items need no message. Post only when the human must decide or act, or a material impact changed, in that subject\'s own thread. Do not infer completion or restart a worker automatically.',
+    ...(deferred ? [`${deferred} more thread drift item(s) will follow in the next digest.`] : []),
     ...(drift ? ['Thread drift items are warnings only; the watchdog moved nothing. Keep later posts on each subject in its existing thread; do not move history or open a thread about the drift.'] : []),
   ].join('\n');
 }
@@ -521,11 +524,13 @@ export function createWatchdog({ runtime: rt, host, now = Date.now, setTimer = s
         const cell = rt.metadata.cell(cellId);
         currentFlags.set(cellId, new Set(collectWatchdog(rt, host, cell, now(), currentIndex).map(flag => flag.id)));
       }
-      const items = candidates.filter(({ cellId, key, flag }) => {
+      const eligible = candidates.filter(({ cellId, key, flag }) => {
         const cell = rt.metadata.cell(cellId);
         return cell?.enabled && !cell.snapshot && cell.queenSessionId === queen && key === `${queen}:${cell.queenGeneration || 0}`
           && currentFlags.get(cellId).has(flag.id) && !cell.watchdogFlags?.[flag.id]?.noticed?.[key];
       });
+      const shown = new Set(digestShown(eligible));
+      const items = eligible.filter(item => shown.has(item) || !DRIFT_KINDS.has(item.flag.kind));
       if (!items.length) continue;
       const at = now();
       rt.metadata.mutate(d => {
@@ -542,7 +547,7 @@ export function createWatchdog({ runtime: rt, host, now = Date.now, setTimer = s
         }
       });
       attempts++;
-      const result = await boundedDeliver(queen, digestText(items));
+      const result = await boundedDeliver(queen, digestText(items, eligible.length - items.length));
       if (!active()) return;
       rt.metadata.mutate(d => {
         for (const { cellId, key, flag } of items) {

@@ -1,6 +1,6 @@
 # Thread drift diagnostics
 
-The watchdog reports thread drift privately to the queen in its digest. These reports are warnings only. Hive moves nothing, refuses nothing new and posts nothing in the conversation because of them. Each event is recorded when the write happens and delivered once. After delivery its flag is removed, so queen handoffs do not replay old drift. An undelivered event expires after a day, and recorded events are kept for seven days.
+The watchdog reports thread drift privately to the queen in its digest. These reports are warnings only. Hive moves nothing, refuses nothing new and posts nothing in the conversation because of them. Each event is recorded when the write happens and delivered once. After delivery its flag is removed, so queen handoffs do not replay old drift. A digest shows at most ten items; drift items beyond that stay pending in `hive_context` and follow in the next digest. An undelivered event expires after a day, and recorded events are kept for seven days.
 
 | Kind | When it is recorded |
 | --- | --- |

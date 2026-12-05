@@ -143,3 +143,25 @@ test('the board projection omits drift flags', async t => {
   const cell = projectForGraph({ runtime: f.rt, snapshot: f.rt.snapshots.current }).cells.cell;
   assert.deepEqual(Object.keys(cell.watchdogFlags), ['b']);
 });
+
+test('drift items beyond the digest cap stay pending and arrive in the next digest', async t => {
+  const f = fixture(t);
+  f.rt.metadata.mutate(d => {
+    d.conversation.cell = Array.from({ length: 4 }, (_, i) => ({ id: `msg_human00000${i}`, author: 'human', threadId: `thr_human000000${i}`, at: f.now() - 31 * MIN, response: { required: true, answers: [] } }));
+    for (let i = 0; i < 9; i++) appendDrift(d, 'cell', { kind: 'missing_destination', thread_id: `thr_drift00000${i}`, message_id: `msg_drift00000${i}`, started: true }, f.now());
+  });
+  await f.watchdog.run();
+  assert.equal(f.sent.length, 1);
+  const first = f.sent[0].text;
+  assert.equal((first.match(/^- /gm) || []).length, 10);
+  assert.match(first, /3 more thread drift item\(s\) will follow/);
+  const shownFirst = [...first.matchAll(/thr_drift00000(\d)/g)].map(m => m[1]);
+  assert.equal(new Set(shownFirst).size, 6);
+  assert.equal(f.flags().length, 3);
+  await f.watchdog.run();
+  assert.equal(f.sent.length, 2);
+  const shownSecond = [...f.sent[1].text.matchAll(/thr_drift00000(\d)/g)].map(m => m[1]);
+  assert.deepEqual([...new Set([...shownFirst, ...shownSecond])].sort(), ['0', '1', '2', '3', '4', '5', '6', '7', '8']);
+  assert.doesNotMatch(f.sent[1].text, /will follow/);
+  assert.deepEqual(f.flags(), []);
+});
