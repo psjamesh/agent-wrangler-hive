@@ -560,7 +560,8 @@ export function renderHexMap({
     h('svg:path', { d: shape, class: 'hive-hex-rim' }),
     h('svg:path', { d: shape, class: 'hive-conversation-ring', 'aria-hidden': 'true' }),
     h('svg:path', { d: form.ring, class: 'hive-hex-ring' }),
-    label.text);
+    label.text,
+    it.idText ? h('svg:text', { class: 'hive-hex-id', y: (form.relY + 2).toFixed(1), 'text-anchor': 'middle', 'aria-hidden': 'true' }, it.idText) : null);
     const mark = relations ? h('svg:g', { class: 'hive-rel-mark', transform: `translate(0 ${form.relY.toFixed(1)})` },
       h('svg:title', {}, ''),
       h('svg:rect', { class: 'hive-rel-mark-bg', y: '-7.5', height: '15', rx: '7.5' }),
@@ -736,9 +737,7 @@ export function renderHexMap({
   }
 
   wirePan({ el, svg, view, apply, onBackground, onDragState, claimDrag, zoomAt, suspend });
-  el.addEventListener('focusin', (evt) => {
-    const t = evt.target.closest?.('[data-tile-id]') || tileEls.get(evt.target.closest?.('[data-hive-info]')?.dataset.hiveInfo)?.g;
-    if (!t) return;
+  const reveal = (t) => {
     const r = t.getBoundingClientRect();
     const c = el.getBoundingClientRect();
     if (r.left >= c.left && r.right <= c.right && r.top >= c.top && r.bottom <= c.bottom) return;
@@ -746,7 +745,15 @@ export function renderHexMap({
     view.ty += c.top + c.height / 2 - (r.top + r.height / 2);
     cancelAnimationFrame(tween);
     apply();
+  };
+  el.addEventListener('focusin', (evt) => {
+    const t = evt.target.closest?.('[data-tile-id]') || tileEls.get(evt.target.closest?.('[data-hive-info]')?.dataset.hiveInfo)?.g;
+    if (t) reveal(t);
   });
+  el.hiveRevealTile = (tileId) => {
+    const t = tileEls.get(tileId)?.g;
+    if (t) reveal(t);
+  };
   el.addEventListener('keydown', (evt) => {
     if (evt.target.closest?.('input, textarea, select')) return;
     if (evt.key === 'Escape' && !focusTip.hidden) { evt.preventDefault(); hideFocusTip(); }

@@ -941,3 +941,59 @@ for (const mode of ['closed', 'external', 'snapshot', 'retired', 'disabled']) te
   f.ui.setForm('wsMenu', { cellId: 'cell', headId: 'title', at: { x: 0, y: 0 } }); f.draw();
   assert.equal(f.top.querySelector('[data-focus-key="wsmenu:close-request"]'), null);
 });
+
+test('an exact cell id jumps to that cell once, keeps Enter cycling and leaves hidden cells to Reveal', t => {
+  const f = fixture(t);
+  const canvas = f.canvas();
+  const before = canvas.hiveCaptureView();
+  f.search('GOAL');
+  assert.equal(f.tile('goal').classList.contains('is-search-current'), true);
+  assert.match(canvas.querySelector('.hive-search-field').textContent, /^1 of \d+: Second — cell id$/);
+  const jumped = canvas.hiveCaptureView();
+  assert.notDeepEqual(jumped, before);
+  canvas.hiveRestoreView(before);
+  f.draw();
+  assert.deepEqual(canvas.hiveCaptureView(), before);
+  assert.equal(f.tile('goal').classList.contains('is-search-current'), true);
+  f.top.querySelector('input').fire('keydown', { key: 'Escape' });
+  f.ui.setHideDoneForHive('cell', true); f.draw();
+  f.search('done');
+  assert.equal(f.canvas().querySelectorAll('.is-search-current').length, 0);
+});
+
+test('map tooltips end with the cell id and details offer a copy button', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const f = fixture(t);
+  assert.match(f.tile('goal').querySelector('title').textContent, /\ngoal$/);
+  const copied = [];
+  const saved = globalThis.navigator;
+  Object.defineProperty(globalThis, 'navigator', { value: { clipboard: { writeText: async text => { copied.push(text); } } }, configurable: true });
+  t.after(() => Object.defineProperty(globalThis, 'navigator', { value: saved, configurable: true }));
+  client.register({ api: { act: () => new Promise(() => {}), storage: { get: k => f.values.get(k), set: (k, v) => f.values.set(k, v), remove: k => f.values.delete(k) } }, register() {} });
+  f.ui.selectBead('goal');
+  f.ui.setPane('details');
+  f.draw();
+  const button = f.dock().querySelector('.hive-copy-id');
+  assert.equal(button.getAttribute('aria-label'), 'Copy cell ID goal');
+  button.fire('click');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(copied, ['goal']);
+  assert.equal(button.textContent, 'Copied');
+  t.mock.timers.tick(1500);
+  assert.equal(button.textContent, 'Copy');
+});
+
+test('tiles carry a hover label with the short id, and search accepts the short form', t => {
+  const f = fixture(t);
+  f.beads['hive-k2vd'] = { id: 'hive-k2vd', parentId: 'ws', status: 'open', title: 'Prefixed' };
+  f.draw();
+  const label = f.tile('hive-k2vd').querySelector('.hive-hex-id');
+  assert.equal(label.textContent, 'k2vd');
+  assert.equal(label.getAttribute('aria-hidden'), 'true');
+  assert.match(f.tile('hive-k2vd').querySelector('title').textContent, /\nhive-k2vd$/);
+  f.search('K2VD');
+  assert.equal(f.tile('hive-k2vd').classList.contains('is-search-current'), true);
+  f.top.querySelector('input').fire('keydown', { key: 'Escape' });
+  f.search('vd');
+  assert.equal(f.tile('hive-k2vd').classList.contains('is-search-current'), false);
+});

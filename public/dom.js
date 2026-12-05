@@ -68,7 +68,7 @@ export function markdown(api, text, references = null) {
     a.target = '_blank';
     a.rel = 'noopener noreferrer';
   }
-  if (references?.beadIds) linkBeads(el, references);
+  if (references?.beadIds || references?.describe) linkBeads(el, references);
   return el;
 }
 
@@ -91,52 +91,103 @@ function linkBareSessions(el) {
   walk(el);
 }
 
-function linkBeads(el, { beadIds, cellId, onHighlight, onOpen }) {
+export function linkBeads(el, { beadIds, cellId, describe, onHighlight, onOpen, inert = false }) {
   const blocks = new Set(['DIV', 'P', 'BR', 'HR', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'BLOCKQUOTE', 'PRE', 'UL', 'OL', 'LI', 'TABLE', 'THEAD', 'TBODY', 'TR', 'TH', 'TD']);
-  const segments = [];
-  let text = '';
-  const read = (node, linkable = true) => {
-    if (node.nodeType === 3) {
-      segments.push({ node, start: text.length, end: text.length + node.data.length, linkable });
-      text += node.data;
-      return;
+  const scan = () => {
+    const segments = [];
+    let text = '';
+    const read = (node, linkable = true) => {
+      if (node.nodeType === 3) {
+        segments.push({ node, start: text.length, end: text.length + node.data.length, linkable });
+        text += node.data;
+        return;
+      }
+      const tag = node.tagName?.toUpperCase();
+      const own = linkable && tag !== 'A' && !/(^|\s)hive-bead-reference(\s|$)/.test(node.getAttribute?.('class') || '');
+      if (blocks.has(tag)) text += '\n';
+      for (const child of node.childNodes || []) read(child, own);
+      if (blocks.has(tag)) text += '\n';
+    };
+    read(el);
+    const urls = [...text.matchAll(/(?:[a-z][a-z0-9+.-]*:\/\/|file:|mailto:|\/\/|www\.)[^\s<>]+/gi)];
+    const found = [];
+    for (const match of beadReferenceMatches(text)) {
+      const id = match[0];
+      const about = describe?.(id) || null;
+      const home = beadIds?.has(id) ? cellId : about?.cellId;
+      if (!home || urls.some(url => match.index >= url.index && match.index < url.index + url[0].length)) continue;
+      const covered = segments.filter(s => s.end > match.index && s.start < match.index + id.length);
+      found.push({ id, start: match.index, home, title: about?.title || null, covered });
     }
-    const tag = node.tagName?.toUpperCase();
-    if (blocks.has(tag)) text += '\n';
-    for (const child of node.childNodes || []) read(child, linkable && !['A', 'CODE', 'PRE'].includes(tag));
-    if (blocks.has(tag)) text += '\n';
+    return found;
   };
-  read(el);
-  const urls = [...text.matchAll(/(?:[a-z][a-z0-9+.-]*:\/\/|file:|mailto:|\/\/|www\.)[^\s<>]+/gi)];
+  const reference = (id, home, title, content) => {
+    const local = home === cellId;
+    const highlight = local ? {
+      onpointerenter: () => onHighlight?.(id, 'pointer'),
+      onpointerleave: () => onHighlight?.(null, 'pointer'),
+    } : {};
+    return inert
+      ? h('span', { class: 'hive-bead-reference', title, ...highlight }, content)
+      : h('a', {
+        href: hiveLink(home, null, null, { beadId: id, pane: 'details' }),
+        class: 'hive-bead-reference',
+        title,
+        ...highlight,
+        onfocus: local ? () => onHighlight?.(id, 'focus') : null,
+        onblur: local ? () => onHighlight?.(null, 'focus') : null,
+        onfocusin: e => e.stopPropagation(),
+        onclick: e => {
+          e.stopPropagation();
+          if (!local) return;
+          e.preventDefault();
+          onOpen?.(id);
+        },
+      }, content);
+  };
   const replacements = new Map();
-  let index = 0;
-  for (const match of beadReferenceMatches(text)) {
-    const id = match[0];
-    if (!beadIds.has(id) || urls.some(url => match.index >= url.index && match.index < url.index + url[0].length)) continue;
-    while (segments[index] && segments[index].end <= match.index) index += 1;
-    const segment = segments[index];
-    if (!segment?.linkable || match.index < segment.start || match.index + id.length > segment.end) continue;
+  for (const m of scan()) {
+    const [segment] = m.covered;
+    if (m.covered.length !== 1 || !segment.linkable) continue;
     if (!replacements.has(segment)) replacements.set(segment, []);
-    replacements.get(segment).push({ id, offset: match.index - segment.start });
+    replacements.get(segment).push({ ...m, offset: m.start - segment.start });
   }
   for (const [{ node }, matches] of replacements) {
     const parts = [];
     let from = 0;
-    for (const { id, offset } of matches) {
-      parts.push(document.createTextNode(node.data.slice(from, offset)), h('a', {
-        href: hiveLink(cellId, null, null, { beadId: id, pane: 'details' }),
-        class: 'hive-bead-reference',
-        onpointerenter: () => onHighlight?.(id, 'pointer'),
-        onpointerleave: () => onHighlight?.(null, 'pointer'),
-        onfocus: () => onHighlight?.(id, 'focus'),
-        onblur: () => onHighlight?.(null, 'focus'),
-        onfocusin: e => e.stopPropagation(),
-        onclick: e => { e.preventDefault(); e.stopPropagation(); onOpen?.(id); },
-      }, id));
+    for (const { id, offset, home, title } of matches) {
+      parts.push(document.createTextNode(node.data.slice(from, offset)), reference(id, home, title, id));
       from = offset + id.length;
     }
     node.replaceWith(...parts, document.createTextNode(node.data.slice(from)));
   }
+  for (const m of scan().reverse()) {
+    const { covered } = m;
+    if (covered.length < 2 || covered.some((s, i) => !s.linkable || !s.node.parentNode || (i && s.start !== covered[i - 1].end))) continue;
+    const split = (node, at) => {
+      if (at <= 0 || at >= node.data.length) return [node, node];
+      const head = document.createTextNode(node.data.slice(0, at));
+      const tail = document.createTextNode(node.data.slice(at));
+      node.replaceWith(head, tail);
+      return [head, tail];
+    };
+    const last = covered.at(-1);
+    const [endNode] = split(last.node, m.start + m.id.length - last.start);
+    const [, first] = split(covered[0].node, m.start - covered[0].start);
+    const chain = node => { const out = []; for (let n = node; n; n = n.parentNode) out.push(n); return out; };
+    const up = chain(endNode);
+    const below = chain(first).find((n, i, all) => up.includes(all[i + 1]));
+    const parent = below?.parentNode;
+    const after = parent && up[up.indexOf(parent) - 1];
+    if (!parent || !after) continue;
+    const siblings = [...parent.childNodes];
+    const nodes = siblings.slice(siblings.indexOf(below), siblings.indexOf(after) + 1);
+    if (nodes.map(n => n.textContent).join('') !== m.id) continue;
+    const ref = reference(m.id, m.home, m.title, []);
+    parent.insertBefore(ref, below);
+    for (const n of nodes) { parent.removeChild(n); ref.append(n); }
+  }
+  return el;
 }
 
 export function safeHref(url) {

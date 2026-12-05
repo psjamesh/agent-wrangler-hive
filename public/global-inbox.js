@@ -1,6 +1,7 @@
 import { requestDisplay } from './request-state.js';
 import { compareTopics } from './topic-order.js';
-import { h, relativeTime } from './dom.js';
+import { h, relativeTime, linkBeads } from './dom.js';
+import { beadLinkOptions } from './bead-links.js';
 import { hiveLink } from './deep-links.js';
 import { needsHuman, requestAuthor } from './requests.js';
 import { cellName, queenNeedsAttention, queenNotResponding, queenStopped, queenSuspended, sessionNode } from './model.js';
@@ -217,6 +218,11 @@ export function inboxFilters(view, counts, select, key = 'global-inbox') {
     }, label, counts[kind] ? [' ', h('span', { class: 'hive-inbox-count', 'aria-label': `${counts[kind]} ${kind === 'human' ? 'topics' : 'waiting'}` }, String(counts[kind]))] : null)));
 }
 
+export function previewReferences(ctx, cellId, el) {
+  const options = beadLinkOptions({ hive: ctx?.hive, graph: ctx?.graph, cell: ctx?.hive?.cells?.[cellId], ui: ctx?.ui, ctx });
+  return options.cellId ? linkBeads(el, { ...options, inert: true }) : el;
+}
+
 export function inboxRow(ctx, r, { query = '', open, id = r.key, action, showContext = true } = {}) {
   const props = open ? { type: 'button', onclick: () => open(r) } : { href: r.link };
   return h('li', { class: `hive-topic hive-inbox-item${r.unreadCount > 0 ? ' is-unread' : ''}`, dataset: { id } },
@@ -228,7 +234,7 @@ export function inboxRow(ctx, r, { query = '', open, id = r.key, action, showCon
         r.hideTime ? null : h('span', { class: 'hive-muted hive-topic-time' }, relativeTime(r.at))),
       h('span', { class: 'hive-topic-line' },
         showContext ? h('span', { class: 'hive-chip hive-topic-context' }, r.hive) : null,
-        h('span', { class: 'hive-muted hive-topic-preview' }, query ? [r.author ? `${r.author}: ` : '', marked(r.snippet || r.preview || '', query)] : [r.author, r.preview].filter(Boolean).join(': ')),
+        previewReferences(ctx, r.cellId, h('span', { class: 'hive-muted hive-topic-preview' }, query ? [r.author ? `${r.author}: ` : '', marked(r.snippet || r.preview || '', query)] : [r.author, r.preview].filter(Boolean).join(': '))),
         r.repair ? h('span', { class: 'hive-warning' }, r.repair) : null)),
     action);
 }
