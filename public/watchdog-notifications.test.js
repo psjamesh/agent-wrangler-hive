@@ -59,3 +59,13 @@ test('stalled toast appears when the flag is still open after the configured esc
   t.notify(t.graph(true));
   assert.equal(t.shown.length, 1);
 });
+
+test('a stopped controller never shows a delayed toast from its captured snapshot', () => {
+  const t = delayed();
+  t.notify(t.graph(true));
+  t.notify.stop();
+  t.advance(31 * 60000);
+  assert.equal(t.shown.length, 0);
+  t.notify(t.graph(true));
+  assert.equal(t.shown.length, 1);
+});

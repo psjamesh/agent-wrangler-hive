@@ -6,8 +6,9 @@ const MAX_DELAY = 2 ** 31 - 1;
 export function createWatchdogNotifications(api, { read = () => [], write = () => {}, open = href => { globalThis.location.hash = href; }, now = () => Date.now(), schedule = (fn, ms) => setTimeout(fn, ms), cancel = id => clearTimeout(id) } = {}) {
   const seen = new Set(read() || []), shown = new Map();
   let timer = null;
+  const stop = () => { if (timer !== null) { cancel(timer); timer = null; } };
   const run = hive => {
-    if (timer !== null) { cancel(timer); timer = null; }
+    stop();
     if (!hive || hive.metadataError || hive.backend?.snapshotError) return;
     const current = new Map();
     for (const cell of Object.values(hive.cells || {})) {
@@ -43,5 +44,6 @@ export function createWatchdogNotifications(api, { read = () => [], write = () =
     }
     if (wake < Infinity) timer = schedule(() => { timer = null; run(hive); }, Math.min(MAX_DELAY, Math.max(0, wake - now())));
   };
+  run.stop = stop;
   return run;
 }
