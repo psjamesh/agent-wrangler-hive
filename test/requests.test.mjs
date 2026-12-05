@@ -1625,11 +1625,65 @@ test('cross-topic answers are refused while several answers within the destinati
   await assert.rejects(f.publish(queen, { text: 'Marks all as answered.', thread_id: a.threadId, answers: [a.id, b.id] }), /another topic/);
   await assert.rejects(f.publish(queen, { text: 'Marks all as answered.', answers: [b.id] }), /reply_to or thread_id/);
   await assert.rejects(f.publish(queen, { text: 'New overview.', new_topic: { title: 'Overview', reason: 'Requested summary' }, answers: [a.id] }), /reply_to or thread_id/);
-  assert.deepEqual(f.rt.metadata.read(), before);
+  const { threadDrift, ...after } = f.rt.metadata.read();
+  assert.deepEqual(after, Object.fromEntries(Object.entries(before).filter(([k]) => k !== 'threadDrift')));
+  assert.deepEqual(threadDrift.cell.map(e => [e.kind, e.thread_id, e.outside.map(o => o.message_id)]), [
+    ['cross_topic_answers', a.threadId, [b.id]],
+    ['cross_topic_answers', null, [b.id]],
+    ['cross_topic_answers', null, [a.id]],
+  ]);
   const out = await f.publish(queen, { text: 'Both answered here.', reply_to: a2.id, answers: [a.id] });
   assert.deepEqual(out.answered.sort(), [a.id, a2.id].sort());
   const list = f.rt.metadata.read().conversation.cell;
   assert.equal(f.conv.awaitingQueen(list.find(m => m.id === b.id)), true);
+});
+
+const drift = f => f.rt.metadata.read().threadDrift?.cell || [];
+
+test('a post or request without a destination leaves a private drift note; a named destination does not', async t => {
+  const f = await destinationFixture(t);
+  const h = await f.conv.recordHumanInput(f.rt, { cellId: 'cell', text: 'Status?', beadId: 'hive-other' });
+  const posted = await f.publish(queen, { text: 'Labels are in progress.' });
+  const asked = await f.create(worker, { bead_id: 'hive-work' });
+  await f.publish(queen, { text: 'Continuing.', thread_id: h.threadId });
+  assert.deepEqual(drift(f).map(e => [e.kind, e.message_id, e.thread_id, e.started]), [
+    ['missing_destination', posted.message_id, posted.thread_id, true],
+    ['missing_destination', asked.messageId, asked.threadId, true],
+  ]);
+  assert.doesNotMatch(JSON.stringify(drift(f)), /Labels are in progress|Approve API/);
+});
+
+test('a new topic beside an unanswered message about the same cell is noted; related or unrelated cells are not', async t => {
+  const f = await destinationFixture(t);
+  const cluster = await f.conv.recordHumanInput(f.rt, { cellId: 'cell', text: 'How are labels going?', beadId: 'hive-cluster' });
+  await f.create(worker, { bead_id: 'hive-child', new_topic: { title: 'Label style', reason: 'Separate decision.' } });
+  await f.create(worker, { bead_id: 'hive-other', new_topic: { title: 'Other', reason: 'Separate.' } });
+  assert.deepEqual(drift(f), []);
+  const child = await f.conv.recordHumanInput(f.rt, { cellId: 'cell', text: 'Can I see screenshots?', beadId: 'hive-child' });
+  const r = await f.publish(worker, { text: 'Which style?', bead_id: 'hive-child' });
+  const posted = await f.publish(queen, { text: 'Screenshot update.', bead_id: 'hive-child', new_topic: { title: 'Screens', reason: 'Own subject.' } });
+  assert.deepEqual(drift(f).map(e => [e.kind, e.thread_id, e.explicit, e.pending.map(p => p.message_id)]), [
+    ['topic_beside_unanswered', r.thread_id, false, [child.id]],
+    ['topic_beside_unanswered', posted.thread_id, true, [child.id]],
+  ]);
+  assert.ok(!drift(f).some(e => e.pending.some(p => p.message_id === cluster.id)));
+});
+
+test('a repeated near-identical report from the same session is noted unless the human spoke in between', async t => {
+  const f = await destinationFixture(t);
+  const h = await f.conv.recordHumanInput(f.rt, { cellId: 'cell', text: 'Keep me posted.' });
+  const text = 'The watchdog flagged three waiting items. None of them has moved since the last check.';
+  await f.publish(queen, { text, reply_to: h.id });
+  const again = await f.publish(queen, { text: `${text} `, thread_id: h.threadId });
+  await f.publish(queen, { text: 'Short note again.', thread_id: h.threadId });
+  await f.publish(queen, { text: 'Short note again.', thread_id: h.threadId });
+  assert.deepEqual(drift(f).map(e => [e.kind, e.message_id]), [['repeated_report', again.message_id]]);
+  await f.conv.recordHumanInput(f.rt, { cellId: 'cell', text: 'Thanks.', threadId: h.threadId });
+  await f.publish(queen, { text, thread_id: h.threadId });
+  assert.equal(drift(f).length, 1);
+  await f.publish(queen, { text: 'Merged PR 12 for the label cell; installation follows from main within the hour.', thread_id: h.threadId });
+  await f.publish(queen, { text: 'Merged PR 13 for the icon cell; installation follows from main within the hour.', thread_id: h.threadId });
+  assert.equal(drift(f).length, 1);
 });
 
 test('a child-cell request joins its parent-anchored topic and later approvals stay there through forwarding', async t => {

@@ -13,6 +13,7 @@ import { isSessionId } from './bead-model.js';
 import { HiveError } from './ops.js';
 import { safeDeliver } from './sessions.js';
 import { hiveLink } from '../public/deep-links.js';
+import { appendDrift, noteNewTopic } from './thread-drift.js';
 import { candidateTopics, destinationMode, missingDestination, newTopicArg, originThreadFor, requireSingleDestination, sessionBeadIds } from './destinations.js';
 export { needsHuman } from '../public/request-state.js';
 
@@ -250,6 +251,8 @@ export async function createRequest(rt, host, id, args) {
         inbox.rev = (Number.isInteger(inbox.rev) ? inbox.rev : 0) + 1;
       }
       (d.conversation[r.cellId] ||= []).push(message);
+      const beside = !topic && noteNewTopic(d, r.cellId, { thread: t, beadId: r.beadId, messageId: mid, sessionId: id, explicit: Boolean(newTopic) });
+      if (destinationWarning && !beside) appendDrift(d, r.cellId, { kind: 'missing_destination', thread_id: tid, message_id: mid, bead_id: r.beadId || null, session_id: id, started: !topic });
       prune(d);
       removed = pruneConversation(d, r.cellId);
     });

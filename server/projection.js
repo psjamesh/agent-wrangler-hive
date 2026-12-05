@@ -12,6 +12,7 @@ import { descendantIds } from './bead-model.js';
 import { SUPPORTED_BD } from './beads.js';
 import { archivedHere, archiveHidden, activeKids } from '../public/archive-layout.js';
 import { awaitingQueen, humanConversationDoc, threadIndex, threadSummary, threadRecords, ownThreads, byRecent, inboxSlice, linkedTargets, THREAD_PAGE, INBOX_BACKLOG } from './conversation.js';
+import { DRIFT_KINDS } from './thread-drift.js';
 
 const stamp = value => typeof value === 'number' && Number.isFinite(value) ? value : Date.parse(value) || 0;
 
@@ -119,6 +120,7 @@ export function projectForGraph({ runtime, snapshot }) {
     }
     cells[cell.id] = {
       ...cell,
+      ...(cell.watchdogFlags ? { watchdogFlags: Object.fromEntries(Object.entries(cell.watchdogFlags).filter(([, flag]) => !DRIFT_KINDS.has(flag?.kind))) } : {}),
       beadCount: ids.size,
       schedules: schedulesForCell(runtime, cell.id),
       queenResponse: queenResponseState(doc, cell),

@@ -17,6 +17,7 @@ import { orphanIds } from './clusters.js';
 import { humanWaitText } from './human-wait.js';
 import { observedWorkerActivityIndex, workerActivityIndex, workerLastActivity, saveWorkerActivity } from './worker-activity.js';
 import { closeoutAttention, syncCloseouts } from './closeouts.js';
+import { DRIFT_KINDS, driftFlags, markDriftNotice, syncThreadDrift } from './thread-drift.js';
 
 export const WATCHDOG_DEFAULTS = Object.freeze({ workerMinutes: 30, idleMinutes: 30, reviewMinutes: 60, messageMinutes: 30, queenResponseMinutes: 30, waitHours: 24, deferredDays: 7, untrackedMinutes: 30, waitGraceMinutes: 30, humanWaitMinutes: 10, pickupHeldMinutes: 5, idleReadyMinutes: 15 });
 const DAY_MS = 86400000;
@@ -365,6 +366,7 @@ export function collectWatchdog(rt, host, cell, now = Date.now(), index = watchd
       add('unanswered_message', message.id, since, since, 'Human message is awaiting the queen’s answer.', { bead_id: message.beadId || null, session_id: cell.queenSessionId || null, message_id: message.id, thread_id: message.threadId || null });
     }
   }
+  for (const drift of driftFlags(doc, cell, now)) add(drift.kind, drift.subject, 'noted', drift.since, drift.reason, drift.fields);
   return flags;
 }
 
@@ -446,14 +448,22 @@ export function syncWaitAnchors(rt) {
 const MAX_DIGESTS_PER_PASS = 10;
 const DELIVERY_TIMEOUT_MS = 15000;
 
-function digestText(items) {
+const NOTICE_KINDS = new Set(['missing_helper_recovered', 'blocked_status_migrated']);
+
+const digestShown = items => [...items.filter(({ flag }) => flag.kind === 'blocked_status_migrated'), ...items.filter(({ flag }) => flag.kind !== 'blocked_status_migrated').slice(0, 10)];
+
+export function digestText(items, deferred = 0) {
   const counts = new Map();
   for (const { flag } of items) counts.set(flag.kind, (counts.get(flag.kind) || 0) + 1);
-  const shown = [...items.filter(({ flag }) => flag.kind === 'blocked_status_migrated'), ...items.filter(({ flag }) => flag.kind !== 'blocked_status_migrated').slice(0, 10)];
+  const shown = digestShown(items);
+  const threads = flag => [...new Set([flag.thread_id, ...(flag.thread_ids || [])].filter(Boolean))];
+  const drift = items.some(({ flag }) => DRIFT_KINDS.has(flag.kind));
   return [
-    `[Hive] Watchdog attention: ${items.length} newly flagged item(s). ${[...counts].map(([kind, count]) => `${kind}: ${count}`).join(', ')}.`,
-    ...shown.map(({ cellId, flag }) => `- Cell ${cellId}: ${flag.reason} ${flag.bead_id ? `Bead ${flag.bead_id}. ` : ''}${flag.session_id ? `Session ${flag.session_id}${flag.session_link ? ` [Open session](${flag.session_link})` : ''}. ` : ''}${flag.message_id ? `Message ${flag.message_id}. ` : ''}Age ${Math.floor(flag.age_ms / 60000)} minutes.`),
-    'Read hive_context attention.watchdog for the full list. Investigate and update the work or answer the message. Do not infer completion or restart a worker automatically.',
+    `[Hive] Watchdog attention (private to you): ${items.length} newly flagged item(s). ${[...counts].map(([kind, count]) => `${kind}: ${count}`).join(', ')}.`,
+    ...shown.map(({ cellId, flag }) => `- Cell ${cellId}: ${flag.reason} ${flag.bead_id ? `Bead ${flag.bead_id}. ` : ''}${flag.session_id ? `Session ${flag.session_id}${flag.session_link ? ` [Open session](${flag.session_link})` : ''}. ` : ''}${flag.message_id ? `Message ${flag.message_id}. ` : ''}${threads(flag).length ? `Thread ${threads(flag).join(', ')}. ` : ''}${NOTICE_KINDS.has(flag.kind) ? 'Notice only; no action needed. ' : ''}Age ${Math.floor(flag.age_ms / 60000)} minutes.`),
+    'Read hive_context attention.watchdog for the full list. Update the affected cells; answer an unanswered human message in its own thread. Do not post or summarise this digest in the conversation: recovered, resolved or unchanged items need no message. Post only when the human must decide or act, or a material impact changed, in that subject\'s own thread. Do not infer completion or restart a worker automatically.',
+    ...(deferred ? [`${deferred} more thread drift item(s) will follow in the next digest.`] : []),
+    ...(drift ? ['Thread drift items are warnings only; the watchdog moved nothing. Keep later posts on each subject in its existing thread; do not move history or open a thread about the drift.'] : []),
   ].join('\n');
 }
 
@@ -484,6 +494,7 @@ export function createWatchdog({ runtime: rt, host, now = Date.now, setTimer = s
       syncStaleWaitAnchors(rt, index);
       syncIdleReadyAnchors(rt, host, now());
       syncPickupHoldAnchors(rt, host, now());
+      syncThreadDrift(rt, now());
     }
     const changes = new Map(), groups = new Map();
     for (const cell of rt.metadata.cells()) {
@@ -513,11 +524,13 @@ export function createWatchdog({ runtime: rt, host, now = Date.now, setTimer = s
         const cell = rt.metadata.cell(cellId);
         currentFlags.set(cellId, new Set(collectWatchdog(rt, host, cell, now(), currentIndex).map(flag => flag.id)));
       }
-      const items = candidates.filter(({ cellId, key, flag }) => {
+      const eligible = candidates.filter(({ cellId, key, flag }) => {
         const cell = rt.metadata.cell(cellId);
         return cell?.enabled && !cell.snapshot && cell.queenSessionId === queen && key === `${queen}:${cell.queenGeneration || 0}`
           && currentFlags.get(cellId).has(flag.id) && !cell.watchdogFlags?.[flag.id]?.noticed?.[key];
       });
+      const shown = new Set(digestShown(eligible));
+      const items = eligible.filter(item => shown.has(item) || !DRIFT_KINDS.has(item.flag.kind));
       if (!items.length) continue;
       const at = now();
       rt.metadata.mutate(d => {
@@ -530,10 +543,11 @@ export function createWatchdog({ runtime: rt, host, now = Date.now, setTimer = s
           if (flag.kind === 'blocked_status_migrated') for (const id of flag.migrated_bead_ids) d.cells[cellId].blockedMigrations[id].notice = { state: 'sending', at };
           const event = d.cells[cellId].linkWaits?.[flag.bead_id]?.resolution;
           if (flag.kind === 'prerequisites_resolved' && event?.id === flag.resolution_id) event.notice = { state: 'sending', at };
+          if (DRIFT_KINDS.has(flag.kind)) markDriftNotice(d, cellId, flag.drift_id, { state: 'sending', at });
         }
       });
       attempts++;
-      const result = await boundedDeliver(queen, digestText(items));
+      const result = await boundedDeliver(queen, digestText(items, eligible.length - items.length));
       if (!active()) return;
       rt.metadata.mutate(d => {
         for (const { cellId, key, flag } of items) {
@@ -551,6 +565,10 @@ export function createWatchdog({ runtime: rt, host, now = Date.now, setTimer = s
           const event = d.cells[cellId]?.linkWaits?.[flag.bead_id]?.resolution;
           if (flag.kind === 'prerequisites_resolved' && event?.id === flag.resolution_id) {
             if (event.notice?.at === at) Object.assign(event.notice, result);
+            delete d.cells[cellId].watchdogFlags[flag.id];
+          }
+          if (DRIFT_KINDS.has(flag.kind)) {
+            markDriftNotice(d, cellId, flag.drift_id, { state: 'sending', at, ...result });
             delete d.cells[cellId].watchdogFlags[flag.id];
           }
         }
