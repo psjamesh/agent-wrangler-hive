@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { markdown } from '../public/dom.js';
+import { markdown, linkBeads } from '../public/dom.js';
 import client, { createUi } from '../public/client.js';
 import { renderConversation } from '../public/conversation.js';
+import { requestCard } from '../public/requests.js';
 import { renderHexMap } from '../public/hex-grid.js';
 
 class Node {
@@ -17,11 +18,12 @@ class Node {
   removeAttribute(k) { delete this.attributes[k]; }
   addEventListener(k, fn) { (this.events[k] ||= []).push(fn); }
   fire(k) { const e = { preventDefault() {}, stopPropagation() {} }; for (const fn of this.events[k] || []) fn(e); }
-  replaceWith(...nodes) { const p = this.parentNode; const i = p.childNodes.indexOf(this); p.childNodes.splice(i, 1, ...nodes); for (const n of nodes) n.parentNode = p; }
+  replaceWith(...nodes) { const p = this.parentNode; const i = p.childNodes.indexOf(this); p.childNodes.splice(i, 1, ...nodes); for (const n of nodes) n.parentNode = p; this.parentNode = null; }
   get textContent() { return this.nodeType === 3 ? this.data : this.childNodes.map(n => n.textContent).join(''); }
   set textContent(s) { this.childNodes = []; this.append(new Node(null, s)); }
   set innerHTML(s) { const stack = [this]; for (const part of s.split(/(<[^>]+>)/).filter(Boolean)) { if (part.startsWith('</')) stack.pop(); else if (part.startsWith('<')) { const n = new Node(part.match(/^<(\w+)/)[1]); const href = part.match(/href="([^"]+)"/); if (href) n.setAttribute('href', href[1]); stack.at(-1).append(n); stack.push(n); } else stack.at(-1).append(new Node(null, part)); } }
   querySelectorAll(selector) { return this.childNodes.flatMap(n => [...(n.nodeType === 1 && (selector === 'a[href]' ? n.tagName === 'A' && n.getAttribute('href') : n.tagName === selector.toUpperCase()) ? [n] : []), ...n.querySelectorAll(selector)]); }
+  isEqualNode(o) { return this.nodeType === o.nodeType && this.data === o.data && JSON.stringify(this.attributes) === JSON.stringify(o.attributes) && this.childNodes.length === o.childNodes.length && this.childNodes.every((n, i) => n.isEqualNode(o.childNodes[i])); }
   getBoundingClientRect() { return { x: 0, y: 0, width: 800, height: 600, left: 0, top: 0, right: 800, bottom: 600 }; }
 }
 function dom(t) {
@@ -32,16 +34,44 @@ function dom(t) {
   t.after(() => Object.assign(globalThis, old));
 }
 
-test('message markdown links known cell beads across formatting but leaves code, existing links and unknown ids alone', t => {
+test('message markdown links known cell beads across formatting and code but leaves existing links and unknown ids alone', t => {
   dom(t);
   const text = 'hive-one, hive-unknown; xhive-one hive-one_extra hive-one.txt';
   const el = markdown({ ui: { markdownPreview: () => `<p>${text} <strong>hive-two</strong> <code>hive-one</code></p><pre><code>hive-two</code></pre><a href="https://example.com">hive-one</a>` } }, '', {
     beadIds: new Set(['hive-one', 'hive-two']), cellId: 'cell-one',
   });
-  assert.deepEqual(el.querySelectorAll('a').map(a => a.textContent), ['hive-one', 'hive-two', 'hive-one']);
+  assert.deepEqual(el.querySelectorAll('a').map(a => a.textContent), ['hive-one', 'hive-two', 'hive-one', 'hive-two', 'hive-one']);
   assert.equal(el.querySelectorAll('a')[0].getAttribute('href'), '#view=ext:hive:overview&hive=cell-one&bead=hive-one&pane=details');
-  assert.equal(el.querySelectorAll('code').map(n => n.textContent).join(','), 'hive-one,hive-two');
+  assert.deepEqual(el.querySelectorAll('code').map(n => n.querySelectorAll('a').length), [1, 1]);
   assert.equal(el.querySelectorAll('a').at(-1).getAttribute('href'), 'https://example.com');
+});
+
+test('described references show title and status, link other hives without opening locally, and stay plain when unknown', t => {
+  dom(t);
+  const opened = [];
+  const describe = id => ({ 'hive-one': { cellId: 'cell-one', title: 'One · Open' }, 'hive-far': { cellId: 'cell-two', title: 'Far · Done · in Other hive' } })[id] || null;
+  const el = markdown({}, 'hive-one hive-far hive-gone', { beadIds: new Set(['hive-one']), cellId: 'cell-one', describe, onOpen: id => opened.push(id) });
+  const [one, far] = el.querySelectorAll('a');
+  assert.deepEqual(el.querySelectorAll('a').map(a => a.textContent), ['hive-one', 'hive-far']);
+  assert.equal(one.getAttribute('title'), 'One · Open');
+  assert.equal(far.getAttribute('title'), 'Far · Done · in Other hive');
+  assert.equal(far.getAttribute('href'), '#view=ext:hive:overview&hive=cell-two&bead=hive-far&pane=details');
+  far.fire('click'); one.fire('click');
+  assert.deepEqual(opened, ['hive-one']);
+});
+
+test('inert references are hover spans for text inside controls', t => {
+  dom(t);
+  const highlights = [];
+  const label = document.createElement('span');
+  label.append(document.createTextNode('Ship hive-one first'));
+  linkBeads(label, { beadIds: new Set(['hive-one']), cellId: 'c', inert: true, describe: () => ({ cellId: 'c', title: 'One · Open' }), onHighlight: (...args) => highlights.push(args) });
+  assert.equal(label.querySelectorAll('a').length, 0);
+  const span = label.querySelectorAll('span')[0];
+  assert.equal(span.textContent, 'hive-one');
+  assert.equal(span.getAttribute('title'), 'One · Open');
+  span.fire('pointerenter');
+  assert.deepEqual(highlights, [['hive-one', 'pointer']]);
 });
 
 test('plain messages linkify safely and pointer, focus and click call the bead actions', t => {
@@ -75,21 +105,26 @@ test('reference highlighting reuses map focus and restores pointer, keyboard and
 });
 
 for (const sessionId of ['queen', 'worker']) {
-  test(`${sessionId} messages only link beads belonging to their cell and open Details`, t => {
+  test(`${sessionId} messages open their own cells in Details and link other hives' cells to that hive`, t => {
     dom(t);
     const values = new Map([['cell', JSON.stringify('cell-one')]]);
     client.register({ api: { storage: { get: k => values.get(k), set: (k, v) => values.set(k, v), remove: k => values.delete(k) } }, register() {} });
     const ui = createUi();
     const highlights = [];
-    const hive = { beads: {
-      'hive-root': { id: 'hive-root' },
-      'hive-one': { id: 'hive-one', parentId: 'hive-root', title: 'One' },
-      'hive-two': { id: 'hive-two', parentId: 'another-root' },
-    } };
     const cell = { id: 'cell-one', rootBeadId: 'hive-root', enabled: true, queenSessionId: 'queen', messages: [{ id: 'm', author: 'session', sessionId, text: 'hive-one hive-two hive-missing', at: 1 }] };
-    const out = renderConversation({ cell, hive, graph: { sessions: [] }, api: {}, ui, ctx: { busy: () => false, beadReference: { highlight: (...args) => highlights.push(args) } } });
+    const hive = { cells: { 'cell-one': cell, 'cell-two': { id: 'cell-two', taskId: 'task-two', rootBeadId: 'another-root' } }, beads: {
+      'hive-root': { id: 'hive-root' },
+      'hive-one': { id: 'hive-one', parentId: 'hive-root', title: 'One', status: 'open' },
+      'another-root': { id: 'another-root', title: 'Elsewhere' },
+      'hive-two': { id: 'hive-two', parentId: 'another-root', title: 'Two', status: 'closed', outcome: 'done' },
+    } };
+    const out = renderConversation({ cell, hive, graph: { sessions: [], tasks: { tasks: [{ id: 'task-two', name: 'Other hive' }] } }, api: {}, ui, ctx: { busy: () => false, beadReference: { highlight: (...args) => highlights.push(args) } } });
     const links = out.list.querySelectorAll('a');
-    assert.deepEqual(links.map(a => a.textContent), ['hive-one']);
+    assert.deepEqual(links.map(a => a.textContent), ['hive-one', 'hive-two']);
+    assert.equal(links[0].getAttribute('title'), 'One · Open');
+    assert.equal(links[1].getAttribute('title'), 'Two · Done · in Other hive');
+    assert.equal(links[1].getAttribute('href'), '#view=ext:hive:overview&hive=cell-two&bead=hive-two&pane=details');
+    links[1].fire('focus');
     links[0].fire('focus');
     assert.deepEqual(highlights, [['hive-one', 'focus']]);
     links[0].fire('click');
@@ -97,6 +132,27 @@ for (const sessionId of ['queen', 'worker']) {
     assert.equal(ui.pane(), 'details');
   });
 }
+
+test('request cards link ids in titles, bodies, rewrites and recommendations, with hover-only references in options', t => {
+  dom(t);
+  const values = new Map([['cell', JSON.stringify('cell-one')]]);
+  client.register({ api: { storage: { get: k => values.get(k), set: (k, v) => values.set(k, v), remove: k => values.delete(k) } }, register() {} });
+  const ui = createUi();
+  const request = {
+    id: 'r', audience: 'human', state: 'open', title: 'Ship hive-one?', body: 'Original hive-one', createdAt: 1, threadId: 't', messageId: 'm', requesterSessionId: 'worker', contentRevision: 1,
+    forwarded: { title: 'Ship hive-one first?', body: 'Rewrite `hive-one`', recommendation: 'Do hive-one', contentRevision: 1 },
+    options: [{ id: 'yes', label: 'Ship hive-one', description: 'Then hive-one again' }],
+  };
+  const cell = { id: 'cell-one', rootBeadId: 'hive-root', enabled: true, queenSessionId: 'queen', requests: { r: request }, threads: [{ id: 't', title: 'Topic' }], messages: [{ id: 'm', threadId: 't', author: 'session', sessionId: 'worker', requestId: 'r', text: request.title, at: 1 }] };
+  const hive = { cells: { 'cell-one': cell }, beads: { 'hive-root': { id: 'hive-root' }, 'hive-one': { id: 'hive-one', parentId: 'hive-root', title: 'One', status: 'open' } } };
+  const card = requestCard(request, { cell, graph: { sessions: [] }, api: {}, ui, ctx: { hive, busy: () => false, send() {}, notice() {} } });
+  const linked = card.querySelectorAll('a').filter(a => a.textContent === 'hive-one');
+  assert.equal(linked.length, 5);
+  for (const a of linked) assert.equal(a.getAttribute('title'), 'One · Open');
+  const option = card.querySelectorAll('button')[0];
+  assert.equal(option.querySelectorAll('a').length, 0);
+  assert.deepEqual(option.querySelectorAll('span').filter(s => s.getAttribute('class') === 'hive-bead-reference').map(s => s.textContent), ['hive-one', 'hive-one']);
+});
 
 for (const rendered of [false, true]) {
   test(`bead links exclude URI contents with ${rendered ? 'rendered Markdown' : 'the plain text fallback'}`, t => {
@@ -191,4 +247,36 @@ for (const scenario of [
   const graph = { sessions: ['worker', 'queen', 'target'].map(sessionId => ({ sessionId })) };
   const el = requestCard(r, { cell: { id: 'cell', queenSessionId: 'queen' }, graph, api: {}, ui: createUi(), ctx: { busy: () => false } });
   assert.deepEqual(el.querySelectorAll('a[href]').map(a => a.getAttribute('href')), scenario.expected);
+});
+
+test('search highlighting inside an id keeps one hover reference with its title', async t => {
+  dom(t);
+  const { marked, previewReferences } = await import('../public/global-inbox.js');
+  const { h } = await import('../public/dom.js');
+  const cell = { id: 'cell-one', rootBeadId: 'hive-root' };
+  const hive = { cells: { 'cell-one': cell }, beads: { 'hive-root': { id: 'hive-root' }, 'hive-one': { id: 'hive-one', parentId: 'hive-root', title: 'One', status: 'open' } } };
+  for (const query of ['one', 'iv']) {
+    const el = previewReferences({ hive }, cell.id, h('span', {}, marked('See hive-one and hive-one.', query)));
+    const refs = el.querySelectorAll('span').filter(n => n.getAttribute('class') === 'hive-bead-reference');
+    assert.deepEqual(refs.map(n => [n.textContent, n.getAttribute('title'), n.querySelectorAll('mark').length]), [['hive-one', 'One · Open', 1], ['hive-one', 'One · Open', 1]]);
+    assert.equal(el.textContent, 'See hive-one and hive-one.');
+  }
+});
+
+test('answered choices link their ids', t => {
+  dom(t);
+  const cell = { id: 'cell-one', rootBeadId: 'hive-root' };
+  const hive = { cells: { 'cell-one': cell }, beads: { 'hive-root': { id: 'hive-root' }, 'hive-one': { id: 'hive-one', parentId: 'hive-root', title: 'One', status: 'open' } } };
+  const card = requestCard({ id: 'r', audience: 'human', state: 'answered', title: 'Question', body: 'Body', options: [{ id: 'yes', label: 'Ship hive-one' }], answer: { author: 'human', optionId: 'yes' }, delivery: { state: 'delivered' } }, { cell, graph: { sessions: [] }, api: {}, ui: createUi(), ctx: { hive, busy: () => false } });
+  assert.equal(card.querySelectorAll('a').filter(n => n.textContent === 'hive-one').length, 1);
+});
+
+test('cached message references refresh their status', t => {
+  dom(t);
+  const cell = { id: 'cell-one', rootBeadId: 'hive-root', enabled: true, messages: [{ id: 'm', author: 'session', text: 'hive-one', at: 1 }] };
+  const hive = { cells: { 'cell-one': cell }, beads: { 'hive-root': { id: 'hive-root' }, 'hive-one': { id: 'hive-one', parentId: 'hive-root', title: 'One', status: 'open' } } };
+  const args = { cell, hive, graph: { sessions: [] }, api: {}, ui: createUi(), ctx: { uiVersion: 0, busy: () => false } };
+  renderConversation(args);
+  Object.assign(hive.beads['hive-one'], { status: 'closed', outcome: 'done' });
+  assert.equal(renderConversation(args).list.querySelectorAll('a')[0].getAttribute('title'), 'One · Done');
 });

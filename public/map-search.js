@@ -1,5 +1,5 @@
 import { h } from './dom.js';
-
+import { shortBeadId } from './model.js';
 import { rankBeads, SEARCH_FIELD_LABELS as labels } from './bead-rank.js';
 
 export { rankBeads };
@@ -18,7 +18,7 @@ export function searchReveals(ui, cellId) {
   return Boolean(ui.searchQuery?.().trim() && searches.get(ui)?.cellId === cellId && searches.get(ui)?.reveal);
 }
 
-export function bindMapSearch({ ctx, cell = null, map, ids, hidden = new Set(), heads = [], findMatches = null }) {
+export function bindMapSearch({ ctx, cell = null, map, ids, hidden = new Set(), heads = [], findMatches = null, exactMatch = null }) {
   const searchId = cell?.id || 'overview';
   const state = stateFor(ctx.ui, searchId);
   let latest = ctx;
@@ -29,6 +29,7 @@ export function bindMapSearch({ ctx, cell = null, map, ids, hidden = new Set(), 
     oninput: e => {
       if (e.isComposing) return;
       state.current = null;
+      state.jumped = null;
       if (!input.value.trim()) { close(); return; }
       latest.ui.setSearchQuery(input.value);
       refresh();
@@ -45,7 +46,7 @@ export function bindMapSearch({ ctx, cell = null, map, ids, hidden = new Set(), 
   const close = () => {
     state.open = false;
     input.value = '';
-    latest.ui.setSearchQuery(''); state.current = null; state.scope = ''; state.remote = null; state.asked = null; state.remoteFailed = null;
+    latest.ui.setSearchQuery(''); state.current = null; state.jumped = null; state.scope = ''; state.remote = null; state.asked = null; state.remoteFailed = null;
     clearTimeout(timer);
     scope.value = '';
     map.el.hiveRestoreView?.(state.view);
@@ -110,7 +111,7 @@ export function bindMapSearch({ ctx, cell = null, map, ids, hidden = new Set(), 
     if (!query) {
       if (state.view) map.el.hiveRestoreView?.(state.view);
       state.view = null; state.reveal = false; state.scope = ''; scope.value = '';
-      state.current = null; state.remote = null; state.asked = null; state.remoteFailed = null; clearTimeout(timer); }
+      state.current = null; state.jumped = null; state.remote = null; state.asked = null; state.remoteFailed = null; clearTimeout(timer); }
     const idSet = new Set(ids);
     const remote = state.remote?.query === query ? state.remote : null;
     const all = findMatches ? findMatches(latest, query) : remote
@@ -118,6 +119,17 @@ export function bindMapSearch({ ctx, cell = null, map, ids, hidden = new Set(), 
       : rankBeads(ids.filter(inScope).map(id => beads[id]).filter(Boolean), (latest.ui.searchQuery?.() || ''));
     const hiddenCount = all.filter(r => hidden.has(r.id)).length;
     results = all.filter(r => state.reveal || !hidden.has(r.id));
+    const needle = query.toLowerCase();
+    const target = !query ? null : beads[needle] ? needle : needle.length >= 3 && !needle.includes('-') ? Object.keys(beads).find(id => shortBeadId(id).toLowerCase() === needle) || null : null;
+    const exact = !target ? null : exactMatch ? exactMatch(latest, target) : idSet.has(target) && inScope(target) ? target : null;
+    let jump = null;
+    if (exact && (state.reveal || !hidden.has(exact))) {
+      results = [results.find(r => r.id === exact) || { id: exact, field: 'id' }, ...results.filter(r => r.id !== exact)];
+      if (state.jumped !== `${state.scope}\n${needle}`) {
+        state.jumped = `${state.scope}\n${needle}`;
+        state.current = jump = exact;
+      }
+    }
     if (!results.some(r => r.id === state.current)) state.current = null;
     const matching = new Set(results.map(r => r.id));
     const active = Boolean(query);
@@ -126,6 +138,7 @@ export function bindMapSearch({ ctx, cell = null, map, ids, hidden = new Set(), 
       tile.classList.toggle('is-search-dim', active && !matching.has(tile.dataset.tileId));
       tile.classList.toggle('is-search-current', active && tile.dataset.tileId === state.current);
     }
+    if (jump) map.el.hivePanTo?.(jump);
     if (query) state.open = true;
     else if (input.value) state.open = false;
     input.value = latest.ui.searchQuery?.() || '';
