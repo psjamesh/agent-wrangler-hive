@@ -560,7 +560,8 @@ export function renderHexMap({
     h('svg:path', { d: shape, class: 'hive-hex-rim' }),
     h('svg:path', { d: shape, class: 'hive-conversation-ring', 'aria-hidden': 'true' }),
     h('svg:path', { d: form.ring, class: 'hive-hex-ring' }),
-    label.text);
+    label.text,
+    it.idText ? h('svg:text', { class: 'hive-hex-id', y: (form.relY + 2).toFixed(1), 'text-anchor': 'middle', 'aria-hidden': 'true' }, it.idText) : null);
     const mark = relations ? h('svg:g', { class: 'hive-rel-mark', transform: `translate(0 ${form.relY.toFixed(1)})` },
       h('svg:title', {}, ''),
       h('svg:rect', { class: 'hive-rel-mark-bg', y: '-7.5', height: '15', rx: '7.5' }),

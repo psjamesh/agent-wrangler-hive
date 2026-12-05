@@ -18,7 +18,7 @@ import { prSummary, pullRequestsSection } from './pr-view.js';
 import { h, syncChildren, markdown, safeHref, relativeTime } from './dom.js';
 import { hexPath, primaryMark, fitLines } from './hex-grid.js';
 import {
-  sessionLabel, statusDot, STATUS_TEXT, childrenMap, agentSummary, capturedAgentSummary, cellBeadIds, waitingOn, workCounts, countsSentence, closedLabel, isDone, displayStatus, recordedWait, STATUS_LABEL,
+  sessionLabel, statusDot, STATUS_TEXT, childrenMap, agentSummary, capturedAgentSummary, cellBeadIds, waitingOn, workCounts, countsSentence, closedLabel, isDone, displayStatus, recordedWait, STATUS_LABEL, shortBeadId,
 } from './model.js';
 import { renderConversation } from './conversation.js';
 import { workstreamClasses } from './cell-layout.js';
@@ -160,6 +160,7 @@ export function beadTile(ctx, bead, tile, kids) {
     oy: tile.oy,
     local: tile.local,
     titleText: bead.title,
+    idText: shortBeadId(bead.id),
     titleLines,
     sub: parentLabel ? fitLines(`In ${parentLabel}`, { width: 80, maxLines: 1, px: TITLE_PX * 0.85 }) : [],
     titlePx: TITLE_PX,

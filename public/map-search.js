@@ -1,5 +1,5 @@
 import { h } from './dom.js';
-
+import { shortBeadId } from './model.js';
 import { rankBeads, SEARCH_FIELD_LABELS as labels } from './bead-rank.js';
 
 export { rankBeads };
@@ -120,7 +120,8 @@ export function bindMapSearch({ ctx, cell = null, map, ids, hidden = new Set(), 
     const hiddenCount = all.filter(r => hidden.has(r.id)).length;
     results = all.filter(r => state.reveal || !hidden.has(r.id));
     const needle = query.toLowerCase();
-    const exact = !query ? null : exactMatch ? exactMatch(latest, needle) : idSet.has(needle) && beads[needle] && inScope(needle) ? needle : null;
+    const target = !query ? null : beads[needle] ? needle : needle.length >= 3 && !needle.includes('-') ? Object.keys(beads).find(id => shortBeadId(id).toLowerCase() === needle) || null : null;
+    const exact = !target ? null : exactMatch ? exactMatch(latest, target) : idSet.has(target) && inScope(target) ? target : null;
     let jump = null;
     if (exact && (state.reveal || !hidden.has(exact))) {
       results = [results.find(r => r.id === exact) || { id: exact, field: 'id' }, ...results.filter(r => r.id !== exact)];

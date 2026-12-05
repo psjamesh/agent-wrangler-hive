@@ -982,3 +982,18 @@ test('map tooltips end with the cell id and details offer a copy button', async 
   t.mock.timers.tick(1500);
   assert.equal(button.textContent, 'Copy');
 });
+
+test('tiles carry a hover label with the short id, and search accepts the short form', t => {
+  const f = fixture(t);
+  f.beads['hive-k2vd'] = { id: 'hive-k2vd', parentId: 'ws', status: 'open', title: 'Prefixed' };
+  f.draw();
+  const label = f.tile('hive-k2vd').querySelector('.hive-hex-id');
+  assert.equal(label.textContent, 'k2vd');
+  assert.equal(label.getAttribute('aria-hidden'), 'true');
+  assert.match(f.tile('hive-k2vd').querySelector('title').textContent, /\nhive-k2vd$/);
+  f.search('K2VD');
+  assert.equal(f.tile('hive-k2vd').classList.contains('is-search-current'), true);
+  f.top.querySelector('input').fire('keydown', { key: 'Escape' });
+  f.search('vd');
+  assert.equal(f.tile('hive-k2vd').classList.contains('is-search-current'), false);
+});
