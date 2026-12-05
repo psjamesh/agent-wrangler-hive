@@ -963,9 +963,8 @@ body.light .hive-root { --hive-unread-bg: #edf3fc; }
 .hive-hex-ring { fill: none; stroke: none; pointer-events: none; }
 .hive-hex.is-focus .hive-hex-ring { stroke: var(--fg); stroke-width: 2; }
 
-.hive-hex-id { display: none; pointer-events: none; font: 600 6px ui-monospace, monospace; fill: var(--fg-muted); letter-spacing: .02em; }
+.hive-hex-id { display: none; pointer-events: none; font: 600 4px ui-monospace, monospace; fill: var(--fg-muted); letter-spacing: .02em; }
 .hive-hex:hover .hive-hex-id { display: inline; }
-.hive-hex:hover:has(> .hive-rel-mark.is-shown) .hive-hex-id { display: none; }
 .hive-rel-mark { display: none; pointer-events: none; }
 .hive-rel-mark.is-shown { display: inline; }
 .hive-rel-mark-bg { fill: var(--fg); stroke: var(--surface); stroke-width: 1.5; }

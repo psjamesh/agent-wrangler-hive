@@ -986,10 +986,15 @@ test('map tooltips end with the cell id and details offer a copy button', async 
 test('tiles carry a hover label with the short id, and search accepts the short form', t => {
   const f = fixture(t);
   f.beads['hive-k2vd'] = { id: 'hive-k2vd', parentId: 'ws', status: 'open', title: 'Prefixed' };
+  f.beads['hive-x9y8.1'] = { id: 'hive-x9y8.1', parentId: 'ws', status: 'open', title: 'Dotted' };
   f.draw();
+  assert.equal(f.tile('hive-x9y8.1').querySelector('.hive-hex-id').style.fontSize, '2.83px');
+  assert.equal(f.tile('hive-k2vd').querySelector('.hive-hex-id').style.fontSize, undefined);
   const label = f.tile('hive-k2vd').querySelector('.hive-hex-id');
   assert.equal(label.textContent, 'k2vd');
   assert.equal(label.getAttribute('aria-hidden'), 'true');
+  const markY = Number(f.tile('hive-k2vd').querySelector('.hive-pm')?.getAttribute('transform')?.match(/translate\([^ ]+ ([-\d.]+)/)?.[1] ?? 0);
+  assert.ok(Number(label.getAttribute('y')) > markY + 7.5, 'label sits below the status mark');
   assert.match(f.tile('hive-k2vd').querySelector('title').textContent, /\nhive-k2vd$/);
   f.search('K2VD');
   assert.equal(f.tile('hive-k2vd').classList.contains('is-search-current'), true);
