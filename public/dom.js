@@ -161,9 +161,9 @@ export function linkBeads(el, { beadIds, cellId, describe, onHighlight, onOpen, 
     }
     node.replaceWith(...parts, document.createTextNode(node.data.slice(from)));
   }
-  for (const m of scan().reverse()) {
+  const spans = ({ covered }) => covered.length > 1 && covered.every((s, i) => s.linkable && (!i || s.start === covered[i - 1].end));
+  for (let limit = Infinity, m; (m = scan().filter(x => x.start < limit && spans(x)).at(-1)); limit = m.start) {
     const { covered } = m;
-    if (covered.length < 2 || covered.some((s, i) => !s.linkable || !s.node.parentNode || (i && s.start !== covered[i - 1].end))) continue;
     const split = (node, at) => {
       if (at <= 0 || at >= node.data.length) return [node, node];
       const head = document.createTextNode(node.data.slice(0, at));

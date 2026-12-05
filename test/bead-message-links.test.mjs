@@ -18,7 +18,7 @@ class Node {
   removeAttribute(k) { delete this.attributes[k]; }
   addEventListener(k, fn) { (this.events[k] ||= []).push(fn); }
   fire(k) { const e = { preventDefault() {}, stopPropagation() {} }; for (const fn of this.events[k] || []) fn(e); }
-  replaceWith(...nodes) { const p = this.parentNode; const i = p.childNodes.indexOf(this); p.childNodes.splice(i, 1, ...nodes); for (const n of nodes) n.parentNode = p; }
+  replaceWith(...nodes) { const p = this.parentNode; const i = p.childNodes.indexOf(this); p.childNodes.splice(i, 1, ...nodes); for (const n of nodes) n.parentNode = p; this.parentNode = null; }
   get textContent() { return this.nodeType === 3 ? this.data : this.childNodes.map(n => n.textContent).join(''); }
   set textContent(s) { this.childNodes = []; this.append(new Node(null, s)); }
   set innerHTML(s) { const stack = [this]; for (const part of s.split(/(<[^>]+>)/).filter(Boolean)) { if (part.startsWith('</')) stack.pop(); else if (part.startsWith('<')) { const n = new Node(part.match(/^<(\w+)/)[1]); const href = part.match(/href="([^"]+)"/); if (href) n.setAttribute('href', href[1]); stack.at(-1).append(n); stack.push(n); } else stack.at(-1).append(new Node(null, part)); } }
@@ -255,10 +255,12 @@ test('search highlighting inside an id keeps one hover reference with its title'
   const { h } = await import('../public/dom.js');
   const cell = { id: 'cell-one', rootBeadId: 'hive-root' };
   const hive = { cells: { 'cell-one': cell }, beads: { 'hive-root': { id: 'hive-root' }, 'hive-one': { id: 'hive-one', parentId: 'hive-root', title: 'One', status: 'open' } } };
-  const el = previewReferences({ hive }, cell.id, h('span', {}, marked('See hive-one and hive-one.', 'one')));
-  const refs = el.querySelectorAll('span').filter(n => n.getAttribute('class') === 'hive-bead-reference');
-  assert.deepEqual(refs.map(n => [n.textContent, n.getAttribute('title'), n.querySelectorAll('mark').length]), [['hive-one', 'One · Open', 1], ['hive-one', 'One · Open', 1]]);
-  assert.equal(el.textContent, 'See hive-one and hive-one.');
+  for (const query of ['one', 'iv']) {
+    const el = previewReferences({ hive }, cell.id, h('span', {}, marked('See hive-one and hive-one.', query)));
+    const refs = el.querySelectorAll('span').filter(n => n.getAttribute('class') === 'hive-bead-reference');
+    assert.deepEqual(refs.map(n => [n.textContent, n.getAttribute('title'), n.querySelectorAll('mark').length]), [['hive-one', 'One · Open', 1], ['hive-one', 'One · Open', 1]]);
+    assert.equal(el.textContent, 'See hive-one and hive-one.');
+  }
 });
 
 test('answered choices link their ids', t => {
