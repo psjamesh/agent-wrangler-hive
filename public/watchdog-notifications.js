@@ -1,8 +1,14 @@
 import { hiveLink } from './deep-links.js';
+import { threshold } from './watchdog-settings.js';
 
-export function createWatchdogNotifications(api, { read = () => [], write = () => {}, open = href => { globalThis.location.hash = href; } } = {}) {
+const MAX_DELAY = 2 ** 31 - 1;
+
+export function createWatchdogNotifications(api, { read = () => [], write = () => {}, open = href => { globalThis.location.hash = href; }, now = () => Date.now(), schedule = (fn, ms) => setTimeout(fn, ms), cancel = id => clearTimeout(id) } = {}) {
   const seen = new Set(read() || []), shown = new Map();
-  return hive => {
+  let timer = null;
+  const stop = () => { if (timer !== null) { cancel(timer); timer = null; } };
+  const run = hive => {
+    stop();
     if (!hive || hive.metadataError || hive.backend?.snapshotError) return;
     const current = new Map();
     for (const cell of Object.values(hive.cells || {})) {
@@ -17,8 +23,11 @@ export function createWatchdogNotifications(api, { read = () => [], write = () =
       api.ui?.withdraw?.(token.id);
       shown.delete(episode);
     }
+    let wake = Infinity;
     for (const [episode, { cell, flag }] of current) {
       if (seen.has(episode) || !api.ui?.notify) continue;
+      const due = (Number(flag.episodeAt ?? flag.since) || 0) + threshold(cell, 'escalateMinutes') * 60000;
+      if (due > now()) { wake = Math.min(wake, due); continue; }
       const token = { id: `hive-stalled:${episode}` };
       const actions = [{ id: 'bead', label: 'View cell', primary: true }];
       if (flag.session_link) actions.push({ id: 'session', label: 'Open session' });
@@ -33,5 +42,8 @@ export function createWatchdogNotifications(api, { read = () => [], write = () =
         }).catch(() => {});
       } catch {}
     }
+    if (wake < Infinity) timer = schedule(() => { timer = null; run(hive); }, Math.min(MAX_DELAY, Math.max(0, wake - now())));
   };
+  run.stop = stop;
+  return run;
 }
