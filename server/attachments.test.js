@@ -5,9 +5,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { MetadataStore } from './metadata-store.js';
 import { attachmentsInbox, imageName, cleanupOrphanAttachments, messageDir, readAttachment, attachmentThumbnail, MAX_IMAGE_BYTES } from './attachments.js';
-import { publish, recordHumanInput, cellContextConversation } from './conversation.js';
+import { publish as rawPublish, recordHumanInput, cellContextConversation } from './conversation.js';
 import { resolveCaller } from './access.js';
 import { configHandlers } from './handlers.js';
+import { publishWithTopic, createWithTopic } from '../test/helpers/destinations.mjs';
+const publish = publishWithTopic(rawPublish);
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2nGQAAAAASUVORK5CYII=', 'base64');
 const JPG = Buffer.from([255, 216, 255, 0]);

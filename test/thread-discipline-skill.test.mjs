@@ -30,9 +30,9 @@ test('skills name explicit destinations, new_topic and the child-cell rule', () 
     assert.match(skill, /Every publish and request names its destination/);
     assert.match(skill, /`new_topic: \{title, reason\}`/);
     assert.match(skill, /`thread_title` is deprecated; a request still requires its own `title`/);
-    assert.match(skill, /warning mode still saves the post or request/);
-    assert.match(skill, /check the result rather than sending it again/);
-    assert.match(skill, /requires destinations refuses; retry only then/);
+    assert.match(skill, /refuses a post or request without a destination and lists candidate topics; retry with the right destination/);
+    assert.match(skill, /`new_topic\.distinct_from`/);
+    assert.doesNotMatch(skill, /warning mode/);
     assert.doesNotMatch(skill, /never chooses/);
     assert.doesNotMatch(skill, /Topic and cell context disagree/);
     assert.doesNotMatch(skill, /takes no `thread_title`/);

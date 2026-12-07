@@ -5,12 +5,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { MetadataStore } from '../server/metadata-store.js';
-import { recordHumanInput, deliver, acknowledgeInput, publish } from '../server/conversation.js';
+import { recordHumanInput, deliver, acknowledgeInput, publish as rawPublish } from '../server/conversation.js';
 import { notifyMissedInput } from '../server/missed-input.js';
 import { createManifest } from '../server/manifest.js';
 import { buildContext } from './helpers/tools.mjs';
 import { buildGraph } from '../server/bead-model.js';
 import * as requests from '../server/requests.js';
+import { publishWithTopic, createWithTopic } from './helpers/destinations.mjs';
+const publish = publishWithTopic(rawPublish);
+const createRequest = createWithTopic((...a) => requests.createRequest(...a));
 
 const queen = '11111111-1111-4111-8111-111111111111';
 const worker = '22222222-2222-4222-8222-222222222222';
@@ -105,7 +108,7 @@ test('failed summaries can recover on another pass; concurrent passes send one s
 
 test('human request answers to the queen join the summary without redelivering the answer', async t => {
   const f = fixture(t), m = await f.input(); await f.failDelivery(m);
-  const r = await requests.createRequest(f.rt, f.host, queen, { title: 'Approve action?', body: 'May we proceed?' });
+  const r = await createRequest(f.rt, f.host, queen, { title: 'Approve action?', body: 'May we proceed?' });
   f.host.deliver = async () => ({ mode: 'error', outcome: 'unknown', error: 'Outage' });
   await requests.humanAnswer(f.rt, f.host, { request_id: r.id, revision: r.revision, route_revision: r.routeRevision, text: 'Proceed carefully', receipt: 'human-reply' });
   f.host.deliver = async (id, text) => { f.sent.push({ id, text }); return { mode: 'live' }; };
@@ -173,8 +176,8 @@ test('watchdog does not send through an unknown live status', async t => {
 
 test('successor summary includes predecessor queen answers and excludes worker answers', async t => {
   const f = fixture(t);
-  const q = await requests.createRequest(f.rt, f.host, queen, { title: 'Queen decision', body: 'Proceed?' });
-  const w = await requests.createRequest(f.rt, f.host, worker, { title: 'Worker decision', body: 'Proceed?' });
+  const q = await createRequest(f.rt, f.host, queen, { title: 'Queen decision', body: 'Proceed?' });
+  const w = await createRequest(f.rt, f.host, worker, { title: 'Worker decision', body: 'Proceed?' });
   const forwarded = await requests.forwardRequest(f.rt, f.host, queen, { request_id: w.id, revision: w.revision, route_revision: w.routeRevision });
   f.host.deliver = async () => ({ mode: 'error', outcome: 'unknown' });
   for (const r of [q, forwarded]) await requests.humanAnswer(f.rt, f.host, { request_id: r.id, revision: r.revision, route_revision: r.routeRevision, text: 'Proceed', receipt: r.id });
@@ -202,7 +205,7 @@ test('successor summary includes predecessor queen answers and excludes worker a
 
 for (const method of ['request-id', 'message-id', 'topic-reply']) test(`successor receipt settles a recovered answer via ${method} without another delivery`, async t => {
   const f = fixture(t);
-  const r = await requests.createRequest(f.rt, f.host, queen, { title: 'Queen decision', body: 'Proceed?' });
+  const r = await createRequest(f.rt, f.host, queen, { title: 'Queen decision', body: 'Proceed?' });
   f.host.deliver = async () => ({ mode: 'error', outcome: 'unknown' });
   await requests.humanAnswer(f.rt, f.host, { request_id: r.id, revision: r.revision, route_revision: r.routeRevision, text: 'Proceed', receipt: r.id });
   f.rt.metadata.mutate(d => { d.cells.cell.queenSessionId = worker; d.cells.cell.queenGeneration++; });
@@ -276,7 +279,7 @@ test('successful human delivery returns while its recovery summary is still pend
 
 test('successful request answer returns while its recovery summary is still pending', { timeout: 1000 }, async t => {
   const f = fixture(t), m = await f.input(); await f.failDelivery(m);
-  const r = await requests.createRequest(f.rt, f.host, queen, { title: 'Proceed?', body: 'May we proceed?' });
+  const r = await createRequest(f.rt, f.host, queen, { title: 'Proceed?', body: 'May we proceed?' });
   let release;
   f.host.deliver = async (_id, text) => {
     if (text.includes('Recover human input')) await new Promise(resolve => { release = resolve; });

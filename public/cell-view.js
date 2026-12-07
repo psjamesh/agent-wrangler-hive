@@ -3,7 +3,6 @@ import { workerProfileForm } from './worker-profile.js';
 import { workstreamProfileSettings } from './worker-profile.js';
 import { cellTitle, cellGoalForm } from './cell-settings.js';
 import { codexApprovalsForm } from './codex-approvals.js';
-import { threadDestinationsForm } from './thread-destinations.js';
 import { handoverFields, handoverError } from './handover-fields.js';
 import { pickupDetails } from './pickup.js';
 import { watchdogSettingsForm, watchdogSummary } from './watchdog-settings.js';
@@ -572,7 +571,6 @@ export function hiveSettings(ctx, cell, leave = () => true, section = null) {
       editable ? queenInstructions(ctx, cell) : null] : null,
     show('advanced') && editable ? advancedSettings(ctx.ui, cell.id, watchdogSummary(cell), watchdogSettingsForm(ctx, cell)) : null,
     !show('agents') || !editable ? null : codexApprovalsForm(ctx, cell),
-    !show('agents') || !editable ? null : threadDestinationsForm(ctx, cell),
     !show('agents') || !editable ? null : workstreamProfileSettings(ctx, cell),
     !show('agents') || !editable ? null : reviewPolicyForm(ctx, cell),
     !show('lifecycle') || cell.snapshot ? null : h('section', {},

@@ -1,44 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import vm from 'node:vm';
 import { titleSimilarity, duplicateTopics, newTopicArg } from '../server/destinations.js';
-
-const h = (tag, attrs, ...children) => ({ tag, attrs, children: children.flat(Infinity).filter(x => x != null) });
-const walk = el => el && typeof el === 'object' ? [el, ...el.children.flatMap(walk)] : [];
-const source = fs.readFileSync(new URL('../public/thread-destinations.js', import.meta.url), 'utf8').replace(/^import .*;\n/gm, '').replace(/export /g, '');
-const draw = vm.runInNewContext(source + '\nthreadDestinationsForm', { h });
-
-for (const value of [undefined, 'warn', 'require']) {
-  test(`topic destinations form selects ${value ?? 'default'} and saves the other choice`, () => {
-    const forms = new Map(), sent = [];
-    const ctx = { ui: { form: k => forms.get(k), setForm: (k, v) => forms.set(k, v), patchForm: (k, v) => forms.set(k, { ...forms.get(k), ...v }) }, send: (msg, options) => sent.push({ msg, options }) };
-    const cell = { id: 'one', threadDestinations: value };
-    let tree = draw(ctx, cell);
-    const options = walk(tree).filter(el => el.tag === 'option');
-    assert.deepEqual(Array.from(options, el => el.children[0]), ['Warn', 'Require']);
-    assert.equal(options.find(el => el.attrs.selected).attrs.value, value ?? 'warn');
-    const next = value === 'require' ? 'warn' : 'require';
-    walk(tree).find(el => el.tag === 'select').attrs.onchange({ target: { value: next } });
-    tree = draw(ctx, cell);
-    tree.attrs.onsubmit({ preventDefault() {} });
-    tree.attrs.onsubmit({ preventDefault() {} });
-    assert.equal(sent.length, 1);
-    assert.equal(sent[0].msg.type, 'hive-thread-destinations');
-    assert.equal(sent[0].msg.cellId, 'one');
-    assert.equal(sent[0].msg.value, next);
-    sent[0].options.onReply({ ok: false, error: 'Save failed' });
-    assert.ok(walk(draw(ctx, cell)).some(el => el.children.includes('Save failed')));
-    draw(ctx, cell).attrs.onsubmit({ preventDefault() {} });
-    sent[1].options.onReply({ ok: true });
-    assert.ok(walk(draw(ctx, cell)).some(el => el.children.includes('Topic destinations saved.')));
-  });
-}
 
 test('title similarity matches paraphrases and ignores weak overlaps', () => {
   assert.ok(titleSimilarity('Duplicate topics keep appearing in the hive', 'Duplicate topic keeps appearing in hive') >= 0.65);
   assert.ok(titleSimilarity('Still seeing threads being spawned for similar discussions…', 'Threads being spawned for similar discussions') >= 0.65);
   assert.equal(titleSimilarity('Merge approval for PR', 'Merge approval for PR'), 1);
+  assert.equal(titleSimilarity('Near-duplicate topic detection', 'Near duplicate topic detection'), 1);
+  assert.equal(titleSimilarity('Fix duplicate-topic detection', 'Fix duplicate topic detection'), 1);
+  assert.equal(titleSimilarity('Keep-awake setting for AC power', 'Keep awake setting for AC power'), 1);
   assert.equal(titleSimilarity('Keychain', 'keychain'), 1);
   assert.ok(titleSimilarity('Merge approval for the keychain fix', 'Merge approval for the toast fix') < 0.65);
   assert.equal(titleSimilarity('Keychain fix', 'Toast fix'), 0);

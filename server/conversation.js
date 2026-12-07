@@ -12,8 +12,8 @@ import { requireBeadAccess, requireQueen, requireCoordinator, cellOfBead, resolv
 import { HiveError, text, refuseSnapshot } from './ops.js';
 import { safeDeliver } from './sessions.js';
 import { runtimeKey } from './lifetime.js';
-import { appendDrift, noteNewTopic, noteRepeat, recordDrift } from './thread-drift.js';
-import { candidateTopics, destinationMode, missingDestination, newTopicArg, requireSingleDestination, originThreadFor, sessionBeadIds, refuseDuplicateTopic } from './destinations.js';
+import { noteNewTopic, noteRepeat, recordDrift } from './thread-drift.js';
+import { candidateTopics, refuseMissingDestination, newTopicArg, requireSingleDestination, originThreadFor, sessionBeadIds, refuseDuplicateTopic } from './destinations.js';
 
 const MESSAGE_MAX = 20000;
 const CELL_MESSAGE_CAP = 2000;
@@ -591,9 +591,8 @@ function destinationCandidates(rt, actor, cellId, beadId) {
   return candidateTopics(audienceConversationDoc(doc, cellId, actor), cellId, { beads: rt.snapshots.graph?.beads, beadIds, originThreadId: originThreadFor(doc, cellId, beadIds) });
 }
 
-function refuseDuplicate(rt, actor, cellId, beadId, newTopic) {
+function refuseDuplicate(rt, actor, cellId, beadId, newTopic, doc = rt.metadata.read()) {
   if (!newTopic) return;
-  const doc = rt.metadata.read();
   refuseDuplicateTopic(audienceConversationDoc(doc, cellId, actor), cellId, newTopic, { beads: rt.snapshots.graph?.beads, beadIds: [beadId, ...sessionBeadIds(doc, cellId, actor.sessionId)] });
 }
 
@@ -687,7 +686,7 @@ async function publishMessage(rt, host, actor, { text: body, bead_id, reply_to, 
     crossTopic(null);
     throw new HiveError('answers settles human messages only in the topic that holds them. Pass reply_to or thread_id for that topic, and answer messages in other topics there.');
   }
-  const destinationWarning = replyTo || threadId || newTopic ? null : missingDestination(destinationMode(cell), destinationCandidates(rt, actor, cell.id, beadId), { started: 'Hive started a new topic this time.' });
+  if (!replyTo && !threadId && !newTopic) refuseMissingDestination(destinationCandidates(rt, actor, cell.id, beadId));
   const id = newId('msg');
   if (attachments?.length) requireQueen(actor, 'attach images');
   const kept = await adoptAttachments(rt, cell.id, id, attachments, { sessionId: actor.sessionId });
@@ -709,6 +708,7 @@ async function publishMessage(rt, host, actor, { text: body, bead_id, reply_to, 
       const list = messagesOf(d, cell.id);
       const target = replyTo ? list.find((x) => x.id === replyTo) : null;
       const joined = joinThread(d, cell.id, { replyTo, threadId });
+      if (!joined) refuseDuplicate(rt, actor, cell.id, beadId, newTopic, d);
       const t = joined
         || makeThread(d, cell.id, { title: title || autoTitle(clean), titleBy: title ? actor.sessionId : 'hive', beadId, by: actor.sessionId, origin: 'new', at, reason: newTopic?.reason, distinctFrom: newTopic?.distinctFrom });
       const m = { id, cellId: cell.id, author: 'session', sessionId: actor.sessionId, role: actor.role, ...(sessionLink ? { sessionLink } : {}), text: clean, attachments: kept, beadId, replyTo, threadId: t.id, at, context: contextAt(rt, beadId, target, t) };
@@ -741,8 +741,7 @@ async function publishMessage(rt, host, actor, { text: body, bead_id, reply_to, 
       list.push(m);
       touch(t, m);
       topic = t.id;
-      const beside = !joined && noteNewTopic(d, cell.id, { thread: t, beadId, messageId: id, sessionId: actor.sessionId, explicit: Boolean(newTopic) });
-      if (destinationWarning && !beside) appendDrift(d, cell.id, { kind: 'missing_destination', thread_id: t.id, message_id: id, bead_id: beadId || null, session_id: actor.sessionId, started: !joined });
+      if (!joined) noteNewTopic(d, cell.id, { thread: t, beadId, messageId: id, sessionId: actor.sessionId, explicit: Boolean(newTopic) });
       if (!m.requestScopeId) noteRepeat(d, cell.id, m);
       if (queen) bumpInbox(d, cell.id);
       prune(d, cell.id, list, removed);
@@ -757,7 +756,6 @@ async function publishMessage(rt, host, actor, { text: body, bead_id, reply_to, 
   rt.changed();
   const link = hiveLink(cell.id, topic, id);
   const result = { message_id: id, cell_id: cell.id, thread_id: topic, link, acknowledged_reply_target: acknowledged, answered };
-  if (destinationWarning) result.destination_warning = destinationWarning;
   if (newTopic && queen) {
     const pending = humanConversationDoc(rt.metadata.read(), cell.id).conversation[cell.id].filter(m => awaitingQueen(m) && m.threadId !== topic);
     if (pending.length) result.pending_human_input = pending.slice(-5).map(m => ({ message_id: m.id, thread_id: m.threadId, link: hiveLink(cell.id, m.threadId, m.id) }));
