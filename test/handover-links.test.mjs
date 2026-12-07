@@ -39,32 +39,67 @@ test('a handover tells the new holder to link only the cell’s PRs from the ear
   assert.equal(f.sent.length, 1);
 });
 
-test('a live earlier holder is asked to remove only the moved PR link; a dormant one is not woken', async () => {
-  const live = handover({ oldLive: true });
-  await live.sync();
-  const toOld = live.sent.filter((m) => m.sid === 'old');
+test('a live earlier holder is asked to remove only the moved PR link, and only after the new holder has linked it', async () => {
+  const f = handover({ oldLive: true });
+  await f.sync();
+  assert.deepEqual(f.sent.map((m) => m.sid), ['new']);
+  await f.sync();
+  assert.equal(f.sent.length, 1);
+  f.links.new = [{ type: 'pr', url: pr(42) }];
+  await f.sync();
+  const toOld = f.sent.filter((m) => m.sid === 'old');
   assert.equal(toOld.length, 1);
   assert.match(toOld[0].text, /remove_links/);
   assert.ok(toOld[0].text.includes(pr(42)) && !toOld[0].text.includes(pr(99)));
-  const dormant = handover();
-  await dormant.sync();
-  assert.equal(dormant.sent.filter((m) => m.sid === 'old').length, 0);
+  await f.sync();
+  assert.equal(f.sent.length, 2);
 });
 
-test('no notice when the holder already has the link, the PR belongs to no evidence, or the earlier holder still holds another cell with that PR', async () => {
+test('a failed holder notice is retried and never triggers removal from the earlier holder', async () => {
+  const f = handover({ oldLive: true });
+  f.host.deliver = async (sid, text) => { f.sent.push({ sid, text }); return { mode: 'error', error: 'down' }; };
+  await f.sync();
+  await f.sync();
+  assert.deepEqual(f.sent.map((m) => m.sid), ['new', 'new']);
+  assert.deepEqual(f.links.old.map((l) => l.url), [pr(42), pr(99)]);
+});
+
+test('a dormant earlier holder is asked to remove the link once it is live, and a failed removal notice is retried', async () => {
+  const f = handover({ newLinks: [pr(42)] });
+  await f.sync();
+  assert.equal(f.sent.length, 0);
+  Object.assign(f.board.get('old'), { dormant: false, status: 'working' });
+  f.host.deliver = async (sid, text) => { f.sent.push({ sid, text }); return { mode: 'error', error: 'down' }; };
+  await f.sync();
+  f.host.deliver = async (sid, text) => { f.sent.push({ sid, text }); return { mode: 'live' }; };
+  await f.sync();
+  await f.sync();
+  assert.deepEqual(f.sent.map((m) => m.sid), ['old', 'old']);
+  f.links.old = [{ type: 'pr', url: pr(99) }];
+  await f.sync();
+  assert.equal(f.sent.length, 2);
+});
+
+test('a PR the earlier holder still needs for another cell is attached to the new holder but not removed from the earlier one', async () => {
+  const f = handover({ oldLive: true });
+  f.live.b.status = 'in_progress';
+  f.live.b.assignee = 'aw:old';
+  f.live.b.metadata = { ...f.live.b.metadata, hive_evidence: [{ label: 'PR', url: pr(42) }] };
+  f.rt.snapshots.graph = buildGraph(Object.values(f.live));
+  await f.sync();
+  assert.deepEqual(f.sent.map((m) => m.sid), ['new']);
+  f.links.new = [{ type: 'pr', url: pr(42) }];
+  await f.sync();
+  assert.equal(f.sent.length, 1);
+});
+
+test('no notice when the holder already has the link and the earlier holder is dormant, or the PR belongs to no evidence', async () => {
   const linked = handover({ newLinks: [pr(42)] });
   await linked.sync();
   assert.equal(linked.sent.length, 0);
   const unrelated = handover({ evidence: [pr(7)] });
   await unrelated.sync();
   assert.equal(unrelated.sent.length, 0);
-  const shared = handover();
-  shared.live.b.status = 'in_progress';
-  shared.live.b.assignee = 'aw:old';
-  shared.live.b.metadata = { ...shared.live.b.metadata, hive_evidence: [{ label: 'PR', url: pr(42) }] };
-  shared.rt.snapshots.graph = buildGraph(Object.values(shared.live));
-  await shared.sync();
-  assert.equal(shared.sent.length, 0);
 });
 
 test('a PR associated with the cell through PR tracking counts as the cell’s PR', async () => {

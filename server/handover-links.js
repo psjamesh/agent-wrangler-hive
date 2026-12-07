@@ -50,7 +50,7 @@ export function staleHandoverLinks(rt, host, graph = rt.snapshots?.graph) {
           .filter(other => other.id !== id && other.status !== 'closed' && sessionFromAssignee(other.assignee) === from)
           .flatMap(other => [...beadPrUrls(doc, other)]));
         for (const [url, raw] of linkedPrs(host, from)) {
-          if (urls.has(url) && !own.has(url) && !kept.has(url)) out.push({ cellId: cell.id, beadId: id, holder, from, url: raw });
+          if (urls.has(url)) out.push({ cellId: cell.id, beadId: id, holder, from, url: raw, attached: own.has(url), shared: kept.has(url) });
         }
       }
     }
@@ -58,15 +58,15 @@ export function staleHandoverLinks(rt, host, graph = rt.snapshots?.graph) {
   return out;
 }
 
-const noticeKey = ({ cellId, beadId, holder, from, url }) => JSON.stringify([cellId, beadId, holder, from, canonicalPrUrl(url)]);
+const noticeKey = (kind, { cellId, beadId, holder, from, url }) => `${kind}:${JSON.stringify([cellId, beadId, holder, from, canonicalPrUrl(url)])}`;
 
 function holderText(beadId, from, urls, host) {
   const href = availableSessionHref(host, from);
-  return `[Hive] You now hold bead ${beadId}. Core sends PR alerts to the session a PR is linked to, and ${urls.length === 1 ? 'this PR is' : 'these PRs are'} still linked to earlier holder ${from}: ${urls.join(', ')}. Add ${urls.length === 1 ? 'it' : 'them'} to your own session: call get_links({ scope: "session" }), then set_links({ scope: "session", links: [...your existing links, ${urls.map(url => `{ type: "pr", url: "${url}" }`).join(', ')}] }). Hive cannot remove the link from ${from}; it asks that session to remove it when it is live, and otherwise tells the queen if a PR alert wakes it.${href ? ` [Open earlier holder](${href})` : ''}`;
+  return `[Hive] You now hold bead ${beadId}. Core sends PR alerts to the session a PR is linked to, and ${urls.length === 1 ? 'this PR is' : 'these PRs are'} still linked to earlier holder ${from}: ${urls.join(', ')}. Add ${urls.length === 1 ? 'it' : 'them'} to your own session: call get_links({ scope: "session" }), then set_links({ scope: "session", links: [...your existing links, ${urls.map(url => `{ type: "pr", url: "${url}" }`).join(', ')}] }). Once your link is in place, Hive asks ${from} to remove its link when it is live; Hive cannot remove it itself.${href ? ` [Open earlier holder](${href})` : ''}`;
 }
 
 function earlierText(beadId, holder, urls) {
-  return `[Hive] Bead ${beadId} is now held by session ${holder}, so PR alerts for it should go there. Remove ${urls.length === 1 ? 'this PR link' : 'these PR links'} from your session with remove_links({ scope: "session", links: [${urls.map(url => `{ type: "pr", url: "${url}" }`).join(', ')}] }): ${urls.join(', ')}. Leave your other links alone.`;
+  return `[Hive] Bead ${beadId} is now held by session ${holder}, which has linked ${urls.length === 1 ? 'its PR' : 'its PRs'}, so PR alerts for it should go there. Remove ${urls.length === 1 ? 'this PR link' : 'these PR links'} from your session with remove_links({ scope: "session", links: [${urls.map(url => `{ type: "pr", url: "${url}" }`).join(', ')}] }): ${urls.join(', ')}. Leave your other links alone.`;
 }
 
 function liveSession(host, sid) {
@@ -74,31 +74,40 @@ function liveSession(host, sid) {
   return Boolean(session && !session.archived && !session.dormant && session.status !== 'exited' && !session.exitOutput);
 }
 
-export async function syncHandoverLinks(rt, host, { deliver = (sid, body) => safeDeliver(host, sid, body, rt), now = Date.now } = {}) {
-  if (typeof host?.deliver !== 'function') return;
-  const sent = rt.metadata.read().handoverLinkNotices || {};
-  const stale = staleHandoverLinks(rt, host).filter(item => !sent[noticeKey(item)] || sent[noticeKey(item)].state === 'failed');
-  if (!stale.length) return;
+const pending = (sent, key) => !sent[key] || sent[key].state === 'failed';
+
+function grouped(items, keyOf) {
   const groups = new Map();
-  for (const item of stale) {
-    const key = JSON.stringify([item.cellId, item.beadId, item.holder, item.from]);
+  for (const item of items) {
+    const key = keyOf(item);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(item);
   }
-  for (const items of groups.values()) {
+  return [...groups.values()];
+}
+
+export async function syncHandoverLinks(rt, host, { deliver = (sid, body) => safeDeliver(host, sid, body, rt), now = Date.now } = {}) {
+  if (typeof host?.deliver !== 'function') return;
+  const sent = rt.metadata.read().handoverLinkNotices || {};
+  const stale = staleHandoverLinks(rt, host);
+  const attach = stale.filter(item => !item.attached && pending(sent, noticeKey('attach', item)));
+  const cleanup = stale.filter(item => item.attached && !item.shared && liveSession(host, item.from) && pending(sent, noticeKey('cleanup', item)));
+  const batches = [
+    ...grouped(attach, item => JSON.stringify([item.cellId, item.beadId, item.holder, item.from])).map(items => ({ kind: 'attach', to: items[0].holder, items, text: urls => holderText(items[0].beadId, items[0].from, urls, host) })),
+    ...grouped(cleanup, item => JSON.stringify([item.cellId, item.beadId, item.holder, item.from])).map(items => ({ kind: 'cleanup', to: items[0].from, items, text: urls => earlierText(items[0].beadId, items[0].holder, urls) })),
+  ];
+  for (const { kind, to, items, text } of batches) {
     if (!isCurrent(rt, host)) return;
-    const { beadId, holder, from } = items[0];
     const urls = items.map(item => item.url).sort();
     const at = now();
     rt.metadata.mutate(d => {
       d.handoverLinkNotices ||= {};
-      for (const item of items) d.handoverLinkNotices[noticeKey(item)] = { state: 'sending', at };
+      for (const item of items) d.handoverLinkNotices[noticeKey(kind, item)] = { state: 'sending', at };
     });
-    const result = await deliver(holder, holderText(beadId, from, urls, host));
-    const earlier = liveSession(host, from) ? await deliver(from, earlierText(beadId, holder, urls)) : null;
+    const result = await deliver(to, text(urls));
     if (!isCurrent(rt, host)) return;
     rt.metadata.mutate(d => {
-      for (const item of items) Object.assign(d.handoverLinkNotices[noticeKey(item)], result, { earlier: earlier ? earlier.state : 'not-live', finishedAt: now() });
+      for (const item of items) Object.assign(d.handoverLinkNotices[noticeKey(kind, item)], result, { finishedAt: now() });
     });
   }
 }
