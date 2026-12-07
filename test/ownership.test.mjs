@@ -2838,3 +2838,168 @@ test('a launch carries its cell\'s originating topic into the brief, including l
   await workers.spawnWorker(f.rt, f.host, f.actor(), { bead_id: 'b', intent: 'build it' });
   assert.doesNotMatch(intents.at(-1), /continues the conversation topic/);
 });
+
+import { createApprovalFollow } from '../server/approval-follow.js';
+import { staleApproval as staleOf } from '../server/review-state.js';
+const FOLLOW_PR = 'https://github.com/psjamesh/agent-wrangler-hive/pull/321';
+const OLD_HEAD = '1'.repeat(40);
+const NEW_HEAD = '2'.repeat(40);
+const PURE = { pure: true, commits: 2, output: '1:  1111111 = 1:  2222222 Change two\n2:  3333333 = 2:  4444444 Add c', baseRef: 'main', baseSha: '9'.repeat(40) };
+async function approvedThenMoved({ since = 1 } = {}) {
+  const f = holderFixture('claude'); await launchRecording(f);
+  f.doc().prLabels = { [FOLLOW_PR]: { url: FOLLOW_PR, state: 'OPEN', headSha: OLD_HEAD, stateCheckedAt: Date.now(), associations: [{ cellId: 'cell', beadId: 'a', kind: 'binding' }] } };
+  const out = await reviews.requestReview(f.rt, f.host, f.worker('builder'), { bead_id: 'a', intent: 'review', commit: OLD_HEAD });
+  await reviews.reviewVerdict(f.rt, f.host, f.worker(out.session_id), { bead_id: 'a', verdict: 'approved', summary: 'Looks right', commit: OLD_HEAD });
+  f.rt.metadata.mutate(d => {
+    Object.assign(d.prLabels[FOLLOW_PR], { headSha: NEW_HEAD, previousHeads: [OLD_HEAD], stateCheckedAt: Date.now() + 1000 });
+    if (since) d.approvalFollow = { since };
+  });
+  f.sent.length = 0;
+  f.compared = [];
+  f.follow = (result = PURE) => createApprovalFollow({ runtime: f.rt, host: f.host, compare: async args => { f.compared.push(args); if (result instanceof Error) throw result; return typeof result === 'function' ? result(args) : result; } });
+  const merge = head => updateBead(f.rt, f.actor(), { bead_id: 'a', add_evidence: [{ kind: 'merge', label: 'PR merged', url: FOLLOW_PR, merged_head: head }] });
+  return { f, out, record: () => f.doc().reviews[out.review_id], merge };
+}
+
+test('a pure rebase carries the approval forward with a receipt and the merge gate follows the new head', async () => {
+  const { f, out, record, merge } = await approvedThenMoved();
+  assert.equal(record().prUrl, FOLLOW_PR, 'the verdict pins the PR observed at the approved head');
+  assert.ok(staleOf(f.doc(), record()));
+  await assert.rejects(merge(NEW_HEAD), /approved review commit/, 'a moved head is not approved before the check');
+  await f.follow().run();
+  assert.deepEqual(f.compared.map(c => [c.prUrl, c.oldHead, c.newHead]), [[FOLLOW_PR, OLD_HEAD, NEW_HEAD]]);
+  const r = record();
+  assert.equal(r.state, 'approved');
+  assert.equal(r.commit, NEW_HEAD);
+  assert.equal(r.round, 2);
+  assert.equal(r.reviewerSessionId, out.session_id);
+  assert.equal(r.history[0].commit, OLD_HEAD);
+  assert.equal(r.history[0].verdict.by, out.session_id);
+  assert.deepEqual([r.carry.from, r.carry.to, r.carry.baseRef, r.carry.rangeDiff], [OLD_HEAD, NEW_HEAD, 'main', PURE.output]);
+  assert.equal(r.follow.state, 'carried');
+  assert.equal(staleOf(f.doc(), r), null);
+  const receipt = f.live.a.metadata.hive_evidence.find(e => /pure rebase carried forward/.test(e.label));
+  assert.ok(receipt);
+  for (const text of [OLD_HEAD, NEW_HEAD, '1:  1111111 = 1:  2222222 Change two']) assert.ok(receipt.detail.includes(text), text);
+  assert.ok(f.sent.some(m => m.sid === 'queen' && /No re-review needed/.test(m.text)));
+  assert.ok(f.sent.some(m => m.sid === 'builder' && /carried forward/.test(m.text)));
+  assert.ok(!f.sent.some(m => m.sid === out.session_id), 'the reviewer is not asked again');
+  await assert.rejects(merge(OLD_HEAD), /approved review commit/);
+  await merge(NEW_HEAD);
+  await f.follow().run();
+  assert.equal(f.compared.length, 1);
+});
+
+for (const [name, result] of [['changed patches', { ...PURE, pure: false, output: '1:  1111111 ! 1:  2222222 Change two' }], ['a failed comparison', new Error('fetch failed')]]) {
+  test(`${name} reopen a round with the retained reviewer, once`, async () => {
+    const { f, out, record, merge } = await approvedThenMoved();
+    const follow = f.follow(result);
+    await Promise.all([follow.run(), follow.run()]);
+    await follow.run();
+    const r = record();
+    assert.equal(r.state, 'in_review');
+    assert.equal(r.round, 2);
+    assert.equal(r.commit, NEW_HEAD);
+    assert.equal(r.history[0].commit, OLD_HEAD);
+    assert.equal(r.follow.state, 'reopened');
+    assert.equal(f.compared.length, 1);
+    assert.equal(f.launched.length, 1, 'no new reviewer session');
+    const mail = f.sent.filter(m => m.sid === out.session_id);
+    assert.equal(mail.length, 1);
+    assert.match(mail[0].text, new RegExp(`round 2, commit ${NEW_HEAD}`));
+    assert.ok(f.sent.some(m => m.sid === 'queen' && /reopened review round 2/.test(m.text)));
+    assert.equal(staleOf(f.doc(), r), null);
+    await assert.rejects(merge(NEW_HEAD), /approved review commit/);
+    await reviews.reviewVerdict(f.rt, f.host, f.worker(out.session_id), { bead_id: 'a', verdict: 'approved', summary: 'Still right', commit: NEW_HEAD });
+    await merge(NEW_HEAD);
+  });
+}
+
+test('a content change launches a new reviewer when none is retained', async () => {
+  const { f, out, record } = await approvedThenMoved();
+  f.board.get(out.session_id).archived = true;
+  await f.follow({ ...PURE, pure: false }).run();
+  assert.equal(record().state, 'approved', 'the old review keeps its history');
+  assert.equal(record().follow.state, 'reopened');
+  assert.equal(f.launched.length, 2);
+  const fresh = Object.values(f.doc().reviews).find(r => r.id !== out.review_id);
+  assert.equal(fresh.commit, NEW_HEAD);
+  assert.ok(['requested', 'in_review'].includes(fresh.state));
+  assert.equal(fresh.requestedBy, 'builder');
+  assert.match(f.launched[1].intent, new RegExp(NEW_HEAD));
+});
+
+test('approvals already stale when automatic follow-up first runs are left for a manual re-review', async () => {
+  const { f, record } = await approvedThenMoved({ since: 0 });
+  const follow = f.follow();
+  await follow.run();
+  assert.equal(record().follow.state, 'baseline');
+  await follow.run();
+  assert.equal(f.compared.length, 0);
+  assert.equal(record().commit, OLD_HEAD);
+  assert.ok(f.doc().approvalFollow.since);
+  f.rt.metadata.mutate(d => { Object.assign(d.prLabels[FOLLOW_PR], { headSha: '3'.repeat(40), previousHeads: [NEW_HEAD, OLD_HEAD], stateCheckedAt: Date.now() + 2000 }); });
+  await follow.run();
+  assert.equal(f.compared.length, 0, 'the pre-existing approval stays manual even after another push');
+  assert.equal(f.launched.length, 1);
+});
+
+test('a head GitHub reports as moved again is followed at its newer head, not reviewed now', async () => {
+  const { f, record } = await approvedThenMoved();
+  await f.follow(Object.assign(new Error('The PR head is now 3333333'), { code: 'moved' })).run();
+  assert.equal(record().state, 'approved');
+  assert.equal(record().commit, OLD_HEAD);
+  assert.equal(record().follow.state, 'superseded');
+  assert.equal(f.sent.length, 0);
+});
+
+test('a head that moves again during the comparison is never carried', async () => {
+  const { f, record } = await approvedThenMoved();
+  await f.follow(() => {
+    f.rt.metadata.mutate(d => { d.prLabels[FOLLOW_PR].headSha = '3'.repeat(40); });
+    return PURE;
+  }).run();
+  assert.equal(record().commit, OLD_HEAD);
+  assert.equal(record().follow.state, 'superseded');
+  assert.ok(!f.live.a.metadata.hive_evidence?.some(e => /carried forward/.test(e.label)));
+});
+
+test('a pure rebase whose receipt cannot be recorded reopens review instead of carrying silently', async () => {
+  const { f, record } = await approvedThenMoved();
+  f.live.a.metadata.hive_evidence = Array.from({ length: 50 }, (_, i) => ({ label: `note ${i}`, kind: 'note', detail: '' }));
+  await f.follow().run();
+  assert.equal(record().state, 'in_review');
+  assert.equal(record().commit, NEW_HEAD);
+  assert.match(record().follow.reason, /could not record the carry receipt/);
+});
+
+test('a re-review interrupted by a restart is resumed once, not abandoned', async () => {
+  const { f, out, record } = await approvedThenMoved();
+  const { followKey } = await import('../server/approval-follow.js');
+  f.rt.metadata.mutate(d => { d.reviews[out.review_id].follow = { key: followKey(d.reviews[out.review_id], NEW_HEAD), state: 'reopening', reason: 'git range-diff shows changed commits.', owner: 'previous-process', at: Date.now() }; });
+  const follow = f.follow();
+  await follow.run();
+  await follow.run();
+  assert.equal(f.compared.length, 0, 'the decision already made is not recomputed');
+  assert.equal(record().state, 'in_review');
+  assert.equal(record().commit, NEW_HEAD);
+  assert.equal(record().follow.state, 'reopened');
+  assert.equal(f.sent.filter(m => m.sid === out.session_id).length, 1);
+});
+
+test('carry keeps evidence the builder writes while the receipt is being recorded', async () => {
+  const { f, record } = await approvedThenMoved();
+  const show = f.rt.beads.show;
+  let concurrent = null;
+  f.rt.beads.show = async id => {
+    const snapshot = await show(id);
+    if (id === 'a' && !concurrent) concurrent = updateBead(f.rt, f.worker('builder'), { bead_id: 'a', add_evidence: [{ kind: 'note', label: 'Concurrent builder evidence' }] });
+    return snapshot;
+  };
+  await f.follow().run();
+  await concurrent;
+  const labels = f.live.a.metadata.hive_evidence.map(e => e.label);
+  assert.ok(labels.includes('Concurrent builder evidence'));
+  assert.ok(labels.some(label => /pure rebase carried forward/.test(label)));
+  assert.equal(record().commit, NEW_HEAD);
+});

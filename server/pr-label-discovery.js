@@ -116,7 +116,11 @@ export function createPrLabelSweep({ runtime, host, labeler = createPrLabeler(),
               }
               const { url, checkedAt, ...fields } = observed;
               const reopened = ['MERGED', 'CLOSED'].includes(saved.state) && fields.state === 'OPEN';
+              const previousHead = saved.headSha?.toLowerCase();
               Object.assign(saved, fields, { stateCheckedAt: checkedAt });
+              if (previousHead && saved.headSha && saved.headSha.toLowerCase() !== previousHead) {
+                saved.previousHeads = [previousHead, ...(saved.previousHeads || []).filter(head => head !== previousHead)].slice(0, 20);
+              }
               if (reopened && saved.source === 'session-link' && saved.status === 'unlabelled') {
                 saved.status = 'pending';
                 saved.terminalLabelAttempted = false;

@@ -53,6 +53,7 @@ function emptyDoc() {
     closeouts: {},
     originTopics: {},
     threadDrift: {},
+    approvalFollow: {},
   };
 }
 

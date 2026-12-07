@@ -8,6 +8,7 @@ import { prRepository } from './pr-labels.js';
 import { availableSessionHref } from './session-links.js';
 import { awaitingQueen } from './conversation.js';
 import { OPEN_REVIEW_STATES, beadApprovalStale } from './review-state.js';
+import { savedFollow } from './approval-follow.js';
 import { safeDeliver } from './sessions.js';
 import { isCurrent } from './lifetime.js';
 import { HiveError, refuseSnapshot } from './ops.js';
@@ -21,6 +22,7 @@ import { DRIFT_KINDS, driftFlags, markDriftNotice, syncThreadDrift } from './thr
 
 export const WATCHDOG_DEFAULTS = Object.freeze({ workerMinutes: 30, idleMinutes: 30, reviewMinutes: 60, messageMinutes: 30, queenResponseMinutes: 30, waitHours: 24, deferredDays: 7, untrackedMinutes: 30, waitGraceMinutes: 30, humanWaitMinutes: 10, pickupHeldMinutes: 5, idleReadyMinutes: 15, escalateMinutes: 30 });
 const DAY_MS = 86400000;
+const FOLLOW_GRACE_MS = 15 * 60000;
 const stamp = value => typeof value === 'number' && Number.isFinite(value) ? value : typeof value === 'string' ? Date.parse(value) || 0 : 0;
 export const watchdogSettings = cell => {
   const saved = cell?.watchdogSettings || {};
@@ -349,8 +351,13 @@ export function collectWatchdog(rt, host, cell, now = Date.now(), index = watchd
     const stale = beadApprovalStale(doc, bead.id);
     if (!stale) continue;
     const review = histories.get(bead.id)?.find(r => r.state === 'approved' && r.commit?.toLowerCase() === stale.approved);
+    const follow = savedFollow(review, stale.head);
+    if (stale.prs.length === 1 && ['checking', 'reopening'].includes(follow?.state) && now - stamp(follow.at) < FOLLOW_GRACE_MS) continue;
+    const next = follow?.state === 'failed' ? `Hive's automatic re-review could not start (${follow.error}); request an exact-head re-review.`
+      : follow?.state === 'baseline' ? 'It predates automatic re-review; request an exact-head re-review.'
+        : 'Request an exact-head re-review.';
     add('stale_approval', bead.id, [stale.approved, ...stale.prs.map(pr => pr.head)], stamp(review?.verdict?.at) || now,
-      `Approval is stale: ${stale.prs.map(pr => `${pr.url} ${pr.text}`).join('; ')}. Do not treat ${bead.id} as shippable; request an exact-head re-review.`,
+      `Approval is stale: ${stale.prs.map(pr => `${pr.url} ${pr.text}`).join('; ')}. Do not treat ${bead.id} as shippable. ${next}`,
       { bead_id: bead.id, session_id: bead.ownerSessionId || null, pr_url: stale.url, review_id: review?.id || null, approved_commit: stale.approved, head_sha: stale.head });
   }
   for (const { closeout: c, dueAt, reminder, owed } of closeoutAttention(rt, host, cell, settings, now)) {
