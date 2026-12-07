@@ -404,8 +404,9 @@ function hiveTitled(doc, cellId, raw = doc) {
   const list = doc.conversation?.[cellId] || [];
   const firstHuman = firstOf(list, (m) => m.author === 'human');
   const waiting = firstOf(raw.conversation?.[cellId] || [], awaitingQueen);
+  const answered = firstOf(raw.conversation?.[cellId] || [], (m) => m.author === 'human' && Boolean(m.response?.answers?.length));
   const topics = ownThreads(threadRecords(doc, cellId)).filter((t) => t.titleBy === 'hive' && RETITLE_ORIGINS.has(t.origin) && firstHuman.has(t.id));
-  return { list, firstHuman, waiting, topics };
+  return { list, firstHuman, waiting, answered, topics };
 }
 
 // Hive-titled topics with a human message still awaiting the queen's answer:
@@ -421,9 +422,9 @@ export function retitleBacklog(rt, actor) {
   const cellId = actor.cell.id;
   const raw = rt.metadata.read();
   const doc = audienceConversationDoc(raw, cellId, actor);
-  const { list, firstHuman, waiting, topics } = hiveTitled(doc, cellId, raw);
+  const { list, firstHuman, waiting, answered, topics } = hiveTitled(doc, cellId, raw);
   const firstAnswer = firstOf(list, (m) => m.author === 'session');
-  const due = topics.filter((t) => !waiting.has(t.id)).sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
+  const due = topics.filter((t) => answered.has(t.id) && !waiting.has(t.id)).sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
   return {
     total: due.length,
     topics: due.slice(0, BACKLOG_LIST).map((t) => ({ thread_id: t.id, title: t.title, bead_id: t.beadId || undefined, first_message: excerpt(firstHuman.get(t.id)), first_answer: excerpt(firstAnswer.get(t.id)) })),

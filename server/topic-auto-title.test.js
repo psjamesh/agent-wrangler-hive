@@ -173,6 +173,15 @@ test('a helper cannot rename human- or agent-named topics, schedule topics, or m
   assert.equal(JSON.stringify(f.metadata.read().threads), before);
 });
 
+test('a topic whose only human message was withdrawn unanswered is not in the backlog', async (t) => {
+  const f = await fixture(t);
+  const withdrawn = await topic(f, 'cell_a', 'Never mind');
+  f.metadata.mutate((d) => { for (const m of d.conversation.cell_a) if (m.threadId === withdrawn) m.response.withdrawn = { by: 'human', at: 1 }; });
+  const helper = actor(f, 'cell_a', HELPER, 'worker');
+  assert.deepEqual(topicsToRetitle(f.metadata.read(), 'cell_a'), []);
+  assert.deepEqual(retitleBacklog(f.rt, helper), { total: 0, topics: [] });
+});
+
 test('a helper cannot rename a topic in another hive', async (t) => {
   const f = await fixture(t);
   const other = await topic(f, 'cell_b', 'Other hive');
