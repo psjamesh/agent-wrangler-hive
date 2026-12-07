@@ -23,7 +23,7 @@ import { sessionSummary } from './sessions.js';
 import { handoffQueen } from './queen-handoff.js';
 import { ungovernedDescendants } from './tracking.js';
 import { BLOCKED_STATUS_HELP, descendantIds, openDescendants, LINK_TYPES, OUTCOMES, SETTABLE_STATUSES } from './bead-model.js';
-import { cellContextConversation, publish, acknowledgeInput, updateThread, setOriginTopic, topicsToRetitle } from './conversation.js';
+import { cellContextConversation, publish, acknowledgeInput, updateThread, setOriginTopic, topicsToRetitle, retitleBacklog } from './conversation.js';
 
 const KNOWN_CODES = new Set(['access', 'invalid', 'conflict', 'refused', 'uncertain', 'partial', 'failed', 'busy', 'setup-required', 'metadata-unavailable']);
 
@@ -241,13 +241,13 @@ function keepAwakeContext(status) {
   return { holding: status.holding, enabled: status.enabled, ac_only: status.acOnly, power: status.power, reason: status.detail };
 }
 
-export async function buildContext(rt, host, actor, { include_closed = false, bead_id, scope = 'cell' } = {}) {
+export async function buildContext(rt, host, actor, { include_closed = false, bead_id, scope = 'cell', retitle_backlog = false } = {}) {
   await rt.snapshots.refresh();
   if (scope === 'bead') {
     actor = resolveCaller(rt, host, actor.sessionId, actor.cell.id);
     bead_id = scopedBeadId(rt, actor, bead_id);
   }
-  return cellContextConversation(rt, host, actor, scope === 'bead' ? { bead_id } : {}, (conversation, actor) => {
+  const out = await cellContextConversation(rt, host, actor, scope === 'bead' ? { bead_id } : {}, (conversation, actor) => {
     if (scope === 'bead') return beadContext(rt, host, actor, bead_id, conversation);
     const cell = actor.cell;
     const { beads, edges } = rt.snapshots.graph;
@@ -334,16 +334,18 @@ export async function buildContext(rt, host, actor, { include_closed = false, be
       snapshot: { loaded_at: rt.snapshots.current.loadedAt, error: rt.snapshots.current.error, backend: rt.beads.status.state },
     };
   });
+  return retitle_backlog ? { ...out, retitle_backlog: retitleBacklog(rt, resolveCaller(rt, host, actor.sessionId, actor.cell.id)) } : out;
 }
 
 
 export const contextTool = hiveTool({
   name: 'hive_context',
-  description: 'Read your Hive: its goal and acceptance, the human\'s queen instructions (how the queen should work), your role, every open cell with goal, acceptance, status, owner, waiting links and evidence, recent closed cells, links, the sessions involved and their AW status, operations that need reconciliation and recent conversation (plus, for the queen, human input not yet taken on board, human messages still awaiting your answer under awaiting_response, messages the human withdrew under withdrawn_by_human (do not answer those), and how many of your messages the human has not yet read, reacted to or replied to). Call it first when you start or resume. Workers and reviewers: use scope: \'bead\' with your bead_id for only that cell, its parent chain, direct links, visible topics, requests and reviews, and your own claims/bindings. Omit scope for the full hive (the queen default).',
+  description: 'Read your Hive: its goal and acceptance, the human\'s queen instructions (how the queen should work), your role, every open cell with goal, acceptance, status, owner, waiting links and evidence, recent closed cells, links, the sessions involved and their AW status, operations that need reconciliation and recent conversation (plus, for the queen, human input not yet taken on board, human messages still awaiting your answer under awaiting_response, messages the human withdrew under withdrawn_by_human (do not answer those), and how many of your messages the human has not yet read, reacted to or replied to). Call it first when you start or resume. Workers and reviewers: use scope: \'bead\' with your bead_id for only that cell, its parent chain, direct links, visible topics, requests and reviews, and your own claims/bindings. Omit scope for the full hive (the queen default). The queen\'s attention.topics_to_retitle lists Hive-named topics with a human message still awaiting its answer: rename each in the turn you answer it. Any participant clearing older Hive-named topics passes retitle_backlog: true.',
   inputSchema: ({ z, beadId }) => ({
     scope: z.enum(['cell', 'bead']).optional().describe('Scope cell (default) returns the full hive. Workers use scope bead for a bounded cell read; bead_id defaults to your single claimed or bound cell, otherwise it is required.'),
     include_closed: z.boolean().optional().describe('Hive scope only: include every closed cell, not just the 20 most recent.'),
     bead_id: beadId.optional().describe('Cell to focus on. With scope bead, restrict the read to this cell; otherwise also return it in full as focus.'),
+    retitle_backlog: z.boolean().optional().describe('Also return retitle_backlog: topics the human started that still carry Hive\'s automatic name and that the queen has already answered, newest first, for renaming with hive_update_thread.'),
   }),
 }, ({ rt, host, actor, args }) => buildContext(rt, host, actor, args));
 
@@ -508,7 +510,7 @@ export const publishTool = hiveTool({
 
 export const updateThreadTool = hiveTool({
   name: 'hive_update_thread',
-  description: 'Queen or coordinator only. Rename a conversation topic, or correct a mistaken anchor (bead_id) so it shows when the human selects the item it was always about. Do not repurpose a topic whose subject has drifted: start a linked new topic for the new subject instead. A topic the human named keeps its name. Only the queen can change a hive-wide topic or make one hive-wide (bead_id: "").',
+  description: 'Rename a conversation topic, or correct a mistaken anchor (bead_id) so it shows when the human selects the item it was always about. Do not repurpose a topic whose subject has drifted: start a linked new topic for the new subject instead. A topic the human named keeps its name. The queen and coordinators may rename and re-anchor; only the queen can change a hive-wide topic or make one hive-wide (bead_id: ""), except that a coordinator may rename any topic still carrying Hive\'s automatic name. Any other session in the hive (worker, helper) may only change the title of a topic the human started that still carries Hive\'s automatic name (see hive_context retitle_backlog); names chosen by the human or an agent, and anchors, are refused. The rename is recorded as yours, so the topic leaves the retitle lists.',
   inputSchema: ({ z, beadId }) => ({
     thread_id: z.string().min(1).max(80),
     title: z.string().min(1).max(120).optional(),
