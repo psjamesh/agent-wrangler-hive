@@ -15,7 +15,7 @@ import { projectForGraph } from './projection.js';
 import { reconcileColours } from './colours.js';
 import { migrateRegions } from './region-migration.js';
 import { recover, afterWrite } from './recovery.js';
-import { threadAllCells } from './conversation.js';
+import { threadAllCells, retitleLinkTopics } from './conversation.js';
 import { reopenUnfinished } from './workstreams.js';
 import { createPrLabelSweep } from './pr-label-discovery.js';
 import { createApprovalFollow } from './approval-follow.js';
@@ -151,6 +151,11 @@ export class HiveRuntime {
       threadAllCells(this);
     } catch (err) {
       this.log(`hive: could not give old messages topics: ${err.message}`);
+    }
+    try {
+      retitleLinkTopics(this);
+    } catch (err) {
+      this.log(`hive: could not rename link-titled topics: ${err.message}`);
     }
     try { reconcileRequests(this, host, { startup: true }); } catch (err) { this.log(`hive: requests unavailable: ${err.message}`); }
     this.stopRequestSubjects = startRequestSubjects(this, host);
