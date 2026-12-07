@@ -80,6 +80,22 @@ test('a dormant earlier holder is asked to remove the link once it is live, and 
   assert.equal(f.sent.length, 2);
 });
 
+test('an earlier holder that goes dormant during another delivery in the same pass is not mailed', async () => {
+  const f = handover({ oldLive: true, oldLinks: [pr(42), pr(43)], newLinks: [pr(43)], evidence: [pr(42), pr(43)] });
+  f.host.deliver = async (sid, text) => {
+    f.sent.push({ sid, text });
+    Object.assign(f.board.get('old'), { dormant: true, status: 'idle' });
+    return { mode: 'live' };
+  };
+  await f.sync();
+  assert.deepEqual(f.sent.map((m) => m.sid), ['new']);
+  Object.assign(f.board.get('old'), { dormant: false, status: 'working' });
+  f.host.deliver = async (sid, text) => { f.sent.push({ sid, text }); return { mode: 'live' }; };
+  await f.sync();
+  assert.deepEqual(f.sent.map((m) => m.sid), ['new', 'old']);
+  assert.ok(f.sent[1].text.includes(pr(43)) && !f.sent[1].text.includes(pr(42)));
+});
+
 test('a PR the earlier holder still needs for another cell is attached to the new holder but not removed from the earlier one', async () => {
   const f = handover({ oldLive: true });
   f.live.b.status = 'in_progress';

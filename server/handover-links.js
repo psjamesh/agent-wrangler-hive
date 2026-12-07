@@ -98,6 +98,7 @@ export async function syncHandoverLinks(rt, host, { deliver = (sid, body) => saf
   ];
   for (const { kind, to, items, text } of batches) {
     if (!isCurrent(rt, host)) return;
+    if (kind === 'cleanup' && !liveSession(host, to)) continue;
     const urls = items.map(item => item.url).sort();
     const at = now();
     rt.metadata.mutate(d => {
