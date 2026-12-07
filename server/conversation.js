@@ -194,9 +194,53 @@ export function threadIn(threads, id) {
   return t && typeof t === 'object' && t.id === id ? t : null;
 }
 
+const MD_LINK = /\[([^\]]*)\]\(\s*<?(https?:\/\/[^)\s>]+)>?\s*\)/gi;
+const ANGLE_LINK = /<(https?:\/\/[^>\s|]+)(?:\|([^>]*))?>/gi;
+const BARE_URL = /https?:\/\/[^\s<>]+/gi;
+const URL_TAIL = /[)\].,;:!?*_'"`]+$/;
+const HAS_WORD = /[\p{L}\p{N}]/u;
+
+// A line with its links taken out: a link's own label stays, URLs go.
+function prose(line, urls) {
+  const label = (text) => (text && !/^https?:\/\//i.test(text.trim()) ? ` ${text} ` : ' ');
+  return line
+    .replace(MD_LINK, (_, text, url) => { urls.push(url); return label(text); })
+    .replace(ANGLE_LINK, (_, url, text) => { urls.push(url); return label(text); })
+    .replace(BARE_URL, (url) => { const tail = url.match(URL_TAIL)?.[0] || ''; urls.push(url.slice(0, url.length - tail.length)); return ` ${tail}`; })
+    .replace(/^[\s#>*_`-]+/, '')
+    .replace(/[*_`]+/g, '')
+    .replace(/\(\s*\)|\[\s*\]|<\s*>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/\s+([,.:;!?])/g, '$1')
+    .replace(/^[\s,:;|—–-]+|[\s,:;|(—–-]+$/g, '')
+    .trim();
+}
+
+export function linkLabel(raw) {
+  let url;
+  try { url = new URL(String(raw).replace(URL_TAIL, '')); } catch { return 'Link'; }
+  const host = url.hostname.toLowerCase().replace(/^www\./, '');
+  const path = url.pathname.split('/').filter(Boolean).map((p) => { try { return decodeURIComponent(p); } catch { return p; } });
+  if (host === 'slack.com' || host.endsWith('.slack.com')) return 'Slack message';
+  const key = url.pathname.match(/\/browse\/([A-Za-z][A-Za-z0-9_]*-\d+)/)?.[1] || url.searchParams.get('selectedIssue');
+  if (key && /^[A-Za-z][A-Za-z0-9_]*-\d+$/.test(key)) return `Jira ${key.toUpperCase()}`;
+  if (host === 'github.com' && path.length >= 2) {
+    const repo = `${path[0]}/${path[1]}`;
+    if (path[2] === 'pull' && /^\d+$/.test(path[3] || '')) return `GitHub PR ${repo}#${path[3]}`;
+    if (path[2] === 'issues' && /^\d+$/.test(path[3] || '')) return `GitHub issue ${repo}#${path[3]}`;
+    return `GitHub ${repo}`;
+  }
+  return host ? `Link: ${host}` : 'Link';
+}
+
+// A topic is named after the first line of its first message that says
+// something. Lines that are only links are skipped and links are taken out
+// of the rest; a message of only links is named after where its first link
+// points.
 export function autoTitle(body) {
-  const line = String(body).split('\n').map((l) => l.replace(/^[\s#>*_`-]+/, '').replace(/[*_`]+/g, '').trim()).find(Boolean) || 'Message';
-  return clip(line.replace(/\s+/g, ' '), AUTO_TITLE);
+  const urls = [];
+  const line = String(body).split('\n').map((l) => prose(l, urls)).find((l) => HAS_WORD.test(l));
+  return clip(line || (urls.length ? linkLabel(urls[0]) : 'Message'), AUTO_TITLE);
 }
 
 function makeThread(d, cellId, { title, titleBy, beadId, by, origin, at, reason, distinctFrom }) {
@@ -303,6 +347,41 @@ export function threadAllCells(rt) {
     }
   });
   return true;
+}
+
+const LINK_TITLE = /^https?:\/\//i;
+
+function linkTitled(doc) {
+  const out = [];
+  for (const cellId of Object.keys(doc.threads || {})) {
+    const threads = threadRecords(doc, cellId);
+    for (const t of ownThreads(threads)) {
+      if (t.titleBy !== 'hive' || typeof t.title !== 'string' || !LINK_TITLE.test(t.title)) continue;
+      const first = (doc.conversation?.[cellId] || []).filter((m) => m.threadId === t.id).sort((a, b) => (a.n ?? Infinity) - (b.n ?? Infinity) || a.at - b.at)[0];
+      const title = autoTitle(first?.n === 1 && !t.earlierRemoved ? first.text : t.title);
+      if (title !== t.title && !LINK_TITLE.test(title)) out.push({ cellId, id: t.id, from: t.title, title });
+    }
+  }
+  return out;
+}
+
+// Topics Hive named after a pasted link, before links were skipped, take the
+// name the first message would get now. Titles the human or an agent chose
+// are kept. Idempotent: a retitled topic no longer starts with a link.
+export function retitleLinkTopics(rt) {
+  if (rt.metadata.error) return 0;
+  const pending = linkTitled(rt.metadata.read());
+  if (!pending.length) return 0;
+  let changed = 0;
+  rt.metadata.mutate((d) => {
+    for (const { cellId, id, from, title } of pending) {
+      const t = threadIn(threadRecords(d, cellId), id);
+      if (!t || t.titleBy !== 'hive' || t.title !== from) continue;
+      t.title = title;
+      changed += 1;
+    }
+  });
+  return changed;
 }
 
 function pruneThreads(d, cellId) {

@@ -244,6 +244,7 @@ When there is a choice, always pass `options` and never list the choices only in
 ## Talk to the human
 
 - Follow “Answer once, in the same topic” above and “One subject per topic” below. Use `hive_publish` only when nothing is being asked: answers, results, changes of approach, scope or timing, material blockers, settled decisions and verification outcomes.
+- When the human starts a topic whose automatic title isn’t descriptive (for example a bare link or a source label such as “Slack message”), rename it with `hive_update_thread` to a short summary of its subject. Hive refuses to rename a title the human chose.
 - Check each new human topic’s anchor against its subject; a stale map selection can file it under unrelated work. Move a mistaken anchor with `hive_update_thread(thread_id, bead_id)` while preserving a human-chosen title.
 - Pass `bead_id` for the main cell when publishing, or use `hive_update_thread` to anchor an existing topic to its main cell. Text mentions must name real cells and automatically add related cells; they do not choose the topic anchor. Inline code and code blocks are plain text: wrap an example or a non-cell `hive-` term in backticks.
 - One update says what changed, why it matters and what comes next. Post it in the topic about that item, with `bead_id` when it is about one cell, and make it self-contained.
