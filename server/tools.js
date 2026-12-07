@@ -7,6 +7,7 @@ import { collectWatchdog, watchdogSettings } from './watchdog.js';
 import { DRIFT_KINDS } from './thread-drift.js';
 import { closeoutContext, queueCloseouts, resolveCloseout } from './closeouts.js';
 import { reviewPolicy } from './review-policy.js';
+import { destinationMode } from './destinations.js';
 import { attachmentsFor, deriveActivity } from './bead-sessions.js';
 import { optionsSchema as buildOptionsSchema } from './request-options.js';
 import * as requests from './requests.js';
@@ -288,6 +289,7 @@ export async function buildContext(rt, host, actor, { include_closed = false, be
         watchdog_settings: watchdogSettings(cell),
         review_policy: reviewPolicy(cell),
         codex_approvals: cell.codexApprovals || 'config',
+        thread_destinations: destinationMode(cell),
         keep_awake: keepAwakeContext(rt.keepAwake?.status),
         queen_instructions: cell.queenInstructions || '',
         setup: cell.setup?.state || null,
@@ -498,7 +500,7 @@ export const publishTool = hiveTool({
     bead_id: beadId.optional().describe('The cell this is about, if any. It does not choose the topic; a new topic is anchored to it.'),
     reply_to: z.string().max(80).optional().describe('Message id you are replying to. The message joins its topic.'),
     thread_id: z.string().max(80).optional().describe('Topic to post into, from hive_context threads or origin_topic. Not needed with reply_to.'),
-    new_topic: strictObject({ title: z.string().min(1).max(120), reason: z.string().min(1).max(500).describe('Why this subject needs its own topic rather than an existing one.') }).optional().describe('Start a topic for an independent subject. Not with reply_to or thread_id.'),
+    new_topic: strictObject({ title: z.string().min(1).max(120), reason: z.string().min(1).max(500).describe('Why this subject needs its own topic rather than an existing one.'), distinct_from: z.union([z.string().max(80), z.array(z.string().max(80)).min(1).max(8)]).optional().describe('Only after Hive refused this title as a near-duplicate: the matching thread_id(s) this subject differs from. Name every match and say how it differs in reason.') }).optional().describe('Start a topic for an independent subject. Not with reply_to or thread_id. Hive refuses a title that closely matches an open topic for the same cell, its ancestors or its cluster, naming the match; continue it with thread_id instead.'),
     thread_title: z.string().min(1).max(120).optional().describe('Deprecated: use new_topic. Without a reason it counts as a missing destination.'),
     attachments: imageAttachments.describe('Queen only. PNG, JPEG, GIF or WebP files saved in attachments_inbox from hive_context. Bare names only, never paths. Up to 4, each at most 5 MB. The inbox belongs to your session in this hive; only files staged there can be attached. Other sessions may use the same filenames independently.'),
     answers: z.array(z.string().min(1).max(80)).max(20).optional().describe('Queen only. Ids of human messages in the destination topic that this message also answers, besides reply_to. Needs reply_to or thread_id; ids in other topics are refused, so answer those in their own topic.'),
@@ -619,7 +621,7 @@ const requestTools = [
     subject_pin: strictObject({ kind: z.enum(['pr', 'document']), url: z.string().min(1).max(2000).optional(), path: z.string().min(1).max(2000).optional(), revision: z.string().min(1).max(200) }).optional().describe('Optional exact subject for kind approval. PR: canonical GitHub url and full head SHA as revision. Document: url or path, and revision. Retained on the answer; changed versions warn the queen without adding approval gates. Pins cannot change in dedupe updates. Keep PRs linked for core observation; report document changes with hive_observe_request_subject.'),
     reply_to: z.string().max(80).optional().describe('Message id this request replies to. Pass when answering a human message. Conflicting thread_id is rejected.'),
     bead_id: beadId.optional().describe('Cell this request is about. It does not choose the topic.'), thread_id: z.string().max(80).optional().describe('Topic this request continues, from hive_context threads or origin_topic.'),
-    new_topic: strictObject({ title: z.string().min(1).max(120), reason: z.string().min(1).max(500).describe('Why this subject needs its own topic rather than an existing one.') }).optional().describe('Start a topic for an independent subject. Not with reply_to or thread_id.'),
+    new_topic: strictObject({ title: z.string().min(1).max(120), reason: z.string().min(1).max(500).describe('Why this subject needs its own topic rather than an existing one.'), distinct_from: z.union([z.string().max(80), z.array(z.string().max(80)).min(1).max(8)]).optional().describe('Only after Hive refused this title as a near-duplicate: the matching thread_id(s) this subject differs from. Name every match and say how it differs in reason.') }).optional().describe('Start a topic for an independent subject. Not with reply_to or thread_id. Hive refuses a title that closely matches an open topic for the same cell, its ancestors or its cluster, naming the match; continue it with thread_id instead.'),
     blocking: z.boolean().optional(),
     dedupe_key: z.string().max(120).optional(), expires_at: z.number().int().positive().optional().describe('Optional future Unix timestamp in milliseconds.'),
   }), requests.createRequest),

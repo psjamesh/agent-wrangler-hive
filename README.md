@@ -63,7 +63,7 @@ New Hive links use `&hive=<hive_id>`; existing `&cell=<hive_id>` links still ope
 
 ### Settings and hive details
 
-The cog at the top right opens **Settings**. **This hive** contains editable Goal and Done when fields, queen instructions, watchdog thresholds, Codex approvals, reviewers and hive lifecycle actions. **All hives** contains worker capacity, decorative bees, the bd executable and request notifications. On the All hives map and in captured snapshots, settings open directly to **All hives**. Click a hive title to rename its Agent Wrangler task in place: Enter saves and Escape cancels. Click its queen pill for queen status and management. Snapshot and retired hives stay read-only; snapshot board briefs appear in Details.
+The cog at the top right opens **Settings**. **This hive** contains editable Goal and Done when fields, queen instructions, watchdog thresholds, Codex approvals, topic destinations, reviewers and hive lifecycle actions. **All hives** contains worker capacity, decorative bees, the bd executable and request notifications. On the All hives map and in captured snapshots, settings open directly to **All hives**. Click a hive title to rename its Agent Wrangler task in place: Enter saves and Escape cancels. Click its queen pill for queen status and management. Snapshot and retired hives stay read-only; snapshot board briefs appear in Details.
 
 ### Codex approvals
 
@@ -79,6 +79,12 @@ Each hive has a **Codex approvals** selector in **Settings → This hive**:
 The setting applies to Codex queens, workers and reviewers at launch, resume and fork, including existing sessions on their next start. It does not change a running terminal. A session dispatched directly from the board into the hive task receives the hive policy from its next resume, because core assigns its task after the first dispatch. Existing hives with no saved setting use **Use my Codex config**. Sessions outside an enabled hive keep core defaults. A fork inherits its parent's hive policy before its own binding is established; an existing membership takes precedence. If a session belongs to several hives, Hive leaves the policy to core rather than choosing between them.
 
 An explicit hive choice takes precedence over `codex_approval` on `hive_spawn_worker` (or its review alias), as core gives extension policy answers precedence over stored launch settings. With **Use my Codex config**, an explicit `codex_approval` controls that launch and is stored by core for resume and fork; omitting it leaves core/user defaults untouched. Returning to **Use my Codex config** restores that stored policy, including an approval choice saved by an earlier launch. The hook answers the whole policy rather than merging with core's stored sandbox choice: **Ask me** and **Never ask** use core's default workspace-write sandbox, and **Approve for me** implies workspace-write. Agent Wrangler's host API requirement `^2.0.0` supports both the policy hook and per-launch approval option.
+
+### Topic destinations
+
+Every `hive_publish` and `hive_request_input` names where it goes: `reply_to`, `thread_id` or `new_topic {title, reason}`. **Topic destinations** in **Settings → This hive** chooses what happens when an agent names none. **Warn** (the default) saves the post or request, warns, and lists candidate topics. **Require** refuses it until the agent names a destination. `hive_context` shows the current choice as `cell.thread_destinations`.
+
+Hive also refuses a `new_topic` whose title closely matches an open topic, and names the match by `thread_id` and title so the agent continues it with `thread_id`. Only topics the caller can see are compared, and only those anchored to the post's cell (or the caller's bound cells), its ancestors, any cell in the same cluster, or no cell. A topic counts as open while its anchor cell is not closed. Titles match when their content words (common words dropped, plural *s* trimmed) are the same, or when they share at least two words and their Jaccard similarity is at least 0.65. For a genuinely different subject, retry with `new_topic.distinct_from` set to every matching `thread_id` and a `reason` that says how it differs.
 
 ## Data and evaluation
 

@@ -13,7 +13,7 @@ import { HiveError, text, refuseSnapshot } from './ops.js';
 import { safeDeliver } from './sessions.js';
 import { runtimeKey } from './lifetime.js';
 import { appendDrift, noteNewTopic, noteRepeat, recordDrift } from './thread-drift.js';
-import { candidateTopics, destinationMode, missingDestination, newTopicArg, requireSingleDestination, originThreadFor, sessionBeadIds } from './destinations.js';
+import { candidateTopics, destinationMode, missingDestination, newTopicArg, requireSingleDestination, originThreadFor, sessionBeadIds, refuseDuplicateTopic } from './destinations.js';
 
 const MESSAGE_MAX = 20000;
 const CELL_MESSAGE_CAP = 2000;
@@ -199,11 +199,11 @@ export function autoTitle(body) {
   return clip(line.replace(/\s+/g, ' '), AUTO_TITLE);
 }
 
-function makeThread(d, cellId, { title, titleBy, beadId, by, origin, at, reason }) {
+function makeThread(d, cellId, { title, titleBy, beadId, by, origin, at, reason, distinctFrom }) {
   const id = newId('thr');
   threadsOf(d, cellId)[id] = {
     id, cellId, title, titleBy, beadId: beadId || null, createdAt: at, createdBy: by,
-    lastAt: at, lastMessageId: null, count: 0, earlierRemoved: false, origin, ...(reason ? { reason } : {}),
+    lastAt: at, lastMessageId: null, count: 0, earlierRemoved: false, origin, ...(reason ? { reason } : {}), ...(distinctFrom?.length ? { distinctFrom } : {}),
   };
   return threadsOf(d, cellId)[id];
 }
@@ -591,6 +591,12 @@ function destinationCandidates(rt, actor, cellId, beadId) {
   return candidateTopics(audienceConversationDoc(doc, cellId, actor), cellId, { beads: rt.snapshots.graph?.beads, beadIds, originThreadId: originThreadFor(doc, cellId, beadIds) });
 }
 
+function refuseDuplicate(rt, actor, cellId, beadId, newTopic) {
+  if (!newTopic) return;
+  const doc = rt.metadata.read();
+  refuseDuplicateTopic(audienceConversationDoc(doc, cellId, actor), cellId, newTopic, { beads: rt.snapshots.graph?.beads, beadIds: [beadId, ...sessionBeadIds(doc, cellId, actor.sessionId)] });
+}
+
 // The conversation topic a cell's work continues. Workers see it in their
 // brief and context and pass it explicitly; it is never used implicitly.
 export function recordOriginTopic(d, cellId, beadId, threadId, by) {
@@ -667,6 +673,7 @@ async function publishMessage(rt, host, actor, { text: body, bead_id, reply_to, 
   const legacyTitle = thread_title === '' ? undefined : text(thread_title, 'thread_title', THREAD_TITLE_MAX);
   if (legacyTitle && (replyTo || threadId)) throw new HiveError(TITLE_ONLY_NEW);
   requireSingleDestination({ replyTo, threadId, newTopic, threadTitle: legacyTitle });
+  refuseDuplicate(rt, actor, cell.id, beadId, newTopic);
   const title = newTopic?.title || legacyTitle;
   const listed = answersRef(rt, cell.id, answers);
   let queen = actor.role === 'queen';
@@ -703,7 +710,7 @@ async function publishMessage(rt, host, actor, { text: body, bead_id, reply_to, 
       const target = replyTo ? list.find((x) => x.id === replyTo) : null;
       const joined = joinThread(d, cell.id, { replyTo, threadId });
       const t = joined
-        || makeThread(d, cell.id, { title: title || autoTitle(clean), titleBy: title ? actor.sessionId : 'hive', beadId, by: actor.sessionId, origin: 'new', at, reason: newTopic?.reason });
+        || makeThread(d, cell.id, { title: title || autoTitle(clean), titleBy: title ? actor.sessionId : 'hive', beadId, by: actor.sessionId, origin: 'new', at, reason: newTopic?.reason, distinctFrom: newTopic?.distinctFrom });
       const m = { id, cellId: cell.id, author: 'session', sessionId: actor.sessionId, role: actor.role, ...(sessionLink ? { sessionLink } : {}), text: clean, attachments: kept, beadId, replyTo, threadId: t.id, at, context: contextAt(rt, beadId, target, t) };
       const related = mentions.filter(id => id !== beadId && id !== t.beadId);
       if (related.length) m.relatedBeadIds = related;

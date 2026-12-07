@@ -14,7 +14,7 @@ import { HiveError } from './ops.js';
 import { safeDeliver } from './sessions.js';
 import { hiveLink } from '../public/deep-links.js';
 import { appendDrift, noteNewTopic } from './thread-drift.js';
-import { candidateTopics, destinationMode, missingDestination, newTopicArg, originThreadFor, requireSingleDestination, sessionBeadIds } from './destinations.js';
+import { candidateTopics, destinationMode, missingDestination, newTopicArg, originThreadFor, refuseDuplicateTopic, requireSingleDestination, sessionBeadIds } from './destinations.js';
 export { needsHuman } from '../public/request-state.js';
 
 export const OPEN_PER_SESSION = 20;
@@ -200,6 +200,7 @@ export async function createRequest(rt, host, id, args) {
     if (access.cell.id !== actor.cell.id) fail('The cell belongs to another hive.');
     bead = access.bead;
   }
+  if (newTopic) refuseDuplicateTopic(visible, actor.cell.id, newTopic, { beads: rt.snapshots?.graph?.beads, beadIds: [bead?.id, ...sessionBeadIds(rt.metadata.read(), actor.cell.id, id)] });
   let destinationWarning = null;
   if (!threadId && !replyTo && !newTopic) {
     const doc = rt.metadata.read(), beadIds = [bead?.id, ...sessionBeadIds(doc, actor.cell.id, id)].filter(Boolean);
@@ -233,7 +234,7 @@ export async function createRequest(rt, host, id, args) {
     rt.metadata.mutate(d => {
       d.requests[rid] = r;
       d.threads[r.cellId] ||= {};
-      const t = topic ? d.threads[r.cellId][tid] : (d.threads[r.cellId][tid] = { id: tid, cellId: r.cellId, title: newTopic?.title || title, titleBy: id, beadId: r.beadId, createdAt: at, createdBy: id, count: 0, origin: 'request', requestId: rid, ...(newTopic ? { reason: newTopic.reason } : {}) });
+      const t = topic ? d.threads[r.cellId][tid] : (d.threads[r.cellId][tid] = { id: tid, cellId: r.cellId, title: newTopic?.title || title, titleBy: id, beadId: r.beadId, createdAt: at, createdBy: id, count: 0, origin: 'request', requestId: rid, ...(newTopic ? { reason: newTopic.reason } : {}), ...(newTopic?.distinctFrom ? { distinctFrom: newTopic.distinctFrom } : {}) });
       preservePublicSequence(d, r.cellId, t);
       t.hasRequests = true;
       t.count++; t.lastAt = at; t.lastMessageId = mid;

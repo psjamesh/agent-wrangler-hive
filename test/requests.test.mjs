@@ -1616,6 +1616,60 @@ test('requests without a destination warn in phase 1, refuse when required, and 
   assert.equal(fresh.destination_warning, undefined);
 });
 
+test('a new topic that closely matches an open topic for the same cluster is refused, naming it', async t => {
+  const f = await destinationFixture(t);
+  const first = await f.publish(queen, { bead_id: 'hive-cluster', text: 'Starting.', new_topic: { title: 'Duplicate topics keep appearing in the hive', reason: 'First report.' } });
+  const before = f.topics(), version = f.rt.metadata.version;
+  const refused = err => err.code === 'duplicate-topic' && err.message.includes(first.thread_id) && err.message.includes('"Duplicate topics keep appearing in the hive"') && /thread_id/.test(err.message) && /distinct_from/.test(err.message);
+  await assert.rejects(f.publish(worker, { bead_id: 'hive-child', text: 'Same again.', new_topic: { title: 'Duplicate topic keeps appearing in hive', reason: 'Thought it was new.' } }), refused);
+  await assert.rejects(f.publish(worker, { text: 'No bead given.', new_topic: { title: 'Hive keeps appearing duplicate topics', reason: 'From my bound cell.' } }), refused);
+  await assert.rejects(f.create(worker, { bead_id: 'hive-child', new_topic: { title: 'Duplicate topics appearing in the hive', reason: 'Asking.' } }), refused);
+  assert.deepEqual(f.topics(), before);
+  assert.equal(f.rt.metadata.version, version);
+});
+
+test('a dissimilar new topic, or one outside the cell family, is accepted', async t => {
+  const f = await destinationFixture(t);
+  await f.publish(queen, { bead_id: 'hive-cluster', text: 'Starting.', new_topic: { title: 'Duplicate topics keep appearing in the hive', reason: 'First report.' } });
+  const other = await f.publish(worker, { bead_id: 'hive-child', text: 'Separate.', new_topic: { title: 'Screenshot capture fails on retina displays', reason: 'Different bug.' } });
+  assert.ok(other.thread_id);
+  const elsewhere = await f.publish(queen, { bead_id: 'hive-work', text: 'Separate cell.', new_topic: { title: 'Work notes', reason: 'Own subject.' } });
+  const unrelated = await f.publish(queen, { bead_id: 'hive-other', text: 'Not in that family.', new_topic: { title: 'Work notes again', reason: 'Other cell, other subject.' } });
+  assert.notEqual(unrelated.thread_id, elsewhere.thread_id);
+  f.rt.snapshots.graph.beads['hive-child'].status = 'closed';
+  const closedAnchor = await f.publish(worker, { bead_id: 'hive-child', text: 'Revisited.', new_topic: { title: 'Screenshot capture fails on retina display', reason: 'Old topic is done.' } });
+  assert.ok(closedAnchor.thread_id);
+});
+
+test('new_topic.distinct_from overrides a near-duplicate only when it names every match', async t => {
+  const f = await destinationFixture(t);
+  const a = await f.publish(queen, { bead_id: 'hive-cluster', text: 'One.', new_topic: { title: 'Release checklist for labels', reason: 'First.' } });
+  const b = await f.publish(queen, { bead_id: 'hive-cluster', text: 'Two.', new_topic: { title: 'Labels release checklist review', reason: 'Separate review step.', distinct_from: a.thread_id } });
+  assert.deepEqual(f.rt.metadata.read().threads.cell[b.thread_id].distinctFrom, [a.thread_id]);
+  const title = 'Release checklist labels review';
+  await assert.rejects(f.publish(worker, { bead_id: 'hive-child', text: 'x', new_topic: { title, reason: 'Partial.', distinct_from: a.thread_id } }), err => err.message.includes(b.thread_id) && !err.message.includes(`${a.thread_id} "`));
+  await assert.rejects(f.publish(worker, { bead_id: 'hive-child', text: 'x', new_topic: { title, reason: 'Bad id.', distinct_from: 'thr_000000000000' } }), /unknown topics/);
+  await assert.rejects(f.publish(worker, { bead_id: 'hive-child', text: 'x', new_topic: { title, reason: 'Bad form.', distinct_from: 'not-a-topic' } }), /distinct_from must be a topic id/);
+  const ok = await f.create(worker, { bead_id: 'hive-child', new_topic: { title, reason: 'Covers the retina-only checklist.', distinct_from: [a.thread_id, b.thread_id] } });
+  assert.deepEqual(f.rt.metadata.read().threads.cell[ok.threadId].distinctFrom, [a.thread_id, b.thread_id]);
+});
+
+test('the human setting toggles topic destinations per hive and require takes effect', async t => {
+  const f = await destinationFixture(t);
+  f.rt.beads.status = { state: 'ready' };
+  const handler = configHandlers.find(h => h.type === 'hive-thread-destinations');
+  const save = async value => { let reply; await handler.handler({ cellId: 'cell', value }, f.host, r => { reply = r; }); return reply; };
+  assert.equal((await save('require')).ok, true);
+  assert.equal(f.rt.metadata.read().cells.cell.threadDestinations, 'require');
+  await assert.rejects(f.publish(queen, { text: 'No destination.' }), /No destination given/);
+  for (const bad of [undefined, '', 'off', 42]) assert.equal((await save(bad)).ok, false);
+  assert.equal(f.rt.metadata.read().cells.cell.threadDestinations, 'require');
+  assert.equal((await save('warn')).ok, true);
+  assert.equal(f.rt.metadata.read().cells.cell.threadDestinations, 'warn');
+  assert.match((await f.publish(queen, { text: 'Warned only.' })).destination_warning, /No destination given/);
+  assert.equal(Object.values(f.rt.metadata.read().cells).filter(c => c.id !== 'cell').some(c => c.threadDestinations), false);
+});
+
 test('cross-topic answers are refused while several answers within the destination topic settle together', async t => {
   const f = await destinationFixture(t);
   const a = await f.conv.recordHumanInput(f.rt, { cellId: 'cell', text: 'First question' });
