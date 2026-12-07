@@ -1143,11 +1143,24 @@ span.hive-bead-reference { text-decoration: underline dotted; text-underline-off
 .hive-conversation:has(.hive-thread-head) > h3 { display: none; }
 .hive-thread-head { position: relative; flex-wrap: nowrap; min-height: 28px; font-size: 13.5px; }
 .hive-thread-head > .hive-link-btn { flex: 0 0 auto; }
+.hive-topic-name-btn { font: inherit; color: inherit; border: 0; background: none; padding: 0; text-align: left; cursor: text; border-radius: 3px; }
+.hive-topic-name-btn::after { content: '\270E'; margin-left: 6px; font-size: 0.9em; color: var(--fg-subtle, currentColor); opacity: 0; transition: opacity 0.12s; }
+.hive-topic-name-btn:is(:hover, :focus-visible)::after { opacity: 1; }
+.hive-topic-name-btn:hover strong { text-decoration: underline dotted; text-underline-offset: 3px; }
 .hive-thread-head .hive-topic-name { display: block; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hive-thread-head .hive-topic-rename { flex: 1 1 auto; }
 .hive-topic-details { flex: 0 0 auto; }
 .hive-topic-details > summary { cursor: pointer; padding: 4px; }
-.hive-topic-details-panel { position: absolute; z-index: 5; top: calc(100% + 4px); left: 0; right: 0; max-height: min(320px, 45dvh); overflow: auto; overscroll-behavior: contain; padding: 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); box-shadow: 0 4px 12px #0004; }
+/* Floats over the messages. Themes can make --surface and even --bg translucent,
+   so unless the theme sets an opaque --panel-bg, tint with --surface over --bg
+   and back both with the surface hue at full alpha. */
+.hive-topic-details-panel {
+  position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; right: 0; max-height: min(320px, 45dvh); overflow: auto; overscroll-behavior: contain; padding: 10px;
+  border: 1px solid var(--border); border-radius: 6px;
+  background: var(--surface);
+  background: var(--panel-bg, linear-gradient(var(--surface), var(--surface)), linear-gradient(var(--bg), var(--bg)), rgb(from var(--surface) r g b / 1));
+  box-shadow: 0 8px 24px var(--shadow, #0004);
+}
 .hive-topic-full-title { display: block; overflow-wrap: anywhere; }
 .hive-topic-details-actions { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px; margin: 8px 0; }
 .hive-topic-name, .hive-topic-rename { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; overflow-wrap: anywhere; }

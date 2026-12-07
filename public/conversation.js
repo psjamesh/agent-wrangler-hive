@@ -838,6 +838,8 @@ function threadView({ cell, hive, beads, graph, api, ui, ctx, t, window, epoch }
   const byId = new Map(msgs.map((m) => [m.id, m]));
   const renaming = ui.form('renameTopic');
   const isRenaming = cell.enabled && renaming?.cellId === cell.id && renaming.threadId === t.id;
+  const focusLater = target => globalThis.requestAnimationFrame?.(() => document.querySelector(`[data-focus-key="${CSS.escape(target)}"]`)?.focus({ preventScroll: true }));
+  const startRenaming = () => { ui.setForm('renameTopic', { cellId: cell.id, threadId: t.id, value: t.title }); focusLater(`rename:${key}`); };
   let titleEl;
   if (isRenaming) {
     const input = h('input', { type: 'text', class: 'hive-topic-title-input', maxlength: '120', value: renaming.value ?? t.title, 'aria-label': 'Topic title', 'data-focus-key': `rename:${key}` });
@@ -855,13 +857,18 @@ function threadView({ cell, hive, beads, graph, api, ui, ctx, t, window, epoch }
     };
     input.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') { e.preventDefault(); save(); }
-      if (e.key === 'Escape') { e.preventDefault(); ui.setForm('renameTopic', null); }
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); ui.setForm('renameTopic', null); focusLater(`rename-open:${key}`); }
     });
     titleEl = h('span', { class: 'hive-topic-rename' }, input,
       h('button', { type: 'button', class: 'hive-link-btn', disabled: ctx.busy('hive-thread-rename'), onclick: save }, 'Save'),
-      h('button', { type: 'button', class: 'hive-link-btn', onclick: () => ui.setForm('renameTopic', null) }, 'Cancel'));
+      h('button', { type: 'button', class: 'hive-link-btn', onclick: e => { e.stopPropagation(); ui.setForm('renameTopic', null); focusLater(`rename-open:${key}`); } }, 'Cancel'));
   } else {
-    titleEl = h('span', { class: 'hive-topic-name', title: t.title }, h('strong', {}, marked(t.title, query)));
+    titleEl = cell.enabled
+      ? h('button', {
+        type: 'button', class: 'hive-topic-name hive-topic-name-btn', title: `Rename topic: ${t.title}`, 'aria-label': `Rename topic: ${t.title}`, 'data-focus-key': `rename-open:${key}`,
+        onclick: e => { e.stopPropagation(); startRenaming(); },
+      }, h('strong', {}, marked(t.title, query)))
+      : h('span', { class: 'hive-topic-name', title: t.title }, h('strong', {}, marked(t.title, query)));
   }
   const relations = ui.relationsFor(cell.id, t.id, epoch, hive.metaVersion) || (cell.topicRelations ? cell.topicRelations[t.id] || { references: [] } : t);
   const related = { ids: relatedBeads(hive, cell, relations, msgs, ui.conversationMessage?.(cell.id, t.id)), el: h('div', { class: 'hive-conversation-relations', 'aria-label': 'Related cells' }) };
@@ -883,7 +890,7 @@ function threadView({ cell, hive, beads, graph, api, ui, ctx, t, window, epoch }
     h('strong', { class: 'hive-topic-full-title' }, t.title),
     h('div', { class: 'hive-topic-details-actions' },
       h('span', { class: 'hive-muted' }, `About: ${contextLabel(t, cell, beads)}`),
-      cell.enabled ? h('button', { type: 'button', class: 'hive-link-btn', onclick: () => ui.setForm('renameTopic', { cellId: cell.id, threadId: t.id, value: t.title }) }, 'Rename') : null),
+      cell.enabled ? h('button', { type: 'button', class: 'hive-link-btn', onclick: startRenaming }, 'Rename') : null),
     related.el));
   const head = h('div', { class: 'hive-topics-head hive-thread-head', onclick: () => ui.selectConversationMessage?.(cell.id, t.id, null) },
     h('button', { type: 'button', class: 'hive-link-btn', 'data-focus-key': `topics-back:${cell.id}`, onclick: () => ui.closeThread(cell.id) }, '← Topics'),
