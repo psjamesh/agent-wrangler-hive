@@ -88,9 +88,11 @@ test('topic title starts rename by pointer and keyboard; details panel stays opa
 
   await t.test('pointer: hover affordance, click renames without selecting, Enter saves', async () => {
     await boot('light');
-    await click(await centre('.hive-message[data-id="m2"]'));
+    await run(`document.querySelector('.hive-message[data-id="m2"]').scrollIntoView({block:'end'})`);
     await settle();
-    assert.equal(await run(`document.querySelectorAll('.hive-message.is-conversation-selected').length`), 1);
+    await click(await centre('.hive-message[data-id="m2"] .hive-message-head'));
+    await settle();
+    assert.deepEqual(await run(`(async()=>{t.redraw();await new Promise(r=>setTimeout(r,60));return [...document.querySelectorAll('.hive-message.is-conversation-selected')].map(e=>e.dataset.id);})()`), ['m2']);
     const title = await centre('.hive-topic-name-btn');
     await hover(title);
     await settle();
@@ -99,7 +101,7 @@ test('topic title starts rename by pointer and keyboard; details panel stays opa
     await click(title);
     await settle();
     assert.equal(await run(`document.activeElement?.classList.contains('hive-topic-title-input')`), true, 'rename input takes focus');
-    assert.equal(await run(`document.querySelectorAll('.hive-message.is-conversation-selected').length`), 1, 'title click does not reach the header');
+    assert.deepEqual(await run(`(async()=>{t.redraw();await new Promise(r=>setTimeout(r,60));return [...document.querySelectorAll('.hive-message.is-conversation-selected')].map(e=>e.dataset.id);})()`), ['m2'], 'title click does not reach the header');
     await shot('rename-open-light');
     await run(`(()=>{const i=document.activeElement;i.select();})()`);
     await call('Input.insertText', { text: 'Rename topics by clicking' });
