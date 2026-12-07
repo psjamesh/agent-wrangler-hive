@@ -1,18 +1,27 @@
 import { hiveLink } from './deep-links.js';
 import { threshold } from './watchdog-settings.js';
 
-const HEARTBEAT_MS = 60000;
-const RESUME_GAP_MS = 120000;
+const MAX_DELAY = 2 ** 31 - 1;
+const TICK_MS = 15000;
+const PAUSE_MS = 10000;
+const GAP_MS = 120000;
 
-export function createWatchdogNotifications(api, { read = () => [], write = () => {}, open = href => { globalThis.location.hash = href; }, now = () => Date.now(), schedule = (fn, ms) => setTimeout(fn, ms), cancel = id => clearTimeout(id) } = {}) {
+const every = (fn, ms) => { const id = setInterval(fn, ms); id?.unref?.(); return id; };
+
+export function createWatchdogNotifications(api, { read = () => [], write = () => {}, open = href => { globalThis.location.hash = href; }, now = () => Date.now(), monotonic = () => performance.now(), schedule = (fn, ms) => setTimeout(fn, ms), cancel = id => clearTimeout(id), repeat = every, unrepeat = id => clearInterval(id) } = {}) {
   const seen = new Set(read() || []), shown = new Map();
-  let timer = null, lastTick = null, resumedAt = -Infinity;
-  const stop = () => { if (timer !== null) { cancel(timer); timer = null; } lastTick = null; };
+  let timer = null, wall = now(), mono = monotonic(), resumedAt = -Infinity;
+  const check = () => {
+    const w = now(), m = monotonic(), elapsed = w - wall;
+    if (elapsed - (m - mono) > PAUSE_MS || elapsed > TICK_MS + GAP_MS) resumedAt = w;
+    wall = w; mono = m;
+    return w;
+  };
+  const ticker = repeat(check, TICK_MS);
+  const stop = () => { if (timer !== null) { cancel(timer); timer = null; } };
   const run = hive => {
-    const t = now();
-    if (lastTick !== null && t - lastTick > HEARTBEAT_MS + RESUME_GAP_MS) resumedAt = t;
+    const t = check();
     stop();
-    lastTick = t;
     if (!hive || hive.metadataError || hive.backend?.snapshotError) return;
     const current = new Map();
     for (const cell of Object.values(hive.cells || {})) {
@@ -46,8 +55,9 @@ export function createWatchdogNotifications(api, { read = () => [], write = () =
         }).catch(() => {});
       } catch {}
     }
-    if (wake < Infinity) timer = schedule(() => { timer = null; run(hive); }, Math.max(0, Math.min(HEARTBEAT_MS, wake - t)));
+    if (wake < Infinity) timer = schedule(() => { timer = null; run(hive); }, Math.min(MAX_DELAY, Math.max(0, wake - t)));
   };
   run.stop = stop;
+  run.dispose = () => { stop(); unrepeat(ticker); };
   return run;
 }
