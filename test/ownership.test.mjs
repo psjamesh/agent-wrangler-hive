@@ -1906,6 +1906,52 @@ test('refused closed-bead wakes tell the current queen once with the linked PR a
   assert.equal(sent[1].id, 'queen2');
 });
 
+test('a resume refused because another session holds the claim tells the queen once per source, holder and PR', async () => {
+  const f = fixture(2);
+  await dormantWorker(f);
+  const sent = [];
+  const pr = (n) => ({ type: 'pr', url: `https://github.com/example/repo/pull/${n}` });
+  let links = [pr(42)];
+  f.host.links = { get: (sid) => sid === 'worker-1' ? links : [] };
+  f.host.deliver = async (id, text) => { sent.push({ id, text }); return { mode: 'live' }; };
+  f.live.a.assignee = 'aw:replacement';
+  for (let i = 0; i < 2; i++) {
+    const out = await restore(f);
+    assert.match(out?.refuse || '', /^Hive refused to resume this existing worker session; nothing new was started: .*already claimed by aw:replacement/);
+    assert.doesNotMatch(out.refuse, /startup/);
+  }
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].id, 'queen');
+  assert.ok(sent[0].text.includes('session worker-1') && sent[0].text.includes('session replacement') && sent[0].text.includes(pr(42).url));
+  assert.match(sent[0].text, /#session=worker-1/);
+  links = [pr(42), pr(43)];
+  await restore(f);
+  assert.equal(sent.length, 2);
+  assert.ok(sent[1].text.includes(pr(43).url));
+  assert.ok(!sent[1].text.includes(pr(42).url));
+  f.live.a.assignee = 'aw:third';
+  await restore(f);
+  assert.equal(sent.length, 3);
+  assert.ok(sent[2].text.includes('session third') && sent[2].text.includes(pr(42).url) && sent[2].text.includes(pr(43).url));
+  await restore(f);
+  assert.equal(sent.length, 3);
+  assert.equal(f.live.a.assignee, 'aw:third');
+});
+
+test('a claimed-elsewhere refusal without PR links, or on first dispatch, sends nothing and keeps the startup wording', async () => {
+  const f = fixture(2);
+  await dormantWorker(f);
+  const sent = [];
+  f.host.links = { get: () => [] };
+  f.host.deliver = async (...args) => { sent.push(args); return { mode: 'live' }; };
+  f.live.a.assignee = 'aw:replacement';
+  assert.match((await restore(f))?.refuse || '', /^Hive refused to resume this existing worker session/);
+  assert.match((await workers.workerLaunchContext({ sid: 'worker-1', task: { id: 'task' }, reason: 'restore', host: f.host }))?.refuse || '', /^Hive refused to restore this existing worker session; nothing new was started: /);
+  f.host.links = { get: () => [{ type: 'pr', url: 'https://github.com/example/repo/pull/42' }] };
+  assert.match((await workers.workerLaunchContext({ sid: 'worker-1', task: { id: 'task' }, reason: 'dispatch', host: f.host }))?.refuse || '', /^Hive refused worker startup: /);
+  assert.equal(sent.length, 0);
+});
+
 test('uncertain refused-wake delivery is recorded once and does not mask the refusal', async () => {
   const f = fixture(2); const out = await dormantWorker(f); let attempts = 0;
   f.host.links = { get: () => [{ type: 'pr', url: 'https://github.com/example/repo/pull/42' }] };
