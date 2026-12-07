@@ -1867,6 +1867,32 @@ test('topic details keep rename and every related bead reachable without replaci
   assert.equal(f.ui.openThread(f.cell.id), null);
 });
 
+test('clicking the topic title starts the inline rename without selecting the topic', t => {
+  const f = fixture(t);
+  const topic = { id: 'named', title: 'Click to rename', retained: 1, beadId: 'hive-one' };
+  f.cell.threads = [topic];
+  f.cell.messages = [{ id: 'message', threadId: topic.id, author: 'human', text: 'Hi', at: 1 }];
+  f.ui.setAllTopics(f.cell.id, true);
+  f.ui.openThreadFor(f.cell.id, topic.id);
+  const title = f.draw().head.querySelector('.hive-topic-name-btn');
+  assert.equal(title.tagName, 'button');
+  assert.equal(title.attributes.type, 'button');
+  assert.equal(title.attributes['aria-label'], 'Rename topic: Click to rename');
+  assert.equal(title.textContent, topic.title);
+  let stopped = 0;
+  title.fire('click', { stopPropagation() { stopped++; } });
+  assert.equal(stopped, 1);
+  const head = f.draw().head;
+  assert.equal(head.querySelector('.hive-topic-name-btn'), null);
+  assert.equal(head.querySelector('input').value, topic.title);
+  head.querySelector('input').fire('keydown', { key: 'Escape', stopPropagation() {} });
+  assert.ok(f.draw().head.querySelector('.hive-topic-name-btn'));
+  f.cell.enabled = false;
+  const disabled = f.draw().head;
+  assert.equal(disabled.querySelector('.hive-topic-name-btn'), null);
+  assert.equal(disabled.querySelector('.hive-topic-name').tagName, 'span');
+});
+
 for (const count of [0, 1, 3, 35]) test(`topic details expose all ${count} related beads`, async t => {
   fixture(t);
   const { renderRelatedBeads } = await import('./conversation.js');
