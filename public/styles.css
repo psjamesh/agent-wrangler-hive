@@ -1144,7 +1144,7 @@ span.hive-bead-reference { text-decoration: underline dotted; text-underline-off
 .hive-thread-head { position: relative; flex-wrap: nowrap; min-height: 28px; font-size: 13.5px; }
 .hive-thread-head > .hive-link-btn { flex: 0 0 auto; }
 .hive-topic-name-btn { font: inherit; color: inherit; border: 0; background: none; padding: 0; text-align: left; cursor: text; border-radius: 3px; }
-.hive-topic-name-btn::after { content: '✎'; margin-left: 6px; font-size: 0.9em; color: var(--fg-subtle, currentColor); opacity: 0; transition: opacity 0.12s; }
+.hive-topic-name-btn::after { content: '\270E'; margin-left: 6px; font-size: 0.9em; color: var(--fg-subtle, currentColor); opacity: 0; transition: opacity 0.12s; }
 .hive-topic-name-btn:is(:hover, :focus-visible)::after { opacity: 1; }
 .hive-topic-name-btn:hover strong { text-decoration: underline dotted; text-underline-offset: 3px; }
 .hive-thread-head .hive-topic-name { display: block; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
