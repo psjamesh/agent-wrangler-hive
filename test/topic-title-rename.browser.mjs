@@ -6,7 +6,8 @@ import { readFile, writeFile } from 'node:fs/promises';
 const themes = {
   light: '--bg:#eceef1;--surface:#fcfcfb;--surface-2:#e9ebee;--fg:#1b1d21;--fg-subtle:#6b7280;--border:#c9ced8;--shadow:rgba(27,29,33,0.12)',
   dark: '--bg:#0d1117;--surface:#151b23;--surface-2:#1c2128;--fg:#e6edf3;--fg-subtle:#8b949e;--border:#30363d;--shadow:rgba(0,0,0,0.4)',
-  translucent: '--bg:rgba(20,24,40,0.35);--surface:rgba(40,48,72,0.72);--surface-2:rgba(60,70,100,0.6);--fg:#f2f4f8;--fg-subtle:#b8c0d0;--border:rgba(255,255,255,0.25);--shadow:rgba(0,0,0,0.4)',
+  'low-alpha': '--bg:rgba(20,24,40,0.35);--surface:rgba(40,48,72,0.1);--surface-2:rgba(60,70,100,0.1);--fg:#f2f4f8;--fg-subtle:#b8c0d0;--border:rgba(255,255,255,0.25);--shadow:rgba(0,0,0,0.4)',
+  'panel-bg': '--bg:rgba(20,24,40,0.2);--surface:rgba(40,48,72,0.3);--surface-2:rgba(60,70,100,0.3);--panel-bg:#2a2f45;--fg:#f2f4f8;--fg-subtle:#b8c0d0;--border:rgba(255,255,255,0.25);--shadow:rgba(0,0,0,0.4)',
 };
 
 const page = `<!doctype html><html><head><link rel="stylesheet" href="/public/styles.css"><style>*{transition:none!important;box-sizing:border-box}body{margin:0;background:repeating-linear-gradient(45deg,#e33 0 12px,#3c3 12px 24px)}</style></head><body><div class="hive-root" id="root" style="width:100vw;height:100vh"></div><script type="module">
@@ -128,12 +129,19 @@ test('topic title starts rename by pointer and keyboard; details panel stays opa
     assert.deepEqual(await run(`({button:!!document.querySelector('.hive-topic-name-btn'),plain:document.querySelector('.hive-topic-name')?.tagName})`), { button: false, plain: 'SPAN' });
   });
 
+  const pixels = async clip => (await call('Page.captureScreenshot', { format: 'png', clip: { ...clip, scale: 1 } })).data;
   for (const theme of Object.keys(themes)) await t.test(`details panel is opaque and on top (${theme})`, async () => {
     await boot(theme);
     await click(await centre('.hive-topic-details > summary'));
     await settle();
-    const panel = await run(`(()=>{const p=document.querySelector('.hive-topic-details-panel'),b=p.getBoundingClientRect(),s=getComputedStyle(p);const probe=[[b.left+8,b.bottom-8],[b.right-8,b.bottom-8],[b.left+b.width/2,b.top+b.height/2]].map(([x,y])=>p.contains(document.elementFromPoint(x,y)));return {visible:b.height>0,probe,layers:(s.backgroundImage.match(/linear-gradient/g)||[]).length,border:s.borderTopStyle,shadow:s.boxShadow!=='none'};})()`);
-    assert.deepEqual(panel, { visible: true, probe: [true, true, true], layers: 4, border: 'solid', shadow: true });
+    const panel = await run(`(()=>{const p=document.querySelector('.hive-topic-details-panel'),b=p.getBoundingClientRect(),s=getComputedStyle(p);const probe=[[b.left+8,b.bottom-8],[b.right-8,b.bottom-8],[b.left+b.width/2,b.top+b.height/2]].map(([x,y])=>p.contains(document.elementFromPoint(x,y)));const base=document.createElement('canvas').getContext('2d');base.fillStyle=s.backgroundColor;base.fillRect(0,0,1,1);return {visible:b.height>0,probe,backingAlpha:base.getImageData(0,0,1,1).data[3],border:s.borderTopStyle,shadow:s.boxShadow!=='none',clip:{x:Math.round(b.left+20),y:Math.round(b.bottom-7),width:Math.round(b.width-40),height:4}};})()`);
+    assert.deepEqual({ ...panel, clip: undefined }, { visible: true, probe: [true, true, true], backingAlpha: 255, border: 'solid', shadow: true, clip: undefined });
     await shot(`details-open-${theme}`);
+    const before = await pixels(panel.clip);
+    await run(`(()=>{document.body.style.background='#00f';for(const m of document.querySelectorAll('.hive-message'))m.style.cssText='background:#ff0;color:#f0f';})()`);
+    await settle();
+    const after = await pixels(panel.clip);
+    const differing = await run(`(async()=>{const read=async d=>{const bmp=await createImageBitmap(await (await fetch('data:image/png;base64,'+d)).blob());const c=new OffscreenCanvas(bmp.width,bmp.height).getContext('2d');c.drawImage(bmp,0,0);return c.getImageData(0,0,bmp.width,bmp.height).data;};const a=await read(${JSON.stringify(before)}),b=await read(${JSON.stringify(after)});let n=0;for(let i=0;i<a.length;i++)if(a[i]!==b[i])n++;return n;})()`);
+    assert.equal(differing, 0, 'nothing beneath the panel shows through');
   });
 });

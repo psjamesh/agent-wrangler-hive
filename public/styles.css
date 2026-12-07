@@ -1152,14 +1152,13 @@ span.hive-bead-reference { text-decoration: underline dotted; text-underline-off
 .hive-topic-details { flex: 0 0 auto; }
 .hive-topic-details > summary { cursor: pointer; padding: 4px; }
 /* Floats over the messages. Themes can make --surface and even --bg translucent,
-   so stack the surface hue over --bg (core's .context-menu recipe) unless the
-   theme sets an opaque --panel-bg. */
+   so unless the theme sets an opaque --panel-bg, tint with --surface over --bg
+   and back both with the surface hue at full alpha. */
 .hive-topic-details-panel {
   position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; right: 0; max-height: min(320px, 45dvh); overflow: auto; overscroll-behavior: contain; padding: 10px;
   border: 1px solid var(--border); border-radius: 6px;
   background: var(--surface);
-  background: var(--panel-bg, linear-gradient(var(--surface), var(--surface)), linear-gradient(var(--surface), var(--surface)), linear-gradient(var(--surface), var(--surface)), linear-gradient(var(--surface), var(--surface)), var(--bg));
-  backdrop-filter: blur(6px);
+  background: var(--panel-bg, linear-gradient(var(--surface), var(--surface)), linear-gradient(var(--bg), var(--bg)), rgb(from var(--surface) r g b / 1));
   box-shadow: 0 8px 24px var(--shadow, #0004);
 }
 .hive-topic-full-title { display: block; overflow-wrap: anywhere; }
