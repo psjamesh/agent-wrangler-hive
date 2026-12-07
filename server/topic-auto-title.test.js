@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { MetadataStore } from './metadata-store.js';
-import { autoTitle, recordHumanInput, retitleLinkTopics, topicsToRetitle } from './conversation.js';
+import { autoTitle, recordHumanInput, retitleBacklog, retitleLinkTopics, topicsToRetitle, updateThread } from './conversation.js';
 
 const SLACK = 'https://example.slack.com/archives/C0000000000/p1700000000000000';
 const JIRA = 'https://example.atlassian.net/browse/ABC-123';
@@ -86,30 +86,96 @@ test('existing link-named topics Hive titled are renamed once; human and agent t
   assert.equal(JSON.stringify(f.metadata.read()), before);
 });
 
-test('the queen is shown human topics still named by Hive until each is renamed', async (t) => {
+const QUEEN = '11111111-1111-4111-8111-111111111111';
+const HELPER = '33333333-3333-4333-8333-333333333333';
+const AGENT = '22222222-2222-4222-8222-222222222222';
+
+function answer(f, cellId, threadId) {
+  f.metadata.mutate((d) => {
+    for (const m of d.conversation[cellId]) if (m.threadId === threadId && m.author === 'human') m.response.answers.push({ messageId: 'msg_answer', sessionId: QUEEN, at: 1 });
+  });
+}
+
+function actor(f, cellId, sessionId, role) {
+  const cell = f.metadata.read().cells[cellId];
+  return { sessionId, cell, role, cells: [{ cell, role }] };
+}
+
+test('the queen is shown only Hive-named topics still awaiting its answer', async (t) => {
   const f = await fixture(t);
-  const queen = '11111111-1111-4111-8111-111111111111';
   const linked = await topic(f, 'cell_a', `${SLACK}\n\nDid I do what I said I was going to do?`);
+  const answered = await topic(f, 'cell_a', 'Already answered');
   const named = await recordHumanInput(f.rt, { cellId: 'cell_a', text: 'Body', newThread: { title: 'Named by the human' } });
   const scheduled = await topic(f, 'cell_a', 'Scheduled check', { origin: 'schedule' });
   const other = await topic(f, 'cell_b', 'Another hive');
+  answer(f, 'cell_a', answered);
 
-  let due = topicsToRetitle(f.metadata.read(), 'cell_a');
-  assert.equal(due.total, 1);
-  assert.deepEqual(due.topics, [{ thread_id: linked, title: 'Did I do what I said I was going to do?', first_message: `${SLACK} Did I do what I said I was going to do?` }]);
-  assert.ok(![named.threadId, scheduled, other].some((id) => due.topics.some((x) => x.thread_id === id)));
+  const waiting = f.metadata.read().conversation.cell_a.find((m) => m.threadId === linked);
+  assert.deepEqual(topicsToRetitle(f.metadata.read(), 'cell_a'), [{ thread_id: linked, title: 'Did I do what I said I was going to do?', message_id: waiting.id, first_message: `${SLACK} Did I do what I said I was going to do?` }]);
+  assert.ok(![answered, named.threadId, scheduled, other].some((id) => topicsToRetitle(f.metadata.read(), 'cell_a').some((x) => x.thread_id === id)));
 
-  f.metadata.mutate((d) => { d.threads.cell_a[linked].titleBy = queen; });
-  due = topicsToRetitle(f.metadata.read(), 'cell_a');
-  assert.deepEqual(due, { total: 0, topics: [] });
+  answer(f, 'cell_a', linked);
+  assert.deepEqual(topicsToRetitle(f.metadata.read(), 'cell_a'), []);
 });
 
-test('the retitle list is bounded, newest first, with excerpts clipped', async (t) => {
+test('a renamed topic leaves the queen list', async (t) => {
+  const f = await fixture(t);
+  const id = await topic(f, 'cell_a', 'Unanswered');
+  updateThread(f.rt, actor(f, 'cell_a', QUEEN, 'queen'), { thread_id: id, title: 'Release checklist review' });
+  assert.deepEqual(topicsToRetitle(f.metadata.read(), 'cell_a'), []);
+  assert.equal(titleOf(f, 'cell_a', id).titleBy, QUEEN);
+});
+
+test('the backlog lists answered Hive-named topics, newest first, bounded', async (t) => {
   const f = await fixture(t);
   const ids = [];
-  for (let i = 0; i < 12; i++) ids.push(await topic(f, 'cell_a', `Topic ${i} ${'x'.repeat(300)}`, { lastAt: 1000 + i }));
-  const due = topicsToRetitle(f.metadata.read(), 'cell_a');
-  assert.equal(due.total, 12);
-  assert.deepEqual(due.topics.map((x) => x.thread_id), ids.slice(2).reverse());
-  assert.ok(due.topics.every((x) => x.first_message.length <= 160));
+  for (let i = 0; i < 52; i++) {
+    const id = await topic(f, 'cell_a', `Topic ${i} ${'x'.repeat(300)}`, { lastAt: 1000 + i });
+    f.metadata.mutate((d) => { for (const m of d.conversation.cell_a) if (m.threadId === id) m.at = 1000 + i; });
+    answer(f, 'cell_a', id);
+    ids.push(id);
+  }
+  const waiting = await topic(f, 'cell_a', 'Still waiting', { lastAt: 5000 });
+  const backlog = retitleBacklog(f.rt, actor(f, 'cell_a', HELPER, 'worker'));
+  assert.equal(backlog.total, 52);
+  assert.deepEqual(backlog.topics.map((x) => x.thread_id), ids.slice(2).reverse());
+  assert.ok(!backlog.topics.some((x) => x.thread_id === waiting));
+  assert.ok(backlog.topics.every((x) => x.first_message.length <= 160));
+});
+
+test('a helper renames a Hive-named topic, title only', async (t) => {
+  const f = await fixture(t);
+  const id = await topic(f, 'cell_a', `${SLACK}\n\nDid I do what I said?`);
+  answer(f, 'cell_a', id);
+  const helper = actor(f, 'cell_a', HELPER, 'worker');
+  assert.deepEqual(retitleBacklog(f.rt, helper).topics.map((x) => x.thread_id), [id]);
+
+  assert.deepEqual(updateThread(f.rt, helper, { thread_id: id, title: 'Follow-up on the release promise' }), { thread_id: id, title: 'Follow-up on the release promise', bead_id: null });
+  assert.equal(titleOf(f, 'cell_a', id).titleBy, HELPER);
+  assert.deepEqual(retitleBacklog(f.rt, helper), { total: 0, topics: [] });
+  assert.throws(() => updateThread(f.rt, helper, { thread_id: id, title: 'Again' }), /automatic name/);
+});
+
+test('a helper cannot rename human- or agent-named topics, schedule topics, or move a topic', async (t) => {
+  const f = await fixture(t);
+  const helper = actor(f, 'cell_a', HELPER, 'worker');
+  const human = await topic(f, 'cell_a', 'Human named', { titleBy: 'human' });
+  const agent = await topic(f, 'cell_a', 'Agent named', { titleBy: AGENT });
+  const scheduled = await topic(f, 'cell_a', 'Scheduled check', { origin: 'schedule' });
+  const hive = await topic(f, 'cell_a', 'Hive named');
+  const before = JSON.stringify(f.metadata.read().threads);
+
+  assert.throws(() => updateThread(f.rt, helper, { thread_id: human, title: 'X' }), /human named/);
+  assert.throws(() => updateThread(f.rt, helper, { thread_id: agent, title: 'X' }), (err) => err.code === 'access');
+  assert.throws(() => updateThread(f.rt, helper, { thread_id: scheduled, title: 'X' }), (err) => err.code === 'access');
+  assert.throws(() => updateThread(f.rt, helper, { thread_id: hive, bead_id: '' }), (err) => err.code === 'access' && /move a topic/.test(err.message));
+  assert.throws(() => updateThread(f.rt, helper, { thread_id: hive, title: 'X', bead_id: 'hive-abc' }), (err) => err.code === 'access');
+  assert.equal(JSON.stringify(f.metadata.read().threads), before);
+});
+
+test('a helper cannot rename a topic in another hive', async (t) => {
+  const f = await fixture(t);
+  const other = await topic(f, 'cell_b', 'Other hive');
+  assert.throws(() => updateThread(f.rt, actor(f, 'cell_a', HELPER, 'worker'), { thread_id: other, title: 'X' }));
+  assert.equal(titleOf(f, 'cell_b', other).titleBy, 'hive');
 });

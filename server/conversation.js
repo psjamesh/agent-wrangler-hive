@@ -8,7 +8,7 @@ import { maySeeRequest } from './request-visibility.js';
 import { adoptAttachments, removeAttachments, removeAttachmentBatch, attachmentsInbox, messageDir } from './attachments.js';
 import { newId } from './metadata-store.js';
 import { isBeadId } from './bead-model.js';
-import { requireBeadAccess, requireQueen, requireCoordinator, cellOfBead, resolveCaller } from './access.js';
+import { requireBeadAccess, requireQueen, cellOfBead, resolveCaller, AccessError, COORDINATING_ROLES } from './access.js';
 import { HiveError, text, refuseSnapshot } from './ops.js';
 import { safeDeliver } from './sessions.js';
 import { runtimeKey } from './lifetime.js';
@@ -384,23 +384,49 @@ export function retitleLinkTopics(rt) {
   return changed;
 }
 
-const RETITLE_LIST = 10;
 const RETITLE_ORIGINS = new Set(['new', 'legacy-reply-chain']);
+const BACKLOG_LIST = 50;
 
-// Topics the human started that still carry the name Hive gave them, newest
-// first, so the queen can name each after its subject once it knows it.
-export function topicsToRetitle(doc, cellId) {
-  const threads = threadRecords(doc, cellId);
-  const firstHuman = new Map();
-  for (const m of doc.conversation?.[cellId] || []) {
-    if (m.author !== 'human' || !m.threadId) continue;
-    const seen = firstHuman.get(m.threadId);
-    if (!seen || (m.n ?? Infinity) < (seen.n ?? Infinity)) firstHuman.set(m.threadId, m);
+function firstOf(list, pick) {
+  const out = new Map();
+  for (const m of list) {
+    if (!m.threadId || !pick(m)) continue;
+    const seen = out.get(m.threadId);
+    if (!seen || (m.n ?? Infinity) < (seen.n ?? Infinity)) out.set(m.threadId, m);
   }
-  const due = ownThreads(threads).filter((t) => t.titleBy === 'hive' && RETITLE_ORIGINS.has(t.origin) && firstHuman.has(t.id)).sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
+  return out;
+}
+
+const excerpt = (m) => (m ? clip(oneLine(m.text), QUOTE_LIMIT) : undefined);
+
+// Topics the human started that still carry the name Hive gave them.
+function hiveTitled(doc, cellId, raw = doc) {
+  const list = doc.conversation?.[cellId] || [];
+  const firstHuman = firstOf(list, (m) => m.author === 'human');
+  const waiting = firstOf(raw.conversation?.[cellId] || [], awaitingQueen);
+  const topics = ownThreads(threadRecords(doc, cellId)).filter((t) => t.titleBy === 'hive' && RETITLE_ORIGINS.has(t.origin) && firstHuman.has(t.id));
+  return { list, firstHuman, waiting, topics };
+}
+
+// Hive-titled topics with a human message still awaiting the queen's answer:
+// the queen names each after its subject in the turn it answers.
+export function topicsToRetitle(doc, cellId) {
+  const { firstHuman, waiting, topics } = hiveTitled(doc, cellId);
+  return topics.filter((t) => waiting.has(t.id)).map((t) => ({ thread_id: t.id, title: t.title, message_id: waiting.get(t.id).id, first_message: excerpt(firstHuman.get(t.id)) }));
+}
+
+// The older Hive-titled topics the queen has already answered, for any
+// participant clearing the backlog with hive_update_thread. Newest first.
+export function retitleBacklog(rt, actor) {
+  const cellId = actor.cell.id;
+  const raw = rt.metadata.read();
+  const doc = audienceConversationDoc(raw, cellId, actor);
+  const { list, firstHuman, waiting, topics } = hiveTitled(doc, cellId, raw);
+  const firstAnswer = firstOf(list, (m) => m.author === 'session');
+  const due = topics.filter((t) => !waiting.has(t.id)).sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
   return {
     total: due.length,
-    topics: due.slice(0, RETITLE_LIST).map((t) => ({ thread_id: t.id, title: t.title, first_message: clip(oneLine(firstHuman.get(t.id).text), QUOTE_LIMIT) })),
+    topics: due.slice(0, BACKLOG_LIST).map((t) => ({ thread_id: t.id, title: t.title, bead_id: t.beadId || undefined, first_message: excerpt(firstHuman.get(t.id)), first_answer: excerpt(firstAnswer.get(t.id)) })),
   };
 }
 
@@ -1309,10 +1335,13 @@ export function threadList(rt, { cellId, after, limit }) {
 }
 
 // Queen or coordinator: retitle a topic or correct its anchor. A topic
-// the human named keeps its name; hive-wide topics are the queen's.
+// the human named keeps its name; hive-wide topics are the queen's. Any other
+// participant may only rename a topic the human started that still carries
+// Hive's automatic name.
 export function updateThread(rt, actor, { thread_id, title, bead_id }) {
   if (rt.metadata.error) throw new HiveError(rt.metadata.error, 'metadata-unavailable');
-  requireCoordinator(actor, 'retitle or move a topic');
+  const coordinating = COORDINATING_ROLES.has(actor.role);
+  if (!coordinating && bead_id !== undefined) throw new AccessError("Only the hive's queen or a coordinator bound by it can move a topic.");
   const cell = actor.cell;
   const id = threadRef(thread_id);
   requireAudienceTarget(rt.metadata.read(), cell.id, id, null, actor);
@@ -1321,9 +1350,11 @@ export function updateThread(rt, actor, { thread_id, title, bead_id }) {
   if (title === undefined && bead_id === undefined) throw new HiveError('Give a title or a bead_id.');
   const clean = title === undefined ? undefined : text(title, 'title', THREAD_TITLE_MAX, { required: true });
   if (clean !== undefined && t.titleBy === 'human') throw new HiveError('The human named this topic. Ask them if it should be renamed.');
+  const autoNamed = (x) => x.titleBy === 'hive' && RETITLE_ORIGINS.has(x.origin);
+  if (!coordinating && !autoNamed(t)) throw new AccessError('Only a topic the human started that still has its automatic name can be renamed by this session. Names the human or an agent chose are kept.');
   let anchor;
   if (bead_id !== undefined) anchor = bead_id === '' ? null : beadRef(rt, cell.id, bead_id, actor);
-  if (actor.role !== 'queen') {
+  if (actor.role === 'coordinator' && !(bead_id === undefined && autoNamed(t))) {
     if (!t.beadId || anchor === null) throw new HiveError('Only the queen can change a hive-wide topic or make a topic hive-wide.');
     requireBeadAccess(rt, actor, t.beadId);
   }
@@ -1333,6 +1364,7 @@ export function updateThread(rt, actor, { thread_id, title, bead_id }) {
     if (!cur) throw new HiveError(`Unknown topic ${thread_id} in this hive.`);
     if (clean !== undefined) {
       if (cur.titleBy === 'human') throw new HiveError('The human named this topic. Ask them if it should be renamed.');
+      if (!coordinating && !autoNamed(cur)) throw new AccessError('This topic has been renamed since you read it. Names the human or an agent chose are kept.');
       cur.title = clean;
       cur.titleBy = actor.sessionId;
       if (cur.origin === 'request') {
