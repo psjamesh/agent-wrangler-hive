@@ -188,6 +188,37 @@ async function notifyClosedBeadWake(rt, host, launchId, sid, beadId) {
   rt.metadata.mutate(d => { Object.assign(d.workerLaunches[launchId].closedBeadWakeNotices[key], result, { finishedAt: Date.now() }); });
 }
 
+function refusalPrefix(reason) {
+  if (['dispatch', 'spawn'].includes(reason)) return 'Hive refused worker startup';
+  if (reason === 'restore') return 'Hive refused to restore this existing worker session; nothing new was started';
+  return 'Hive refused to resume this existing worker session; nothing new was started';
+}
+
+async function notifyClaimedElsewhereWake(rt, host, launchId, sid, beadId, holder) {
+  assertCurrent(rt, host);
+  const launch = rt.metadata.read().workerLaunches[launchId];
+  const cell = rt.metadata.cell(launch.cellId);
+  const queen = cell?.queenSessionId;
+  if (!cell?.enabled || cell.snapshot || !queen || queen === sid || !host.sessions.get(queen) || host.sessions.get(queen).archived) return;
+  const urls = [...new Set((host.links?.get?.(sid) || []).filter(link => link.type === 'pr' && prRepository(link.url)).map(link => link.url))].sort();
+  const keyOf = url => JSON.stringify([queen, cell.queenGeneration || 0, sid, holder, url]);
+  const fresh = urls.filter(url => !launch.claimedElsewhereWakeNotices?.[keyOf(url)]);
+  if (!fresh.length) return;
+  rt.metadata.mutate(d => {
+    const rec = d.workerLaunches[launchId];
+    rec.claimedElsewhereWakeNotices ||= {};
+    for (const url of fresh) rec.claimedElsewhereWakeNotices[keyOf(url)] = { state: 'sending', at: Date.now() };
+  });
+  const from = availableSessionHref(host, sid);
+  const to = availableSessionHref(host, holder);
+  const result = await safeDeliver(host, queen, `[Hive] Refused to resume session ${sid}: bead ${beadId} is claimed by session ${holder}. Core sends alerts for these PRs to ${sid}, which no longer holds the cell: ${fresh.join(', ')}. Move these links to ${holder} (its holder adds them with set_links) and remove them from ${sid}.${from ? ` [Open linked session](${from})` : ''}${to ? ` [Open holder](${to})` : ''}`, rt);
+  assertCurrent(rt, host);
+  rt.metadata.mutate(d => {
+    const notices = d.workerLaunches[launchId].claimedElsewhereWakeNotices;
+    for (const url of fresh) Object.assign(notices[keyOf(url)], result, { finishedAt: Date.now() });
+  });
+}
+
 export async function workerLaunchContext({ sid, task, ext, reason, host }) {
   if (['assign', 'adopt'].includes(reason)) return;
   const rt = host?.stores?.hive;
@@ -203,6 +234,7 @@ export async function workerLaunchContext({ sid, task, ext, reason, host }) {
     let held = null;
     let target = null;
     let closedTarget = false;
+    let otherHolder = null;
     try {
       if (!rt) throw new HiveError('Hive is unavailable for this worker launch.');
       const initial = ['dispatch', 'spawn'].includes(reason);
@@ -219,6 +251,8 @@ export async function workerLaunchContext({ sid, task, ext, reason, host }) {
         held = initial || l.role !== 'worker' ? null : heldOpenBead(rt, graph, sid, l);
         target = held || l.beadId;
         closedTarget = !initial && graph.beads[target]?.status === 'closed';
+        const holder = graph.beads[target]?.ownerSessionId;
+        otherHolder = !initial && !closedTarget && holder && holder !== sid ? holder : null;
         try {
           const access = requireBeadAccess(rt, requester, target);
           if (access.cell.id !== l.cellId) throw new HiveError('The worker cell moved to another hive.');
@@ -305,7 +339,11 @@ export async function workerLaunchContext({ sid, task, ext, reason, host }) {
         try { await notifyClosedBeadWake(rt, host, launchId, sid, target); }
         catch (noticeError) { rt.log(`hive: could not notify queen of refused wake: ${noticeError.message}`); }
       }
-      return { refuse: `Hive refused worker startup: ${err.message}` };
+      if (otherHolder && !claimApplied) {
+        try { await notifyClaimedElsewhereWake(rt, host, launchId, sid, target, otherHolder); }
+        catch (noticeError) { rt.log(`hive: could not notify queen of refused resume: ${noticeError.message}`); }
+      }
+      return { refuse: `${refusalPrefix(reason)}: ${err.message}` };
     }
   });
 }
