@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { MetadataStore } from './metadata-store.js';
-import { autoTitle, recordHumanInput, retitleLinkTopics } from './conversation.js';
+import { autoTitle, recordHumanInput, retitleLinkTopics, topicsToRetitle } from './conversation.js';
 
 const SLACK = 'https://example.slack.com/archives/C0000000000/p1700000000000000';
 const JIRA = 'https://example.atlassian.net/browse/ABC-123';
@@ -22,6 +22,10 @@ test('links are taken out of a line that also has text', () => {
   assert.equal(autoTitle(`see (${JIRA}) for **context**`), 'see for context');
   assert.equal(autoTitle(`<${PR}|the PR> needs review`), 'the PR needs review');
   assert.equal(autoTitle(`[Fix the login bug](${PR})`), 'Fix the login bug');
+  assert.equal(autoTitle(`[Fix the login bug](${PR} "PR details")`), 'Fix the login bug');
+  assert.equal(autoTitle(`[${PR}](${PR} 'PR details')\nWhy did this fail?`), 'Why did this fail?');
+  assert.equal(autoTitle('[Docs](https://en.wikipedia.org/wiki/Function_(mathematics)) are wrong'), 'Docs are wrong');
+  assert.equal(autoTitle('[](https://example.com/a_(b)_c (title))'), 'Link: example.com');
 });
 
 test('a message of only links is named after where its first link points', () => {
@@ -80,4 +84,32 @@ test('existing link-named topics Hive titled are renamed once; human and agent t
   const before = JSON.stringify(f.metadata.read());
   assert.equal(retitleLinkTopics(f.rt), 0);
   assert.equal(JSON.stringify(f.metadata.read()), before);
+});
+
+test('the queen is shown human topics still named by Hive until each is renamed', async (t) => {
+  const f = await fixture(t);
+  const queen = '11111111-1111-4111-8111-111111111111';
+  const linked = await topic(f, 'cell_a', `${SLACK}\n\nDid I do what I said I was going to do?`);
+  const named = await recordHumanInput(f.rt, { cellId: 'cell_a', text: 'Body', newThread: { title: 'Named by the human' } });
+  const scheduled = await topic(f, 'cell_a', 'Scheduled check', { origin: 'schedule' });
+  const other = await topic(f, 'cell_b', 'Another hive');
+
+  let due = topicsToRetitle(f.metadata.read(), 'cell_a');
+  assert.equal(due.total, 1);
+  assert.deepEqual(due.topics, [{ thread_id: linked, title: 'Did I do what I said I was going to do?', first_message: `${SLACK} Did I do what I said I was going to do?` }]);
+  assert.ok(![named.threadId, scheduled, other].some((id) => due.topics.some((x) => x.thread_id === id)));
+
+  f.metadata.mutate((d) => { d.threads.cell_a[linked].titleBy = queen; });
+  due = topicsToRetitle(f.metadata.read(), 'cell_a');
+  assert.deepEqual(due, { total: 0, topics: [] });
+});
+
+test('the retitle list is bounded, newest first, with excerpts clipped', async (t) => {
+  const f = await fixture(t);
+  const ids = [];
+  for (let i = 0; i < 12; i++) ids.push(await topic(f, 'cell_a', `Topic ${i} ${'x'.repeat(300)}`, { lastAt: 1000 + i }));
+  const due = topicsToRetitle(f.metadata.read(), 'cell_a');
+  assert.equal(due.total, 12);
+  assert.deepEqual(due.topics.map((x) => x.thread_id), ids.slice(2).reverse());
+  assert.ok(due.topics.every((x) => x.first_message.length <= 160));
 });

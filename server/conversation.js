@@ -194,7 +194,7 @@ export function threadIn(threads, id) {
   return t && typeof t === 'object' && t.id === id ? t : null;
 }
 
-const MD_LINK = /\[([^\]]*)\]\(\s*<?(https?:\/\/[^)\s>]+)>?\s*\)/gi;
+const MD_LINK = /\[([^\]]*)\]\(\s*<?(https?:\/\/(?:[^()\s<>]|\([^()\s<>]*\))+)>?(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)/gi;
 const ANGLE_LINK = /<(https?:\/\/[^>\s|]+)(?:\|([^>]*))?>/gi;
 const BARE_URL = /https?:\/\/[^\s<>]+/gi;
 const URL_TAIL = /[)\].,;:!?*_'"`]+$/;
@@ -382,6 +382,26 @@ export function retitleLinkTopics(rt) {
     }
   });
   return changed;
+}
+
+const RETITLE_LIST = 10;
+const RETITLE_ORIGINS = new Set(['new', 'legacy-reply-chain']);
+
+// Topics the human started that still carry the name Hive gave them, newest
+// first, so the queen can name each after its subject once it knows it.
+export function topicsToRetitle(doc, cellId) {
+  const threads = threadRecords(doc, cellId);
+  const firstHuman = new Map();
+  for (const m of doc.conversation?.[cellId] || []) {
+    if (m.author !== 'human' || !m.threadId) continue;
+    const seen = firstHuman.get(m.threadId);
+    if (!seen || (m.n ?? Infinity) < (seen.n ?? Infinity)) firstHuman.set(m.threadId, m);
+  }
+  const due = ownThreads(threads).filter((t) => t.titleBy === 'hive' && RETITLE_ORIGINS.has(t.origin) && firstHuman.has(t.id)).sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
+  return {
+    total: due.length,
+    topics: due.slice(0, RETITLE_LIST).map((t) => ({ thread_id: t.id, title: t.title, first_message: clip(oneLine(firstHuman.get(t.id).text), QUOTE_LIMIT) })),
+  };
 }
 
 function pruneThreads(d, cellId) {
