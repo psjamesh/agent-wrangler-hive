@@ -10,6 +10,7 @@ import { awaitingQueen } from './conversation.js';
 import { OPEN_REVIEW_STATES, beadApprovalStale } from './review-state.js';
 import { savedFollow } from './approval-follow.js';
 import { safeDeliver } from './sessions.js';
+import { syncHandoverLinks } from './handover-links.js';
 import { isCurrent } from './lifetime.js';
 import { HiveError, refuseSnapshot } from './ops.js';
 import { liveClaimant, sleepingReason, reconcileInactiveBindings, startingSession } from './tracking.js';
@@ -494,6 +495,7 @@ export function createWatchdog({ runtime: rt, host, now = Date.now, setTimer = s
     if (!active() || (!usable() && !monitoringProblem(rt))) return;
     if (usable()) reconcileInactiveBindings(rt, host, now());
     if (usable()) syncCloseouts(rt, host, now());
+    if (usable()) await syncHandoverLinks(rt, host, { deliver: boundedDeliver, now }).catch(err => rt.log(`hive: could not relink handed-over PRs: ${err.message}`));
     const index = watchdogIndex(rt, host);
     if (usable()) {
       saveWorkerActivity(rt, host, index.activity);

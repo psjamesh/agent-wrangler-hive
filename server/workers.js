@@ -211,7 +211,7 @@ async function notifyClaimedElsewhereWake(rt, host, launchId, sid, beadId, holde
   });
   const from = availableSessionHref(host, sid);
   const to = availableSessionHref(host, holder);
-  const result = await safeDeliver(host, queen, `[Hive] Refused to resume session ${sid}: bead ${beadId} is claimed by session ${holder}. Core sends alerts for these PRs to ${sid}, which no longer holds the cell: ${fresh.join(', ')}. Move these links to ${holder} (its holder adds them with set_links) and remove them from ${sid}.${from ? ` [Open linked session](${from})` : ''}${to ? ` [Open holder](${to})` : ''}`, rt);
+  const result = await safeDeliver(host, queen, `[Hive] Refused to resume session ${sid}: bead ${beadId} is claimed by session ${holder}. Core sends alerts for these PRs to ${sid}, which no longer holds the cell: ${fresh.join(', ')}. Ask ${holder} to add them to its own session with set_links so it receives the alerts. Hive cannot remove the link from ${sid}; core drops it when the PR merges or closes, and Hive keeps refusing these resumes without repeating this notice.${from ? ` [Open linked session](${from})` : ''}${to ? ` [Open holder](${to})` : ''}`, rt);
   assertCurrent(rt, host);
   rt.metadata.mutate(d => {
     const notices = d.workerLaunches[launchId].claimedElsewhereWakeNotices;
