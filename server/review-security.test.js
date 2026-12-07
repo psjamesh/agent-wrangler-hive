@@ -7,8 +7,10 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { MetadataStore } from './metadata-store.js';
 import { attachmentsInbox, messageDir, attachmentThumbnail, MAX_IMAGE_BYTES } from './attachments.js';
-import { publish, recordHumanInput } from './conversation.js';
+import { publish as rawPublish, recordHumanInput } from './conversation.js';
 import { configHandlers } from './handlers.js';
+import { publishWithTopic, createWithTopic } from '../test/helpers/destinations.mjs';
+const publish = publishWithTopic(rawPublish);
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2nGQAAAAASUVORK5CYII=', 'base64');
 const JPG = Buffer.from([255, 216, 255, 0]);

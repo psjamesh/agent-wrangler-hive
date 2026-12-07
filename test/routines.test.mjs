@@ -278,9 +278,8 @@ test('projection exposes each hive schedules with their topic identity and never
   assert.deepEqual(Object.keys(graph.beads), ['root']);
 });
 
-test('scheduled input keeps landing in its own routine topic when the hive requires destinations', async t => {
+test('scheduled input keeps landing in its own routine topic while posts need a destination', async t => {
   const f = fixture(t);
-  f.rt.metadata.mutate(d => { d.cells[f.cell.id].threadDestinations = 'require'; });
   const { schedule_id } = await f.create();
   await setRoutine(f.rt, f.host, f.actor, { schedule_id, action: 'run-now' });
   const topic = f.rt.metadata.read().routines[schedule_id].threadId;

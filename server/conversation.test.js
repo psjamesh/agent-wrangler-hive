@@ -5,7 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { MetadataStore } from './metadata-store.js';
 import { projectForGraph } from './projection.js';
-import { publish, recordHumanInput, acknowledgeMessage, undoAcknowledge, inboxSlice, inboxRev, inboxPage, threadIndex, threadSummary } from './conversation.js';
+import { publish as rawPublish, recordHumanInput, acknowledgeMessage, undoAcknowledge, inboxSlice, inboxRev, inboxPage, threadIndex, threadSummary } from './conversation.js';
+import { publishWithTopic, createWithTopic } from '../test/helpers/destinations.mjs';
+const publish = publishWithTopic(rawPublish);
 
 async function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hive-inbox-test-'));
@@ -322,7 +324,7 @@ test('deep links resolve retained history and fall back without changing read or
 test('hive_publish returns the relative hash link for its posted message', async (t) => {
   const { publishTool } = await import('../test/helpers/tools.mjs');
   const f = await fixture(t);
-  const response = await publishTool.handler({ host: { ...f.rt.host, stores: { hive: f.rt } }, caller: f.actor.sessionId }, { text: 'Link me' });
+  const response = await publishTool.handler({ host: { ...f.rt.host, stores: { hive: f.rt } }, caller: f.actor.sessionId }, { text: 'Link me', new_topic: { title: 'Link me', reason: 'Test topic.' } });
   assert.equal(response.isError, undefined);
   const result = response.structuredContent;
   assert.deepEqual(JSON.parse(response.content[0].text), result);

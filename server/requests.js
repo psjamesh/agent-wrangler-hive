@@ -13,8 +13,8 @@ import { isSessionId } from './bead-model.js';
 import { HiveError } from './ops.js';
 import { safeDeliver } from './sessions.js';
 import { hiveLink } from '../public/deep-links.js';
-import { appendDrift, noteNewTopic } from './thread-drift.js';
-import { candidateTopics, destinationMode, missingDestination, newTopicArg, originThreadFor, requireSingleDestination, sessionBeadIds } from './destinations.js';
+import { noteNewTopic } from './thread-drift.js';
+import { candidateTopics, refuseMissingDestination, newTopicArg, originThreadFor, refuseDuplicateTopic, requireSingleDestination, sessionBeadIds } from './destinations.js';
 export { needsHuman } from '../public/request-state.js';
 
 export const OPEN_PER_SESSION = 20;
@@ -200,13 +200,10 @@ export async function createRequest(rt, host, id, args) {
     if (access.cell.id !== actor.cell.id) fail('The cell belongs to another hive.');
     bead = access.bead;
   }
-  let destinationWarning = null;
+  if (newTopic) refuseDuplicateTopic(visible, actor.cell.id, newTopic, { beads: rt.snapshots?.graph?.beads, beadIds: [bead?.id, ...sessionBeadIds(rt.metadata.read(), actor.cell.id, id)] });
   if (!threadId && !replyTo && !newTopic) {
     const doc = rt.metadata.read(), beadIds = [bead?.id, ...sessionBeadIds(doc, actor.cell.id, id)].filter(Boolean);
-    const candidates = candidateTopics(visible, actor.cell.id, { beads: rt.snapshots?.graph?.beads, beadIds, originThreadId: originThreadFor(doc, actor.cell.id, beadIds) });
-    const matching = bead ? Object.values(topics).filter(t => t.beadId === bead.id) : [];
-    destinationWarning = missingDestination(destinationMode(actor.cell), candidates, { started: matching.length === 1 ? `Hive used the only topic anchored to ${bead.id} this time.` : 'Hive started a new topic this time.' });
-    if (matching.length === 1) topic = matching[0];
+    refuseMissingDestination(candidateTopics(visible, actor.cell.id, { beads: rt.snapshots?.graph?.beads, beadIds, originThreadId: originThreadFor(doc, actor.cell.id, beadIds) }));
   }
   const at = Date.now(), rid = newId('hreq'), mid = newId('msg'), tid = topic?.id || newId('thr');
   const kept = args.attachments === undefined ? [] : await adoptAttachments(rt, actor.cell.id, mid, args.attachments, { sessionId: actor.sessionId });
@@ -231,9 +228,10 @@ export async function createRequest(rt, host, id, args) {
       queenNotification: { state: 'pending', attempts: [] }, delivery: null,
     };
     rt.metadata.mutate(d => {
+      if (newTopic) refuseDuplicateTopic(audienceConversationDoc(d, actor.cell.id, actor), actor.cell.id, newTopic, { beads: rt.snapshots?.graph?.beads, beadIds: [bead?.id, ...sessionBeadIds(d, actor.cell.id, id)] });
       d.requests[rid] = r;
       d.threads[r.cellId] ||= {};
-      const t = topic ? d.threads[r.cellId][tid] : (d.threads[r.cellId][tid] = { id: tid, cellId: r.cellId, title: newTopic?.title || title, titleBy: id, beadId: r.beadId, createdAt: at, createdBy: id, count: 0, origin: 'request', requestId: rid, ...(newTopic ? { reason: newTopic.reason } : {}) });
+      const t = topic ? d.threads[r.cellId][tid] : (d.threads[r.cellId][tid] = { id: tid, cellId: r.cellId, title: newTopic?.title || title, titleBy: id, beadId: r.beadId, createdAt: at, createdBy: id, count: 0, origin: 'request', requestId: rid, ...(newTopic ? { reason: newTopic.reason } : {}), ...(newTopic?.distinctFrom ? { distinctFrom: newTopic.distinctFrom } : {}) });
       preservePublicSequence(d, r.cellId, t);
       t.hasRequests = true;
       t.count++; t.lastAt = at; t.lastMessageId = mid;
@@ -251,8 +249,7 @@ export async function createRequest(rt, host, id, args) {
         inbox.rev = (Number.isInteger(inbox.rev) ? inbox.rev : 0) + 1;
       }
       (d.conversation[r.cellId] ||= []).push(message);
-      const beside = !topic && noteNewTopic(d, r.cellId, { thread: t, beadId: r.beadId, messageId: mid, sessionId: id, explicit: Boolean(newTopic) });
-      if (destinationWarning && !beside) appendDrift(d, r.cellId, { kind: 'missing_destination', thread_id: tid, message_id: mid, bead_id: r.beadId || null, session_id: id, started: !topic });
+      if (!topic) noteNewTopic(d, r.cellId, { thread: t, beadId: r.beadId, messageId: mid, sessionId: id, explicit: Boolean(newTopic) });
       prune(d);
       removed = pruneConversation(d, r.cellId);
     });
@@ -265,7 +262,7 @@ export async function createRequest(rt, host, id, args) {
   ready(rt);
   if (r.audience === 'queen') await notifyQueen(rt, host, rid);
   await reconcileRequestSubjects(rt, host);
-  return { ...present(rt.metadata.read().requests?.[rid] || r), ...(destinationWarning ? { destination_warning: destinationWarning } : {}) };
+  return present(rt.metadata.read().requests?.[rid] || r);
 }
 async function send(rt, host, id, field, target, body) {
   if (!deliveries.has(runtimeKey(rt))) deliveries.set(runtimeKey(rt), new Set());

@@ -5,7 +5,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { MetadataStore } from '../server/metadata-store.js';
-import { publish, threadList, threadRelations, threadIndex } from '../server/conversation.js';
+import { publish as rawPublish, threadList, threadRelations, threadIndex } from '../server/conversation.js';
+import { publishWithTopic, createWithTopic } from './helpers/destinations.mjs';
+const publish = publishWithTopic(rawPublish);
 
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hive-publish-mentions-'));

@@ -10,6 +10,8 @@ import { attachmentsInbox, messageDir, readAttachment, MAX_IMAGE_BYTES, cleanupO
 import { cellContextConversation, humanConversationDoc } from '../server/conversation.js';
 import { resolveCaller } from '../server/access.js';
 import { configHandlers } from '../server/handlers.js';
+import { createWithTopic, publishWithTopic } from './helpers/destinations.mjs';
+const createRequest = createWithTopic((...a) => requests.createRequest(...a));
 
 const queen = '11111111-1111-4111-8111-111111111111';
 const worker = '22222222-2222-4222-8222-222222222222';
@@ -24,7 +26,8 @@ function fixture(t) {
   const rt = { paths: { attachmentDir: dir, root: dir }, metadata, pendingParticipants: new Map(), changed() {}, snapshots: { graph: { beads: {} }, current: { error: 'Beads unavailable' } } };
   const host = { schema, stores: { hive: rt }, sessions: { get: id => members.get(id) }, tasks: { forSession: id => ({ taskId: members.get(id)?.taskId }) }, deliver: async (id, text) => { sent.push({ id, text }); return { mode: 'live' }; } };
   rt.host = host;
-  return { rt, host, members, sent, create: (caller = worker, args = {}) => requests.createRequest(rt, host, caller, { title: 'Approve API?', body: 'Preserve the old API?', ...args }) };
+  return { rt, host, members, sent, create: (caller = worker, args = {}) => createRequest(rt, host, caller, { title: 'Approve API?', body: 'Preserve the old API?', ...args }),
+    createRaw: (caller = worker, args = {}) => requests.createRequest(rt, host, caller, { title: 'Approve API?', body: 'Preserve the old API?', ...args }) };
 }
 const rev = r => ({ revision: r.revision, route_revision: r.routeRevision });
 
@@ -163,7 +166,7 @@ test('native tools enforce caller identity and expose own recovery after leaving
   const refused = await ask.handler({ host: f.host, caller: other }, { title: 'Question', body: 'Details', cell_id: 'cell' });
   assert.equal(refused.isError, true);
   assert.match(refused.content[0].text, /request_human_input/);
-  const response = await ask.handler({ host: f.host, caller: worker }, { title: 'Question', body: 'Details' });
+  const response = await ask.handler({ host: f.host, caller: worker }, { title: 'Question', body: 'Details', new_topic: { title: 'Question', reason: 'Test topic.' } });
   assert.equal(response.structuredContent.requesterSessionId, worker);
   assert.equal(hideTool({ host: f.host, caller: worker, tool: 'request_human_input' }), true);
   assert.equal(hideTool({ host: f.host, caller: other, tool: 'request_human_input' }), false);
@@ -332,7 +335,8 @@ async function privacyFixture(t) {
   f.host.tasks.get = () => ({ name: 'Fixture' });
   f.host.sessions.forTask = () => [...f.members.values()];
   f.actor = { sessionId: queen, role: 'queen', cell: f.rt.metadata.cell('cell') };
-  f.conv = await import('../server/conversation.js');
+  const conv = await import('../server/conversation.js');
+  f.conv = { ...conv, publish: publishWithTopic(conv.publish), rawPublish: conv.publish };
   const { projectForGraph } = await import('../server/projection.js');
   f.projection = () => projectForGraph({ runtime: f.rt, snapshot: { graph: { beads: {}, edges: [] } } });
   return f;
@@ -679,7 +683,7 @@ test('native request tools reject unknown fields including nested option fields'
     assert.match(out.content[0].text, /surprise/);
   }
   assert.equal(requests.listMine(f.rt, f.host, worker).length, 0);
-  const created = await ask.handler({ host: f.host, caller: worker }, { title: 'Q', body: 'B', options: choices });
+  const created = await ask.handler({ host: f.host, caller: worker }, { title: 'Q', body: 'B', options: choices, new_topic: { title: 'Q', reason: 'Test topic.' } });
   assert.notEqual(created.isError, true);
   const r = created.structuredContent;
   assert.deepEqual(r.options, choices);
@@ -834,11 +838,11 @@ test('published session references are stored separately from author identity an
   const f = fixture(t);
   const { publish } = await import('../server/conversation.js');
   const actor = { sessionId: queen, cell: f.rt.metadata.cell('cell'), role: 'queen' };
-  const out = await publish(f.rt, actor, { text: 'Approve the command in this session.', session_id: worker, session_label: 'Build session' }, f.host);
+  const out = await publish(f.rt, actor, { text: 'Approve the command in this session.', session_id: worker, session_label: 'Build session', new_topic: { title: 'Command approval', reason: 'Test topic.' } }, f.host);
   const m = f.rt.metadata.read().conversation.cell.find(m => m.id === out.message_id);
   assert.equal(m.sessionId, queen);
   assert.deepEqual(m.sessionLink, { sessionId: worker, label: 'Build session' });
-  await assert.rejects(publish(f.rt, actor, { text: 'Unknown target', session_id: '44444444-4444-4444-8444-444444444444' }, f.host), /session.*board|Unknown session/i);
+  await assert.rejects(publish(f.rt, actor, { text: 'Unknown target', session_id: '44444444-4444-4444-8444-444444444444', new_topic: { title: 'Unknown target', reason: 'Test topic.' } }, f.host), /session.*board|Unknown session/i);
   assert.equal(f.sent.length, 0);
 });
 
@@ -907,23 +911,6 @@ test('thread-only request takes the topic bead while an explicit bead keeps its 
   assert.equal(other.threadId, h.threadId);
   assert.equal(other.beadId, 'hive-other');
   assert.equal(f.rt.metadata.read().threads.cell[h.threadId].beadId, 'hive-work');
-});
-
-test('bead-only request reuses its sole visible topic in the cell', async t => {
-  const f = await routingFixture(t);
-  const h = await f.conv.recordHumanInput(f.rt, { cellId: 'cell', text: 'Scope question', beadId: 'hive-work' });
-  await f.conv.recordHumanInput(f.rt, { cellId: 'cell', text: 'Other work', beadId: 'hive-other' });
-  const r = await f.create(queen, { bead_id: 'hive-work' });
-  assert.equal(r.threadId, h.threadId);
-  assert.equal(Object.keys(f.rt.metadata.read().threads.cell).length, 2);
-});
-
-for (const count of [0, 2]) test(`bead-only request starts a new topic when ${count} match`, async t => {
-  const f = await routingFixture(t), topics = [];
-  for (let i = 0; i < count; i++) topics.push((await f.conv.recordHumanInput(f.rt, { cellId: 'cell', text: `Question ${i}`, beadId: 'hive-work' })).threadId);
-  const r = await f.create(queen, { bead_id: 'hive-work' });
-  assert.equal(topics.includes(r.threadId), false);
-  assert.equal(Object.keys(f.rt.metadata.read().threads.cell).length, count + 1);
 });
 
 test('dedupe reply_to cannot move an existing request to another topic', async t => {
@@ -1075,7 +1062,7 @@ test('session inboxes isolate identical names for requests and queen publishing'
   fs.writeFileSync(path.join(queenContext.attachments_inbox, 'screen.png'), queenBytes);
   const r = await f.create(worker, { attachments: [{ file: 'screen.png' }] });
   const { publish } = await import('../server/conversation.js');
-  const q = await publish(f.rt, resolveCaller(f.rt, f.host, queen, 'cell'), { text: 'Queen image', attachments: [{ file: 'screen.png' }] });
+  const q = await publish(f.rt, resolveCaller(f.rt, f.host, queen, 'cell'), { text: 'Queen image', attachments: [{ file: 'screen.png' }], new_topic: { title: 'Queen image', reason: 'Test topic.' } });
   assert.deepEqual((await readAttachment(f.rt, 'cell', r.messageId, 'screen.png')).bytes, PNG);
   assert.deepEqual((await readAttachment(f.rt, 'cell', q.message_id, 'screen.png')).bytes, queenBytes);
 });
@@ -1090,7 +1077,7 @@ test('requests cannot adopt another session or legacy shared inbox files', async
     await assert.rejects(f.create(worker, { attachments: [{ file }] }), /could not read|bare/);
   }
   const { publish } = await import('../server/conversation.js');
-  await assert.rejects(publish(f.rt, resolveCaller(f.rt, f.host, queen, 'cell'), { text: 'Another session image', attachments: [{ file: 'screen.png' }] }), /could not read/);
+  await assert.rejects(publish(f.rt, resolveCaller(f.rt, f.host, queen, 'cell'), { text: 'Another session image', attachments: [{ file: 'screen.png' }], new_topic: { title: 'Another session image', reason: 'Test topic.' } }), /could not read/);
   assert.equal(fs.existsSync(path.join(shared, 'legacy.png')), true);
   assert.equal(fs.existsSync(path.join(queenInbox, 'queen.png')), true);
   assert.deepEqual(Object.keys(f.rt.metadata.read().requests), []);
@@ -1202,7 +1189,7 @@ test('subject change delivery failures persist and a successor queen receives th
 test('native request tools accept optional pins and document observation reports', async t => {
   const f = fixture(t), { workTools } = await import('./helpers/tools.mjs');
   const ask = workTools.find(x => x.name === 'hive_request_input');
-  const result = await ask.handler({ host: f.host, caller: queen }, { title: 'Review design', body: 'Approve this revision?', kind: 'approval', subject_pin: docPin });
+  const result = await ask.handler({ host: f.host, caller: queen }, { title: 'Review design', body: 'Approve this revision?', kind: 'approval', subject_pin: docPin, new_topic: { title: 'Review design', reason: 'Test topic.' } });
   assert.equal(result.isError, undefined);
   assert.deepEqual(result.structuredContent.subjectPin, docPin);
   const report = workTools.find(x => x.name === 'hive_observe_request_subject');
@@ -1556,23 +1543,19 @@ async function destinationFixture(t) {
   f.rt.snapshots.graph.beads['hive-cluster'] = { id: 'hive-cluster', parentId: 'hive-root', title: 'Compaction labels', status: 'open', kind: 'workstream' };
   f.rt.snapshots.graph.beads['hive-child'] = { id: 'hive-child', parentId: 'hive-cluster', title: 'Capture screenshots', status: 'open', ownerSessionId: worker };
   f.rt.metadata.mutate(d => { d.bindings.cell = [{ active: true, sessionId: worker, beadId: 'hive-child', role: 'worker' }]; });
-  f.publish = (sessionId, args) => f.conv.publish(f.rt, { sessionId, role: sessionId === queen ? 'queen' : 'worker', cell: f.rt.metadata.cell('cell') }, args, f.host);
-  f.require = () => f.rt.metadata.mutate(d => { d.cells.cell.threadDestinations = 'require'; });
+  f.publish = (sessionId, args) => f.conv.rawPublish(f.rt, { sessionId, role: sessionId === queen ? 'queen' : 'worker', cell: f.rt.metadata.cell('cell') }, args, f.host);
+  f.legacyWarn = () => f.rt.metadata.mutate(d => { d.cells.cell.threadDestinations = 'warn'; });
   f.topics = () => Object.keys(f.rt.metadata.read().threads.cell || {}).sort();
   f.humanThread = threadId => f.conv.threadHistory(f.rt, { cellId: 'cell', threadId }).messages;
   return f;
 }
 
-test('publish without a destination warns with candidates, and refuses once the hive requires destinations', async t => {
+test('publish without a destination is refused with candidates in every hive, ignoring a stored warn setting', async t => {
   const f = await destinationFixture(t);
   const h = await f.conv.recordHumanInput(f.rt, { cellId: 'cell', text: 'How are the labels going?', beadId: 'hive-cluster' });
-  const warned = await f.publish(queen, { text: 'Labels are in progress.' });
-  assert.notEqual(warned.thread_id, h.threadId);
-  assert.match(warned.destination_warning, /No destination given/);
-  assert.ok(warned.destination_warning.includes(h.threadId) && warned.destination_warning.includes(`awaiting answer: ${h.id}`));
-  f.require();
+  f.legacyWarn();
   const before = f.topics(), version = f.rt.metadata.version;
-  await assert.rejects(f.publish(queen, { text: 'Another update.' }), err => /No destination given/.test(err.message) && err.message.includes(h.threadId));
+  await assert.rejects(f.publish(queen, { text: 'Another update.' }), err => /No destination given/.test(err.message) && err.message.includes(h.threadId) && err.message.includes(`awaiting answer: ${h.id}`));
   await assert.rejects(f.publish(queen, { text: 'Named only.', thread_title: 'Legacy title' }), /No destination given/);
   await assert.rejects(f.publish(queen, { text: 'Both.', thread_id: h.threadId, new_topic: { title: 'X', reason: 'Y' } }), /cannot be combined/);
   await assert.rejects(f.publish(queen, { text: 'No reason.', new_topic: { title: 'X' } }), /reason/);
@@ -1581,11 +1564,11 @@ test('publish without a destination warns with candidates, and refuses once the 
   const continued = await f.publish(queen, { text: 'Screenshots attached soon.', thread_id: h.threadId });
   assert.equal(continued.thread_id, h.threadId);
   assert.equal(continued.destination_warning, undefined);
+  assert.equal(f.rt.metadata.read().threadDrift?.cell?.some(e => e.kind === 'missing_destination') || false, false);
 });
 
 test('an explicit new topic works with unrelated human input pending and records its reason', async t => {
   const f = await destinationFixture(t);
-  f.require();
   const h = await f.conv.recordHumanInput(f.rt, { cellId: 'cell', text: 'Unrelated question', beadId: 'hive-other' });
   const out = await f.publish(queen, { text: 'Keychain fix is merged.', new_topic: { title: 'Keychain fix', reason: 'Independent subject with no existing topic.' } });
   assert.equal(out.destination_warning, undefined);
@@ -1596,24 +1579,90 @@ test('an explicit new topic works with unrelated human input pending and records
   assert.equal(f.conv.awaitingQueen(f.rt.metadata.read().conversation.cell.find(m => m.id === h.id)), true);
 });
 
-test('requests without a destination warn in phase 1, refuse when required, and never pick the latest of several topics', async t => {
+test('requests without a destination are refused with candidates and never pick a topic, even the only one for the cell', async t => {
   const f = await destinationFixture(t);
+  const only = await f.conv.recordHumanInput(f.rt, { cellId: 'cell', text: 'Only topic about other', beadId: 'hive-other' });
+  await assert.rejects(f.createRaw(queen, { bead_id: 'hive-other' }), err => /No destination given/.test(err.message) && err.message.includes(only.threadId));
   const first = await f.conv.recordHumanInput(f.rt, { cellId: 'cell', text: 'First about work', beadId: 'hive-work' });
   const latest = await f.conv.recordHumanInput(f.rt, { cellId: 'cell', text: 'Latest about work', beadId: 'hive-work' });
-  const warned = await f.create(queen, { bead_id: 'hive-work' });
-  assert.ok(![first.threadId, latest.threadId].includes(warned.threadId));
-  assert.match(warned.destination_warning, /No destination given/);
-  assert.ok(warned.destination_warning.includes(first.threadId) && warned.destination_warning.includes(latest.threadId));
-  f.require();
+  f.legacyWarn();
   const before = f.topics(), count = Object.keys(f.rt.metadata.read().requests).length;
-  await assert.rejects(f.create(worker, { bead_id: 'hive-work' }), /No destination given/);
-  await assert.rejects(f.create(worker, {}), /No destination given/);
+  await assert.rejects(f.createRaw(queen, { bead_id: 'hive-work' }), err => /No destination given/.test(err.message) && err.message.includes(first.threadId) && err.message.includes(latest.threadId));
+  await assert.rejects(f.createRaw(worker, { bead_id: 'hive-work' }), /No destination given/);
+  await assert.rejects(f.createRaw(worker, {}), /No destination given/);
   assert.deepEqual(f.topics(), before);
   assert.equal(Object.keys(f.rt.metadata.read().requests).length, count);
   const fresh = await f.create(worker, { bead_id: 'hive-work', new_topic: { title: 'Force-push approval', reason: 'Separate maintenance decision.' } });
   assert.ok(!before.includes(fresh.threadId));
   assert.equal(f.rt.metadata.read().threads.cell[fresh.threadId].reason, 'Separate maintenance decision.');
   assert.equal(fresh.destination_warning, undefined);
+});
+
+test('a new topic that closely matches an open topic for the same cluster is refused, naming it', async t => {
+  const f = await destinationFixture(t);
+  const first = await f.publish(queen, { bead_id: 'hive-cluster', text: 'Starting.', new_topic: { title: 'Duplicate topics keep appearing in the hive', reason: 'First report.' } });
+  const before = f.topics(), version = f.rt.metadata.version;
+  const refused = err => err.code === 'duplicate-topic' && err.message.includes(first.thread_id) && err.message.includes('"Duplicate topics keep appearing in the hive"') && /thread_id/.test(err.message) && /distinct_from/.test(err.message);
+  await assert.rejects(f.publish(worker, { bead_id: 'hive-child', text: 'Same again.', new_topic: { title: 'Duplicate topic keeps appearing in hive', reason: 'Thought it was new.' } }), refused);
+  await assert.rejects(f.publish(worker, { text: 'No bead given.', new_topic: { title: 'Hive keeps appearing duplicate topics', reason: 'From my bound cell.' } }), refused);
+  await assert.rejects(f.create(worker, { bead_id: 'hive-child', new_topic: { title: 'Duplicate topics appearing in the hive', reason: 'Asking.' } }), refused);
+  assert.deepEqual(f.topics(), before);
+  assert.equal(f.rt.metadata.version, version);
+});
+
+test('a dissimilar new topic, or one outside the cell family, is accepted', async t => {
+  const f = await destinationFixture(t);
+  await f.publish(queen, { bead_id: 'hive-cluster', text: 'Starting.', new_topic: { title: 'Duplicate topics keep appearing in the hive', reason: 'First report.' } });
+  const other = await f.publish(worker, { bead_id: 'hive-child', text: 'Separate.', new_topic: { title: 'Screenshot capture fails on retina displays', reason: 'Different bug.' } });
+  assert.ok(other.thread_id);
+  const elsewhere = await f.publish(queen, { bead_id: 'hive-work', text: 'Separate cell.', new_topic: { title: 'Work notes', reason: 'Own subject.' } });
+  const unrelated = await f.publish(queen, { bead_id: 'hive-other', text: 'Not in that family.', new_topic: { title: 'Work notes again', reason: 'Other cell, other subject.' } });
+  assert.notEqual(unrelated.thread_id, elsewhere.thread_id);
+  f.rt.snapshots.graph.beads['hive-child'].status = 'closed';
+  const closedAnchor = await f.publish(worker, { bead_id: 'hive-child', text: 'Revisited.', new_topic: { title: 'Screenshot capture fails on retina display', reason: 'Old topic is done.' } });
+  assert.ok(closedAnchor.thread_id);
+});
+
+test('new_topic.distinct_from overrides a near-duplicate only when it names every match', async t => {
+  const f = await destinationFixture(t);
+  const a = await f.publish(queen, { bead_id: 'hive-cluster', text: 'One.', new_topic: { title: 'Release checklist for labels', reason: 'First.' } });
+  const b = await f.publish(queen, { bead_id: 'hive-cluster', text: 'Two.', new_topic: { title: 'Labels release checklist review', reason: 'Separate review step.', distinct_from: a.thread_id } });
+  assert.deepEqual(f.rt.metadata.read().threads.cell[b.thread_id].distinctFrom, [a.thread_id]);
+  const title = 'Release checklist labels review';
+  await assert.rejects(f.publish(worker, { bead_id: 'hive-child', text: 'x', new_topic: { title, reason: 'Partial.', distinct_from: a.thread_id } }), err => err.code === 'duplicate-topic' && err.message.includes(b.thread_id));
+  await assert.rejects(f.publish(worker, { bead_id: 'hive-child', text: 'x', new_topic: { title, reason: 'Bad id.', distinct_from: 'thr_000000000000' } }), /unknown topics/);
+  await assert.rejects(f.publish(worker, { bead_id: 'hive-child', text: 'x', new_topic: { title, reason: 'Bad form.', distinct_from: 'not-a-topic' } }), /distinct_from must be a topic id/);
+  const ok = await f.create(worker, { bead_id: 'hive-child', new_topic: { title, reason: 'Covers the retina-only checklist.', distinct_from: [a.thread_id, b.thread_id] } });
+  assert.deepEqual(f.rt.metadata.read().threads.cell[ok.threadId].distinctFrom, [a.thread_id, b.thread_id]);
+});
+
+test('with more than eight matches, naming the eight listed overrides the refusal', async t => {
+  const f = await destinationFixture(t);
+  const ids = [];
+  for (let i = 0; i < 9; i++) {
+    const out = await f.publish(queen, { bead_id: 'hive-cluster', text: `Post ${i}.`, new_topic: { title: 'Label release checklist', reason: `Copy ${i}.`, ...(ids.length ? { distinct_from: ids.slice(0, 8) } : {}) } });
+    ids.push(out.thread_id);
+  }
+  let listed;
+  await assert.rejects(f.publish(worker, { bead_id: 'hive-child', text: 'x', new_topic: { title: 'Label release checklist', reason: 'Tenth.' } }), err => {
+    listed = ids.filter(id => err.message.includes(id));
+    return err.code === 'duplicate-topic';
+  });
+  assert.equal(listed.length, 8);
+  await assert.rejects(f.publish(worker, { bead_id: 'hive-child', text: 'x', new_topic: { title: 'Label release checklist', reason: 'Tenth.', distinct_from: listed.slice(0, 7) } }), /duplicate|looks like/);
+  const ok = await f.publish(worker, { bead_id: 'hive-child', text: 'x', new_topic: { title: 'Label release checklist', reason: 'Tenth, distinct.', distinct_from: listed } });
+  assert.ok(!ids.includes(ok.thread_id));
+});
+
+test('concurrent near-duplicate new topics create only one topic', async t => {
+  const f = await destinationFixture(t);
+  const args = { bead_id: 'hive-child', title: 'Label release checklist', body: 'Checklist details', attachments: [], new_topic: { title: 'Label release checklist', reason: 'Independent report' } };
+  const before = f.topics().length;
+  const results = await Promise.allSettled([f.create(worker, args), f.create(worker, args), f.publish(worker, { bead_id: 'hive-child', text: 'x', new_topic: args.new_topic })]);
+  assert.equal(results.filter(r => r.status === 'fulfilled').length, 1);
+  assert.ok(results.filter(r => r.status === 'rejected').every(r => r.reason.code === 'duplicate-topic'));
+  assert.equal(f.topics().length, before + 1);
+  assert.equal(Object.keys(f.rt.metadata.read().requests).length, results[0].status === 'fulfilled' || results[1].status === 'fulfilled' ? 1 : 0);
 });
 
 test('cross-topic answers are refused while several answers within the destination topic settle together', async t => {
@@ -1640,17 +1689,15 @@ test('cross-topic answers are refused while several answers within the destinati
 
 const drift = f => f.rt.metadata.read().threadDrift?.cell || [];
 
-test('a post or request without a destination leaves a private drift note; a named destination does not', async t => {
+test('a refused post or request without a destination leaves no drift note and no write', async t => {
   const f = await destinationFixture(t);
   const h = await f.conv.recordHumanInput(f.rt, { cellId: 'cell', text: 'Status?', beadId: 'hive-other' });
-  const posted = await f.publish(queen, { text: 'Labels are in progress.' });
-  const asked = await f.create(worker, { bead_id: 'hive-work' });
+  const version = f.rt.metadata.version;
+  await assert.rejects(f.publish(queen, { text: 'Labels are in progress.' }), /No destination given/);
+  await assert.rejects(f.createRaw(worker, { bead_id: 'hive-work' }), /No destination given/);
+  assert.equal(f.rt.metadata.version, version);
   await f.publish(queen, { text: 'Continuing.', thread_id: h.threadId });
-  assert.deepEqual(drift(f).map(e => [e.kind, e.message_id, e.thread_id, e.started]), [
-    ['missing_destination', posted.message_id, posted.thread_id, true],
-    ['missing_destination', asked.messageId, asked.threadId, true],
-  ]);
-  assert.doesNotMatch(JSON.stringify(drift(f)), /Labels are in progress|Approve API/);
+  assert.deepEqual(drift(f), []);
 });
 
 test('a new topic beside an unanswered message about the same cell is noted; related or unrelated cells are not', async t => {
@@ -1660,10 +1707,10 @@ test('a new topic beside an unanswered message about the same cell is noted; rel
   await f.create(worker, { bead_id: 'hive-other', new_topic: { title: 'Other', reason: 'Separate.' } });
   assert.deepEqual(drift(f), []);
   const child = await f.conv.recordHumanInput(f.rt, { cellId: 'cell', text: 'Can I see screenshots?', beadId: 'hive-child' });
-  const r = await f.publish(worker, { text: 'Which style?', bead_id: 'hive-child' });
+  const r = await f.publish(worker, { text: 'Which style?', bead_id: 'hive-child', new_topic: { title: 'Which style', reason: 'Style choice.' } });
   const posted = await f.publish(queen, { text: 'Screenshot update.', bead_id: 'hive-child', new_topic: { title: 'Screens', reason: 'Own subject.' } });
   assert.deepEqual(drift(f).map(e => [e.kind, e.thread_id, e.explicit, e.pending.map(p => p.message_id)]), [
-    ['topic_beside_unanswered', r.thread_id, false, [child.id]],
+    ['topic_beside_unanswered', r.thread_id, true, [child.id]],
     ['topic_beside_unanswered', posted.thread_id, true, [child.id]],
   ]);
   assert.ok(!drift(f).some(e => e.pending.some(p => p.message_id === cluster.id)));
@@ -1778,9 +1825,7 @@ test('a cell records its originating topic, lists it first for its worker and sh
   const ctx = await f.conv.cellContextConversation(f.rt, f.host, workerActor, { bead_id: 'hive-child' });
   assert.equal(ctx.origin_topic.thread_id, origin.threadId);
   assert.ok(ctx.threads.some(t => t.thread_id === origin.threadId));
-  const warned = await f.create(worker, { bead_id: 'hive-child' });
-  assert.match(warned.destination_warning, new RegExp(`Candidate topics: ${origin.threadId} "[^"]*" \\(anchor hive-cluster\\) \\[origin of this work\\]`));
-  assert.notEqual(warned.threadId, origin.threadId, 'the origin is listed, never used implicitly');
+  await assert.rejects(f.createRaw(worker, { bead_id: 'hive-child' }), new RegExp(`Candidate topics: ${origin.threadId} "[^"]*" \\(anchor hive-cluster\\) \\[origin of this work\\]`));
   f.conv.setOriginTopic(f.rt, { ...workerActor }, 'hive-child', '');
   assert.equal(f.conv.originTopic(f.rt.metadata.read(), 'cell', 'hive-child'), null);
   const { workTools } = await import('../server/tools.js');

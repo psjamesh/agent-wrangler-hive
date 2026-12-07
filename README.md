@@ -80,6 +80,12 @@ The setting applies to Codex queens, workers and reviewers at launch, resume and
 
 An explicit hive choice takes precedence over `codex_approval` on `hive_spawn_worker` (or its review alias), as core gives extension policy answers precedence over stored launch settings. With **Use my Codex config**, an explicit `codex_approval` controls that launch and is stored by core for resume and fork; omitting it leaves core/user defaults untouched. Returning to **Use my Codex config** restores that stored policy, including an approval choice saved by an earlier launch. The hook answers the whole policy rather than merging with core's stored sandbox choice: **Ask me** and **Never ask** use core's default workspace-write sandbox, and **Approve for me** implies workspace-write. Agent Wrangler's host API requirement `^2.0.0` supports both the policy hook and per-launch approval option.
 
+### Topic destinations
+
+Every `hive_publish` and `hive_request_input` names where it goes: `reply_to`, `thread_id` or `new_topic {title, reason}`. Hive refuses a post or request without one and lists candidate topics; it never picks a topic for the caller.
+
+Hive also refuses a `new_topic` whose title closely matches an open topic, and names the match by `thread_id` and title so the agent continues it with `thread_id`. Only topics the caller can see are compared, and only those anchored to the post's cell (or the caller's bound cells), its ancestors, any cell in the same cluster, or no cell. A topic counts as open while its anchor cell is not closed. Titles match when their content words (hyphens split words, common words dropped, plural *s* trimmed) are the same, or when they share at least two words and their Jaccard similarity is at least 0.65. For a genuinely different subject, retry with `new_topic.distinct_from` set to every `thread_id` the refusal listed (it lists at most eight, best first) and a `reason` that says how it differs.
+
 ## Data and evaluation
 
 Data lives under `<AW_DATA_DIR>/hive/`; `AW_DATA_DIR` defaults to `~/.agent-wrangler`.
