@@ -2972,3 +2972,34 @@ test('a pure rebase whose receipt cannot be recorded reopens review instead of c
   assert.equal(record().commit, NEW_HEAD);
   assert.match(record().follow.reason, /could not record the carry receipt/);
 });
+
+test('a re-review interrupted by a restart is resumed once, not abandoned', async () => {
+  const { f, out, record } = await approvedThenMoved();
+  const { followKey } = await import('../server/approval-follow.js');
+  f.rt.metadata.mutate(d => { d.reviews[out.review_id].follow = { key: followKey(d.reviews[out.review_id], NEW_HEAD), state: 'reopening', reason: 'git range-diff shows changed commits.', owner: 'previous-process', at: Date.now() }; });
+  const follow = f.follow();
+  await follow.run();
+  await follow.run();
+  assert.equal(f.compared.length, 0, 'the decision already made is not recomputed');
+  assert.equal(record().state, 'in_review');
+  assert.equal(record().commit, NEW_HEAD);
+  assert.equal(record().follow.state, 'reopened');
+  assert.equal(f.sent.filter(m => m.sid === out.session_id).length, 1);
+});
+
+test('carry keeps evidence the builder writes while the receipt is being recorded', async () => {
+  const { f, record } = await approvedThenMoved();
+  const show = f.rt.beads.show;
+  let concurrent = null;
+  f.rt.beads.show = async id => {
+    const snapshot = await show(id);
+    if (id === 'a' && !concurrent) concurrent = updateBead(f.rt, f.worker('builder'), { bead_id: 'a', add_evidence: [{ kind: 'note', label: 'Concurrent builder evidence' }] });
+    return snapshot;
+  };
+  await f.follow().run();
+  await concurrent;
+  const labels = f.live.a.metadata.hive_evidence.map(e => e.label);
+  assert.ok(labels.includes('Concurrent builder evidence'));
+  assert.ok(labels.some(label => /pure rebase carried forward/.test(label)));
+  assert.equal(record().commit, NEW_HEAD);
+});

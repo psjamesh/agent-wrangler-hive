@@ -86,7 +86,7 @@ async function carry(rt, host, item, from, result) {
     const round = (review.round || 1) + 1;
     const summary = `Pure rebase of ${item.pr.url} onto ${result.baseRef}: approval of ${short(from)} carried forward to ${short(to)}. git range-diff paired ${result.commits} commit${result.commits === 1 ? '' : 's'}, all identical.`;
     const receipt = { label: `Review ${review.id} round ${round}: approved (pure rebase carried forward)`, kind: 'review', url: item.pr.url, detail: `${summary}\nOld head ${from}\nNew head ${to}\nBase ${result.baseRef} at ${result.baseSha}\n\n${result.output}`.slice(0, 2000), by: ACTOR, at: new Date().toISOString() };
-    await journaled(rt, { kind: 'review-carry', cellId: item.cell.id, actor: ACTOR, summary: `Carry approval of ${item.bead.id} across a pure rebase`, beadIds: [item.bead.id], intent: { reviewId: review.id, from, to, round } }, async (opId, phase) => {
+    await withLock(`bead:${item.bead.id}`, () => journaled(rt, { kind: 'review-carry', cellId: item.cell.id, actor: ACTOR, summary: `Carry approval of ${item.bead.id} across a pure rebase`, beadIds: [item.bead.id], intent: { reviewId: review.id, from, to, round } }, async (opId, phase) => {
       const fresh = await rt.beads.show(item.bead.id);
       if (!fresh || fresh.status === 'closed') throw new HiveError('Reviewed work is missing or closed.', 'conflict');
       const evidence = [...normalizeIssue(fresh).evidence, receipt];
@@ -107,7 +107,7 @@ async function carry(rt, host, item, from, result) {
         });
       });
       return { journal: { reviewId: review.id, commit: to } };
-    });
+    }));
     await rt.snapshots?.refresh?.(); rt.changed?.();
     return summary;
   });
@@ -115,7 +115,7 @@ async function carry(rt, host, item, from, result) {
 
 async function reopen(rt, host, item, reason) {
   if (!current(rt, item)) return setFollow(rt, item.review.id, item.key, { state: 'superseded' });
-  if (!setFollow(rt, item.review.id, item.key, { state: 'reopening', reason })) return;
+  if (!setFollow(rt, item.review.id, item.key, { state: 'reopening', reason, owner: rt.metadata.epoch })) return;
   const actor = actorFor(rt, host, item);
   const review = rt.metadata.read().reviews[item.review.id];
   try {
@@ -143,7 +143,7 @@ async function follow(rt, host, item, compare) {
     if (err?.code === 'moved') return setFollow(rt, item.review.id, item.key, { state: 'superseded', error: err.message });
     return reopen(rt, host, item, `Hive could not compare them (${String(err?.message || err).replace(/\s+/g, ' ').slice(0, 300)}), so it counts as a content change.`);
   }
-  if (!result.pure) return reopen(rt, host, item, `git range-diff against ${result.baseRef} shows changed, added or removed commits.`);
+  if (!result.pure) return reopen(rt, host, item, result.merges ? `${result.output}` : `git range-diff against ${result.baseRef} shows changed, added or removed commits.`);
   let summary;
   try { summary = await carry(rt, host, item, from, result); }
   catch (err) {
@@ -175,9 +175,10 @@ export function createApprovalFollow({ runtime: rt, host, compare = compareRebas
     }
     for (const item of staleApprovals(rt)) {
       const saved = savedFollow(item.review, item.pr.head);
-      if (inflight.has(item.key) || (saved && (saved.state !== 'checking' || saved.owner === rt.metadata.epoch))) continue;
-      if (!setFollow(rt, item.review.id, item.key, { state: 'checking', prUrl: item.pr.url, to: item.pr.head, owner: rt.metadata.epoch })) continue;
-      inflight.set(item.key, follow(rt, host, item, compare)
+      if (inflight.has(item.key) || (saved && (!['checking', 'reopening'].includes(saved.state) || saved.owner === rt.metadata.epoch))) continue;
+      const resume = saved?.state === 'reopening';
+      if (!setFollow(rt, item.review.id, item.key, resume ? { state: 'checking', owner: rt.metadata.epoch } : { state: 'checking', prUrl: item.pr.url, to: item.pr.head, owner: rt.metadata.epoch })) continue;
+      inflight.set(item.key, (resume ? reopen(rt, host, item, saved.reason || 'an interrupted re-review is being resumed.') : follow(rt, host, item, compare))
         .catch(err => rt.log?.(`hive: approval follow-up for ${item.bead.id} failed: ${err.message}`))
         .finally(() => inflight.delete(item.key)));
     }

@@ -73,6 +73,35 @@ test('an added commit after the rebase is a content change', async t => {
   assert.equal(result.pure, false);
 });
 
+test('a merge carrying unreviewed content is never a pure rebase', async t => {
+  const r = repo(t);
+  r.write('b.txt', 'base\nupstream\n'); r.commit('Upstream');
+  r.git('checkout', '-q', '-b', 'merged', r.oldHead);
+  r.git('merge', '-q', '--no-ff', '--no-commit', 'main');
+  r.write('sneaky.txt', 'unreviewed\n');
+  r.git('add', 'sneaky.txt');
+  r.git('commit', '-q', '-m', 'Merge main');
+  const result = await compare(r, r.git('rev-parse', 'HEAD'));
+  assert.equal(result.pure, false);
+  assert.equal(result.merges, 1);
+  assert.match(result.output, /merge commit/);
+});
+
+test('an approved head with a merge is not carried even when its replacement re-resolves the merge', async t => {
+  const r = repo(t);
+  r.write('a.txt', 'one\nzwei\nthree\n'); r.commit('Upstream edits two');
+  r.git('checkout', '-q', '-b', 'approved', r.oldHead);
+  assert.throws(() => r.git('merge', '-q', 'main'));
+  r.write('a.txt', 'one\nTWO-zwei\nthree\n'); r.git('add', 'a.txt'); r.git('commit', '-q', '-m', 'Merge main');
+  const approved = r.git('rev-parse', 'HEAD');
+  r.git('checkout', '-q', '-b', 'remerged', r.oldHead);
+  assert.throws(() => r.git('merge', '-q', 'main'));
+  r.write('a.txt', 'one\nsomething else\nthree\n'); r.git('add', 'a.txt'); r.git('commit', '-q', '-m', 'Merge main');
+  const result = await compare(r, r.git('rev-parse', 'HEAD'), { oldHead: approved });
+  assert.equal(result.pure, false);
+  assert.equal(result.merges, 1);
+});
+
 test('an unreachable old head or a moved PR head cannot be compared', async t => {
   const r = repo(t);
   const newHead = r.git('rev-parse', 'feature');

@@ -5,6 +5,7 @@ import { prRepository, runGh } from './pr-labels.js';
 import { withLock } from './ops.js';
 
 const SHA = /^[a-f0-9]{40}$/;
+const short = sha => sha.slice(0, 7);
 const PAIR = /^\s*(?:\d+|-+):\s+(?:[0-9a-f]+|-+)\s+[=!<>]\s+(?:\d+|-+):\s+(?:[0-9a-f]+|-+)/;
 const SAME = /^\s*\d+:\s+[0-9a-f]+\s+=\s+\d+:\s+[0-9a-f]+/;
 const ENV = { ...process.env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' };
@@ -57,6 +58,10 @@ export async function compareRebase({ cacheRoot, prUrl, oldHead, newHead, git = 
     await ensureCache(dir, remoteUrl(repo), git);
     await git(['fetch', '-q', '--no-tags', '--no-write-fetch-head', '--filter=blob:none', 'origin', oldHead, newHead, `+refs/heads/${pr.baseRefName}:refs/hive/base`], { cwd: dir, timeout: 300000 });
     const baseSha = (await git(['rev-parse', '--verify', 'refs/hive/base^{commit}'], { cwd: dir })).trim();
+    for (const head of [oldHead, newHead]) {
+      const merges = Number((await git(['rev-list', '--merges', '--count', `refs/hive/base..${head}`], { cwd: dir })).trim());
+      if (merges) return { pure: false, commits: 0, merges, output: `${short(head)} contains ${merges} merge commit${merges === 1 ? '' : 's'} not on ${pr.baseRefName}; git range-diff cannot verify merges.`, baseRef: pr.baseRefName, baseSha };
+    }
     const output = await git(['range-diff', '--no-color', 'refs/hive/base', oldHead, newHead], { cwd: dir, timeout: 300000 });
     return { ...parseRangeDiff(output), output: output.trim(), baseRef: pr.baseRefName, baseSha };
   });
