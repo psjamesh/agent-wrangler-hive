@@ -135,7 +135,10 @@ export function createManifest({ dir }) {
     }, {
       id: 'pr-labels',
       everyMs: REFRESH_EVERY_MS,
-      run: ({ host }) => host.stores.hive.prLabels?.run(),
+      run: async ({ host }) => {
+        await host.stores.hive.prLabels?.run();
+        void host.stores.hive.approvalFollow?.run();
+      },
     }],
     board: { client: 'public/client.js', styles: 'public/styles.css' },
   };

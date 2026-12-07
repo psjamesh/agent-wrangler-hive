@@ -18,6 +18,7 @@ import { recover, afterWrite } from './recovery.js';
 import { threadAllCells } from './conversation.js';
 import { reopenUnfinished } from './workstreams.js';
 import { createPrLabelSweep } from './pr-label-discovery.js';
+import { createApprovalFollow } from './approval-follow.js';
 import { createKeepAwake, keepAwakeSettings } from './keep-awake.js';
 
 export const BD_PATH_SETTING = 'bdPath';
@@ -143,6 +144,7 @@ export class HiveRuntime {
     this.metadata.lifetime.attach(this, host);
     this.watchdog = createWatchdog({ runtime: this, host });
     this.prLabels = createPrLabelSweep({ runtime: this, host });
+    this.approvalFollow = createApprovalFollow({ runtime: this, host });
     this.stopCiObservations = startCiWaits(this, host);
     this.attachmentRecovery = cleanupOrphanAttachments(this);
     try {
@@ -189,6 +191,7 @@ export class HiveRuntime {
     this.pickup?.stop();
     this.metadata.lifetime.stop();
     this.prLabels?.stop();
+    this.approvalFollow?.stop();
     this.stopCiObservations?.();
     this.stopRequestSubjects?.();
     this.watchdog?.stop();

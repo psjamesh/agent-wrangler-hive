@@ -27,7 +27,7 @@ function fixture() {
       if (args[4] === 'labels') return JSON.stringify({ labels: f.labelled.has(args[2]) ? [{ name: 'hive' }] : [] });
       assert.match(args[4], /^state,/);
       if (f.stateError) throw new Error(f.stateError);
-      return JSON.stringify({ state: f.states.get(args[2]), id: f.ids.get(args[2]) || `node:${args[2]}`, createdAt: f.createdAt });
+      return JSON.stringify({ state: f.states.get(args[2]), id: f.ids.get(args[2]) || `node:${args[2]}`, createdAt: f.createdAt, headRefOid: f.heads?.get(args[2]) });
     }
     assert.deepEqual(args, ['pr', 'edit', args[2], '--add-label', 'hive']);
     f.additions.push(args[2]);
@@ -606,4 +606,20 @@ test('catch-up bounds each sweep and rotates past failed states and labels', asy
   assert.equal(new Set(searches).size, 45);
   assert.equal(new Set(states).size, 45);
   assert.equal(new Set(labels).size, 45);
+});
+
+test('a moved head keeps the earlier heads it replaced', async () => {
+  const f = fixture();
+  const head = n => String(n).repeat(40);
+  f.heads = new Map([[PR, head(1)]]);
+  await f.sweep.run();
+  assert.equal(f.doc.prLabels[PR].headSha, head(1));
+  assert.equal(f.doc.prLabels[PR].previousHeads, undefined);
+  for (const [n, time] of [[2, 60000], [2, 120000], [3, 180000]]) {
+    f.heads.set(PR, head(n));
+    f.time = time;
+    await f.sweep.run();
+  }
+  assert.equal(f.doc.prLabels[PR].headSha, head(3));
+  assert.deepEqual(f.doc.prLabels[PR].previousHeads, [head(2), head(1)]);
 });

@@ -86,23 +86,35 @@ test('a head observed before the verdict is treated as unknown', t => {
   assert.equal(reviewFields(f.rt, 'work').reviewState, 'approved');
 });
 
-test('with several linked PRs only the moved head is stale and only it carries the warning', t => {
+test('another PR linked through the same builder session never makes the approval stale', t => {
   const OTHER = 'https://github.com/example/desktop/pull/4885';
-  const link = (f, headSha) => f.rt.metadata.mutate(d => { d.prLabels[OTHER] = { url: OTHER, state: 'OPEN', headSha, stateCheckedAt: f.now, associations: [{ cellId: 'cell', beadId: 'work' }] }; });
+  const link = (f, headSha, extra = {}) => f.rt.metadata.mutate(d => { d.prLabels[OTHER] = { url: OTHER, state: 'OPEN', headSha, stateCheckedAt: f.now, associations: [{ cellId: 'cell', beadId: 'work', kind: 'binding' }], ...extra }; });
   const f = fixture(t, { headSha: APPROVED });
   link(f, MOVED);
   const fields = reviewFields(f.rt, 'work');
-  assert.equal(fields.reviewState, 'stale');
-  assert.deepEqual(fields.reviewStale.prs.map(pr => pr.url), [OTHER]);
+  assert.equal(fields.reviewState, 'approved');
+  assert.equal(fields.reviewStale, undefined);
   const prs = Object.fromEntries(waitingProjection(f.rt, f.cell(), new Set(['work'])).pullRequests.map(pr => [pr.url, pr]));
   assert.equal(prs[URL].reviewStale, undefined);
-  assert.match(prs[OTHER].reviewStale, /head now ec57ebb/);
+  assert.equal(prs[OTHER].reviewStale, undefined);
+  assert.ok(!collectWatchdog(f.rt, f.host, f.cell(), f.now).some(x => x.kind === 'stale_approval'));
 
+  const OTHER_HEAD = 'abcdef0' + '3'.repeat(33);
   const g = fixture(t, { headSha: MOVED });
-  link(g, null);
+  link(g, OTHER_HEAD);
+  assert.deepEqual(reviewFields(g.rt, 'work').reviewStale.prs.map(pr => pr.url), [URL, OTHER], 'when no PR was seen at the approved commit, every moved PR is a candidate');
+  g.rt.metadata.mutate(d => { d.prLabels[URL].previousHeads = [APPROVED]; });
   const projected = Object.fromEntries(waitingProjection(g.rt, g.cell(), new Set(['work'])).pullRequests.map(pr => [pr.url, pr]));
-  assert.match(projected[URL].reviewStale, /head now ec57ebb/);
-  assert.equal(projected[OTHER].reviewStale, undefined, 'an unknown head gets no stale claim');
+  assert.match(projected[URL].reviewStale, /head now ec57ebb/, 'the PR that was seen at the approved head is the subject');
+  assert.equal(projected[OTHER].reviewStale, undefined);
+  link(g, null);
+  g.rt.metadata.mutate(d => { d.prLabels[URL].previousHeads = []; });
+  assert.deepEqual(reviewFields(g.rt, 'work').reviewStale.prs.map(pr => pr.url), [URL], 'an unknown head gets no stale claim');
+
+  const h = fixture(t, { headSha: MOVED });
+  link(h, APPROVED.replace('cb1535e', 'dddddd0'));
+  h.rt.metadata.mutate(d => { d.reviews.r.prUrl = URL; });
+  assert.deepEqual(reviewFields(h.rt, 'work').reviewStale.prs.map(pr => pr.url), [URL], 'a pinned PR is the only subject');
 });
 
 test('a stale cell is not counted as ready through its matching PR, and the map always says stale', async t => {
@@ -111,7 +123,7 @@ test('a stale cell is not counted as ready through its matching PR, and the map 
   const model = await import('../public/model.js');
   const OTHER = 'https://github.com/example/desktop/pull/4885';
   const f = fixture(t, { headSha: APPROVED });
-  f.rt.metadata.mutate(d => { d.prLabels[OTHER] = { url: OTHER, state: 'OPEN', headSha: MOVED, stateCheckedAt: f.now, associations: [{ cellId: 'cell', beadId: 'work' }] }; });
+  f.rt.metadata.mutate(d => { d.prLabels[OTHER] = { url: OTHER, state: 'OPEN', headSha: MOVED, stateCheckedAt: f.now, associations: [{ cellId: 'cell', beadId: 'work' }] }; d.reviews.r.prUrl = OTHER; });
   const projected = waitingProjection(f.rt, f.cell(), new Set(['work'])).pullRequests;
   const matching = projected.find(pr => pr.url === URL);
   assert.equal(matching.reviewStale, undefined);
@@ -133,4 +145,39 @@ test('a stale cell is not counted as ready through its matching PR, and the map 
   for (const words of [tile().title, tile().ariaLabel]) assert.match(words, /Approval stale: approved at cb1535e; head now ec57ebb, re-review needed/);
   bead.status = 'deferred';
   assert.ok(tile().marks.some(m => m.kind === 'review-stale'));
+});
+
+test('the watchdog stays quiet while Hive follows a moved head and explains a failed follow-up', async t => {
+  const { followKey, followPrefix } = await import('../server/approval-follow.js');
+  const f = fixture(t, { headSha: MOVED });
+  const key = followKey(f.doc().reviews.r, MOVED);
+  const flag = () => collectWatchdog(f.rt, f.host, f.cell(), f.now).find(x => x.kind === 'stale_approval');
+  f.rt.metadata.mutate(d => { d.reviews.r.follow = { key, state: 'checking', at: f.now - 1000 }; });
+  assert.equal(flag(), undefined);
+  f.rt.metadata.mutate(d => { d.reviews.r.follow.at = f.now - 16 * 60000; });
+  assert.ok(flag(), 'a follow-up that never finishes is flagged');
+  f.rt.metadata.mutate(d => { d.reviews.r.follow = { key, state: 'failed', error: 'No live claim holder or queen can request the review.', at: f.now }; });
+  assert.match(flag().reason, /automatic re-review could not start \(No live claim holder/);
+  f.rt.metadata.mutate(d => { d.reviews.r.follow = { key: followPrefix(d.reviews.r), state: 'baseline', at: f.now }; });
+  assert.match(flag().reason, /predates automatic re-review/);
+});
+
+test('one builder session with a PR per cell flags only the cell whose PR moved', t => {
+  const OTHER = 'https://github.com/example/desktop/pull/4885';
+  const OTHER_HEAD = 'abcdef0' + '3'.repeat(33);
+  const f = fixture(t, { headSha: APPROVED });
+  const both = [{ cellId: 'cell', beadId: 'work', kind: 'binding' }, { cellId: 'cell', beadId: 'second', kind: 'binding' }];
+  f.rt.snapshots.current.graph.beads.second = { id: 'second', parentId: 'root', status: 'in_progress', ownerSessionId: 'worker', updatedAt: f.now, evidence: [] };
+  f.rt.metadata.mutate(d => {
+    d.prLabels[URL].associations = both;
+    d.prLabels[OTHER] = { url: OTHER, state: 'OPEN', headSha: OTHER_HEAD, stateCheckedAt: f.now, associations: both };
+    d.reviews.r2 = { id: 'r2', cellId: 'cell', workBeadId: 'second', reviewerSessionId: 'reviewer2', state: 'approved', commit: OTHER_HEAD, verdict: { by: 'reviewer2', value: 'approved', at: f.now - 1000 }, createdAt: f.now - 5000 };
+  });
+  const flagged = () => collectWatchdog(f.rt, f.host, f.cell(), f.now).filter(x => x.kind === 'stale_approval').map(x => x.bead_id);
+  assert.deepEqual(flagged(), []);
+  assert.equal(reviewFields(f.rt, 'second').reviewState, 'approved');
+  f.rt.metadata.mutate(d => Object.assign(d.prLabels[URL], { headSha: MOVED, previousHeads: [APPROVED] }));
+  assert.deepEqual(flagged(), ['work']);
+  assert.deepEqual(reviewFields(f.rt, 'work').reviewStale.prs.map(pr => pr.url), [URL]);
+  assert.equal(reviewFields(f.rt, 'second').reviewState, 'approved');
 });

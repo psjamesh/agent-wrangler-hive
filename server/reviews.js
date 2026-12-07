@@ -6,7 +6,7 @@ import { isHelper, COORDINATING_ROLES, requireBeadAccess, requireCoordinator, re
 import { assertAllowedReviewer, chooseReviewer } from './review-policy.js';
 import { HiveError, waitForWritable, text, withLock, withLocks, journaled, isRunning } from './ops.js';
 import { ADMISSION_LOCK, checkAdmission, exportedGraph, RESERVED_LAUNCH_STATES } from './admission.js';
-import { OPEN_REVIEW_STATES, openReview } from './review-state.js';
+import { OPEN_REVIEW_STATES, openReview, pinnedPr } from './review-state.js';
 import { coordinator, spawnWorker } from './workers.js';
 import { safeDeliver } from './sessions.js';
 
@@ -245,7 +245,11 @@ export async function reviewVerdict(rt, host, actor, input) {
     const write = () => journaled(rt, { kind: 'review-verdict', cellId: cell.id, actor: actorFor(actor.sessionId), summary: `Review ${id}: ${input.verdict}`, beadIds: [id], intent: { beadId: id, reviewId: saved.id, verdict: input.verdict, round: saved.round || 1, ...(commit ? { commit } : {}) } }, async (opId, phase) => {
       const fresh = await rt.beads.show(id);
       if (!fresh || fresh.status === 'closed') throw new HiveError('Reviewed work is missing or closed.', 'conflict');
-      rt.metadata.mutate((d) => { Object.assign(d.reviews[saved.id], { verdictOpId: opId, verdict: { by: actor.sessionId, value: input.verdict, summary, at: Date.now() }, round: d.reviews[saved.id].round || 1, ...(commit ? { commit } : {}) }); });
+      rt.metadata.mutate((d) => {
+        const r = Object.assign(d.reviews[saved.id], { verdictOpId: opId, verdict: { by: actor.sessionId, value: input.verdict, summary, at: Date.now() }, round: d.reviews[saved.id].round || 1, ...(commit ? { commit } : {}) });
+        const prUrl = pinnedPr(d, r);
+        if (prUrl) r.prUrl = prUrl; else delete r.prUrl;
+      });
       const evidence = [...normalizeIssue(fresh).evidence, verdictEvidence(rt.metadata.read().reviews[saved.id])];
       if (evidence.length > 50) throw new HiveError('Remove old evidence before recording this review.');
       await rt.beads.update(id, { evidence, nextAction: input.verdict === 'changes_requested' ? `Address review findings: ${summary}`.slice(0, 2000) : 'Review approved. Continue acceptance and integration steps.' }, actorFor(actor.sessionId), (context) => {
