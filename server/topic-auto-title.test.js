@@ -173,6 +173,20 @@ test('a helper cannot rename human- or agent-named topics, schedule topics, or m
   assert.equal(JSON.stringify(f.metadata.read().threads), before);
 });
 
+test('the backlog excerpt is the queen answer, not an earlier session message', async (t) => {
+  const f = await fixture(t);
+  const id = await topic(f, 'cell_a', 'What happened to the release?');
+  f.metadata.mutate((d) => {
+    const list = d.conversation.cell_a;
+    const human = list.find((m) => m.threadId === id);
+    list.push({ id: 'msg_update', threadId: id, author: 'session', sessionId: AGENT, role: 'worker', text: 'Worker progress note', at: human.at + 1 });
+    list.push({ id: 'msg_reply', threadId: id, author: 'session', sessionId: QUEEN, role: 'queen', text: 'It shipped on Tuesday', at: human.at + 2, answers: [human.id] });
+    human.response.answers.push({ messageId: 'msg_reply', sessionId: QUEEN, at: human.at + 2 });
+  });
+  const backlog = retitleBacklog(f.rt, actor(f, 'cell_a', HELPER, 'worker'));
+  assert.deepEqual(backlog.topics.map((x) => [x.thread_id, x.first_answer]), [[id, 'It shipped on Tuesday']]);
+});
+
 test('a topic whose only human message was withdrawn unanswered is not in the backlog', async (t) => {
   const f = await fixture(t);
   const withdrawn = await topic(f, 'cell_a', 'Never mind');

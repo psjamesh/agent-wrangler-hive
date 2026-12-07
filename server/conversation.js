@@ -423,7 +423,8 @@ export function retitleBacklog(rt, actor) {
   const raw = rt.metadata.read();
   const doc = audienceConversationDoc(raw, cellId, actor);
   const { list, firstHuman, waiting, answered, topics } = hiveTitled(doc, cellId, raw);
-  const firstAnswer = firstOf(list, (m) => m.author === 'session');
+  const answerIds = new Set(list.flatMap((m) => (m.author === 'human' ? (m.response?.answers || []).map((a) => a.messageId) : [])));
+  const firstAnswer = firstOf(list, (m) => answerIds.has(m.id));
   const due = topics.filter((t) => answered.has(t.id) && !waiting.has(t.id)).sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
   return {
     total: due.length,
