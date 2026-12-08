@@ -572,7 +572,7 @@ test('failed and uncertain reaction delivery remain durable and are not retried 
 });
 
 test('completion suggestions are anchored human input, deduplicated concurrently until answered', async t => {
-  const { suggestWorkstreamCompletion } = await import('./workstreams.js');
+  const { suggestBeadCompletion } = await import('./workstreams.js');
   const f = await fixture(t);
   f.cell.rootBeadId = 'root';
   f.rt.snapshots.hierarchyCurrent = true;
@@ -582,15 +582,15 @@ test('completion suggestions are anchored human input, deduplicated concurrently
     child: { id: 'child', parentId: 'stream', status: 'open' },
   };
   const before = structuredClone(f.rt.snapshots.graph);
-  const args = { cellId: f.cell.id, headId: 'stream' };
-  const [first, repeat] = await Promise.all([suggestWorkstreamCompletion(f.rt, args), suggestWorkstreamCompletion(f.rt, args)]);
+  const args = { cellId: f.cell.id, beadId: 'stream' };
+  const [first, repeat] = await Promise.all([suggestBeadCompletion(f.rt, args), suggestBeadCompletion(f.rt, args)]);
   assert.equal(first.created, true);
   assert.equal(repeat.created, false);
   assert.equal(first.id, repeat.id);
   assert.equal(f.list().length, 1);
   const message = f.list()[0];
   assert.equal(message.author, 'human');
-  assert.equal(message.text, 'Is Example work ready to close?');
+  assert.equal(message.text, 'Is Example work (stream) ready to close?');
   assert.equal(message.beadId, 'stream');
   assert.equal(f.rt.metadata.read().threads[f.cell.id][message.threadId].beadId, 'stream');
   assert.equal(message.delivery.sessionId, f.cell.queenSessionId);
@@ -598,17 +598,19 @@ test('completion suggestions are anchored human input, deduplicated concurrently
   assert.deepEqual(f.rt.snapshots.graph, before);
   f.rt.metadata = new MetadataStore({ file: f.rt.metadata.file });
   f.rt.snapshots.graph.beads.stream.title = 'Renamed work';
-  assert.equal((await suggestWorkstreamCompletion(f.rt, args)).id, first.id);
+  assert.equal((await suggestBeadCompletion(f.rt, args)).id, first.id);
   await publish(f.rt, f.actor, { text: 'Its child is still open.', reply_to: first.id });
-  const next = await suggestWorkstreamCompletion(f.rt, args);
+  const next = await suggestBeadCompletion(f.rt, args);
   assert.equal(next.created, true);
   assert.notEqual(next.id, first.id);
-  await assert.rejects(suggestWorkstreamCompletion(f.rt, { ...args, headId: 'root' }), /not a cluster/);
+  await assert.rejects(suggestBeadCompletion(f.rt, { ...args, beadId: 'root' }), /not a cluster/);
   f.rt.snapshots.graph.beads.stream.status = 'closed';
-  await assert.rejects(suggestWorkstreamCompletion(f.rt, args), /already closed/);
+  await assert.rejects(suggestBeadCompletion(f.rt, args), /This cluster is already closed/);
   f.rt.snapshots.graph.beads.stream.status = 'open';
-  f.rt.metadata.mutate(d => { d.cells[f.cell.id].enabled = false; });
-  await assert.rejects(suggestWorkstreamCompletion(f.rt, args), /off/);
+  f.rt.metadata.mutate(d => { d.cells[f.cell.id].retired = true; });
+  await assert.rejects(suggestBeadCompletion(f.rt, args), /retired/);
+  f.rt.metadata.mutate(d => { d.cells[f.cell.id].retired = false; d.cells[f.cell.id].enabled = false; });
+  await assert.rejects(suggestBeadCompletion(f.rt, args), /off/);
 });
 
 
@@ -619,15 +621,15 @@ test('completion suggestion handler delivers once and retains uncertain delivery
   f.rt.snapshots.graph.beads = { root: { id: 'root', kind: 'goal' }, stream: { id: 'stream', parentId: 'root', kind: 'workstream', status: 'open', title: 'Example work' } };
   const deliveries = [];
   const host = { tasks: { get: () => ({ name: 'Fixture task' }) }, deliver: async (...args) => { deliveries.push(args); throw new Error('Offline'); } };
-  const first = await humanAction(f, 'hive-ws-suggest-completion', { headId: 'stream' }, host);
+  const first = await humanAction(f, 'hive-bead-suggest-completion', { beadId: 'stream' }, host);
   assert.equal(first.ok, true);
   assert.equal(first.delivery.state, 'uncertain');
-  const repeat = await humanAction(f, 'hive-ws-suggest-completion', { headId: 'stream' }, host);
+  const repeat = await humanAction(f, 'hive-bead-suggest-completion', { beadId: 'stream' }, host);
   assert.equal(repeat.messageId, first.messageId);
   assert.equal(repeat.created, false);
   assert.equal(deliveries.length, 1);
   assert.equal(deliveries[0][0], f.cell.queenSessionId);
-  assert.match(deliveries[0][1], /Is Example work ready to close/);
+  assert.match(deliveries[0][1], /Is Example work \(stream\) ready to close/);
   assert.equal(f.list().length, 1);
 });
 
@@ -742,18 +744,9 @@ for (const mode of ['closed', 'external', 'snapshot', 'retired', 'disabled', 'ou
   assert.equal((f.list() || []).length, 0);
 });
 
-test('cluster and item close actions share their pending suggestion', async t => {
-  const f = await fixture(t);
-  f.cell.rootBeadId = 'root';
-  f.rt.snapshots.hierarchyCurrent = true;
-  f.rt.snapshots.graph.beads = { root: { id: 'root', kind: 'goal' }, stream: { id: 'stream', parentId: 'root', kind: 'workstream', status: 'open', title: 'Example work' } };
-  const deliveries = [];
-  const host = { tasks: { get: () => ({ name: 'Fixture task' }) }, deliver: async (...args) => { deliveries.push(args); return { state: 'delivered' }; } };
-  const first = await humanAction(f, 'hive-ws-suggest-completion', { headId: 'stream' }, host);
-  const repeat = await humanAction(f, 'hive-bead-suggest-completion', { beadId: 'stream' }, host);
-  assert.equal(first.ok, true);
-  assert.equal(repeat.ok, true);
-  assert.equal(repeat.created, false);
-  assert.equal(first.messageId, repeat.messageId);
-  assert.equal(deliveries.length, 1);
+test('close requests have one server path for clusters and items', async () => {
+  const { configHandlers } = await import('./handlers.js');
+  const types = configHandlers.map(h => h.type);
+  assert.equal(types.filter(type => type === 'hive-bead-suggest-completion').length, 1);
+  assert.equal(types.includes('hive-ws-suggest-completion'), false);
 });

@@ -62,18 +62,12 @@ export function checkWorkstream(rt, { cellId, headId }) {
   };
 }
 
-export async function suggestWorkstreamCompletion(rt, { cellId, headId }) {
-  const { cell, id, beads } = workstream(rt, { cellId, headId });
-  if (beads[id].status === 'closed') throw new HiveError('This cluster is already closed.');
-  return recordCompletionSuggestion(rt, { cellId: cell.id, beadId: id, title: beads[id].title || id });
-}
-
 export async function suggestBeadCompletion(rt, { cellId, beadId }) {
   const { cell, id, beads } = workstream(rt, { cellId, headId: beadId });
   if (cell.retired) throw new HiveError('This hive is retired. Reopen it to ask its queen to close an item.');
-  if (beads[id].status === 'closed') throw new HiveError('This item is already closed.');
+  if (beads[id].status === 'closed') throw new HiveError(`This ${beads[id].kind === 'workstream' ? 'cluster' : 'item'} is already closed.`);
   if (beads[id].kind === 'external') throw new HiveError('External items cannot be suggested for closure.');
-  return recordCompletionSuggestion(rt, { cellId: cell.id, beadId: id, title: beads[id].title || id, includeId: true });
+  return recordCompletionSuggestion(rt, { cellId: cell.id, beadId: id, title: beads[id].title || id });
 }
 
 export async function completeWorkstream(rt, { cellId, headId, outcome, summary, evidence, archive = false }) {
