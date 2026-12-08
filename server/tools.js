@@ -22,6 +22,7 @@ import { HiveError } from './ops.js';
 import { sessionSummary } from './sessions.js';
 import { handoffQueen } from './queen-handoff.js';
 import { ungovernedDescendants } from './tracking.js';
+import { externalWatchAttention, watchFields } from './external-watch.js';
 import { BLOCKED_STATUS_HELP, descendantIds, openDescendants, LINK_TYPES, OUTCOMES, SETTABLE_STATUSES } from './bead-model.js';
 import { cellContextConversation, publish, acknowledgeInput, updateThread, setOriginTopic, topicsToRetitle, retitleBacklog } from './conversation.js';
 
@@ -168,6 +169,7 @@ function compactBead(rt, b, { full, cell }) {
     waiting_for: b.waitingFor || undefined,
     ci_wait: rt.metadata.read().ciWaits?.[b.id] || undefined,
     resume: b.resume || undefined,
+    ...watchFields(rt, b),
     waiting_on: ops.waitingOn(rt, b.id),
     outcome: b.outcome || undefined,
     evidence_count: b.evidence.length,
@@ -314,6 +316,7 @@ export async function buildContext(rt, host, actor, { include_closed = false, be
         ...(actor.role === 'queen' ? { missed_input: missedInput(doc, cell) } : {}),
         ...(actor.role === 'queen' ? { topics_to_retitle: topicsToRetitle(doc, cell.id) } : {}),
         watchdog: collectWatchdog(rt, host, cell).filter(flag => actor.role === 'queen' || !DRIFT_KINDS.has(flag.kind)),
+        external_watches: externalWatchAttention(rt, cell),
         workstreams_needing_refresh: Object.values(doc.workstreamRefresh || {}).filter(entry => entry.cellId === cell.id && ids.has(entry.bead_id) && beads[entry.bead_id]?.kind === 'workstream' && beads[entry.bead_id].status !== 'closed'),
         waiting_beads: open.filter((b) => hasBlockingPrerequisite(rt.snapshots.graph, b.id)).map((b) => ({ bead_id: b.id, title: b.title, status: b.status, owner_session_id: b.ownerSessionId, waiting_for: b.waitingFor })),
         in_progress_without_owner: open.filter((b) => b.status === 'in_progress' && !b.assignee).map((b) => ({ bead_id: b.id, title: b.title, next_action: b.nextAction || undefined })),
@@ -381,6 +384,7 @@ export const createBeadsTool = hiveTool({
       acceptance: z.string().max(20000).optional().describe('How anyone can tell it is achieved.'),
       summary: z.string().max(20000).optional().describe('Current understanding (Markdown).'),
       next_action: z.string().max(2000).optional(),
+      watch_url: z.string().max(2000).optional().describe('External cells only: the github.com pull request or issue URL that meets this prerequisite. Hive checks it every few minutes and closes the cell when the pull request merges or the issue closes, then tells the queen and the holders of the cells waiting on it.'),
       hold: z.boolean().optional().describe('Create held while assembling its brief, children or prerequisites; the queen can unhold it when ready.'),
       status: z.enum(SETTABLE_STATUSES, { error: BLOCKED_STATUS_HELP }).optional(),
     })).min(1).max(50),
@@ -394,7 +398,7 @@ export const createBeadsTool = hiveTool({
 
 export const updateBeadTool = hiveTool({
   name: 'hive_update_bead',
-  description: 'Update a cell in your hive: title, kind, goal, acceptance, summary (replace it, do not append a log), next action, waiting reason, status (open, in_progress, deferred) or parent, and add or remove evidence. Omitted fields are unchanged; an empty string clears a text field. Deferred requires an open blocks prerequisite or resume_after_bead/resume_review_at. Use hive_finish_bead to close work.',
+  description: 'Update a cell in your hive: title, kind, goal, acceptance, summary (replace it, do not append a log), next action, waiting reason, watch URL (external cells), status (open, in_progress, deferred) or parent, and add or remove evidence. Omitted fields are unchanged; an empty string clears a text field. Deferred requires an open blocks prerequisite or resume_after_bead/resume_review_at. Use hive_finish_bead to close work.',
   inputSchema: ({ z, beadId, evidenceSchema }) => ({
     bead_id: beadId,
     title: z.string().max(200).optional().describe('Short, self-contained action or outcome in plain words. Clarify, never change scope.'),
@@ -404,6 +408,7 @@ export const updateBeadTool = hiveTool({
     summary: z.string().max(20000).optional(),
     next_action: z.string().max(2000).optional(),
     waiting_for: z.string().max(2000).optional().describe('What it is waiting on and why. Waiting is normal, not failure.'),
+    watch_url: z.string().max(2000).optional().describe('External cells only: the github.com pull request or issue URL that meets this prerequisite. Hive closes the cell when the pull request merges or the issue closes and tells the queen and the holders of waiting cells. Empty string clears it.'),
     status: z.enum(SETTABLE_STATUSES, { error: BLOCKED_STATUS_HELP }).optional(),
     resume_review_at: z.string().max(40).optional().describe('With status "deferred": a review date (e.g. 2026-12-01) after which Hive raises the cell to the queen. Empty string clears it. Deferred requires a structured condition.'),
     resume_after_bead: z.string().max(80).optional().describe('With status "deferred": a prerequisite cell id; Hive raises this cell to the queen when it closes. Empty string clears it.'),

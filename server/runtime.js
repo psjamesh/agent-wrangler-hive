@@ -20,6 +20,7 @@ import { reopenUnfinished } from './workstreams.js';
 import { createPrLabelSweep } from './pr-label-discovery.js';
 import { createApprovalFollow } from './approval-follow.js';
 import { createKeepAwake, keepAwakeSettings } from './keep-awake.js';
+import { createExternalWatch } from './external-watch.js';
 
 export const BD_PATH_SETTING = 'bdPath';
 const KEEP_AWAKE_TICK_MS = 30000;
@@ -145,6 +146,8 @@ export class HiveRuntime {
     this.watchdog = createWatchdog({ runtime: this, host });
     this.prLabels = createPrLabelSweep({ runtime: this, host });
     this.approvalFollow = createApprovalFollow({ runtime: this, host });
+    this.externalWatch = createExternalWatch({ runtime: this, host });
+    this.externalWatch.start();
     this.stopCiObservations = startCiWaits(this, host);
     this.attachmentRecovery = cleanupOrphanAttachments(this);
     try {
@@ -197,6 +200,8 @@ export class HiveRuntime {
     this.metadata.lifetime.stop();
     this.prLabels?.stop();
     this.approvalFollow?.stop();
+    this.externalWatch?.stop();
+    this.externalWatch = null;
     this.stopCiObservations?.();
     this.stopRequestSubjects?.();
     this.watchdog?.stop();

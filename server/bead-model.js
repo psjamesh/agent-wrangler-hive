@@ -9,6 +9,7 @@ export const HIVE_META = {
   evidence: 'hive_evidence',
   outcome: 'hive_outcome',
   resume: 'hive_resume',
+  watch: 'hive_watch',
   op: 'hive_op',
   cell: 'hive_cell',
 };
@@ -97,6 +98,7 @@ export function normalizeIssue(raw) {
   const outcome = decodeMeta(metadata[HIVE_META.outcome]);
   const resume = asObject(decodeMeta(metadata[HIVE_META.resume]));
   const op = decodeMeta(metadata[HIVE_META.op]);
+  const watchUrl = decodeMeta(metadata[HIVE_META.watch]);
   return {
     id: raw.id,
     pickup: asObject(decodeMeta(metadata[HIVE_META.pickup])),
@@ -114,6 +116,7 @@ export function normalizeIssue(raw) {
     outcome: typeof outcome === 'string' ? outcome : '',
     resume: (typeof resume.reviewAt === 'string' && resume.reviewAt) || (typeof resume.afterBead === 'string' && resume.afterBead)
       ? { ...(typeof resume.reviewAt === 'string' && resume.reviewAt ? { reviewAt: resume.reviewAt } : {}), ...(typeof resume.afterBead === 'string' && resume.afterBead ? { afterBead: resume.afterBead } : {}) } : null,
+    watchUrl: typeof watchUrl === 'string' ? watchUrl : '',
     closeReason: text(raw.close_reason),
     assignee: raw.assignee || null,
     ownerSessionId: sessionFromAssignee(raw.assignee),
