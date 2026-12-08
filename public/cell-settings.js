@@ -64,13 +64,14 @@ export function cellGoalForm({ hive, ui, send }, cell) {
 }
 
 export const BEAD_RENAME = 'beadRename';
+let renameToken = 0;
 
 export function canRenameBead(cell, bead) {
   return Boolean(cell?.enabled && !cell.snapshot && !cell.retired && bead && bead.id !== cell.rootBeadId && bead.status !== 'closed');
 }
 
 export function startBeadRename({ ui }, cell, bead) {
-  ui.setForm(BEAD_RENAME, { cellId: cell.id, beadId: bead.id, title: bead.title || '' });
+  ui.setForm(BEAD_RENAME, { cellId: cell.id, beadId: bead.id, title: bead.title || '', token: ++renameToken });
   requestAnimationFrame(() => document.querySelector(`[data-focus-key="bead-rename:${bead.id}"]`)?.focus());
 }
 
@@ -92,10 +93,13 @@ export function beadTitle(ctx, cell, bead) {
       const current = ui.form(BEAD_RENAME);
       const value = (current?.title || '').trim();
       if (!current || current.saving || !value) return;
+      const { token } = current;
       ui.patchForm(BEAD_RENAME, { saving: true, error: '' });
       send({ type: 'hive-bead-rename', cellId: cell.id, beadId: bead.id, title: value }, { onReply: reply => {
-        if (reply.ok) { ui.setForm(BEAD_RENAME, null); focus(focusKey); }
-        else { ui.patchForm(BEAD_RENAME, { saving: false, error: reply.error || 'Could not rename it.' }); focus(`bead-rename:${bead.id}`); }
+        const mine = ui.form(BEAD_RENAME)?.token === token;
+        if (reply.ok) { if (mine) { ui.setForm(BEAD_RENAME, null); focus(focusKey); } }
+        else if (mine) { ui.patchForm(BEAD_RENAME, { saving: false, error: reply.error || 'Could not rename it.' }); focus(`bead-rename:${bead.id}`); }
+        else ctx.notice?.(`Could not rename ${title}: ${reply.error || 'the rename failed.'}`, { severity: 'error' });
       } });
     },
     onkeydown: e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancel(); } },

@@ -1029,7 +1029,9 @@ test('map menu renames an open cluster or cell through the detail panel title', 
     assert.equal(f.ui.form('wsMenu'), null);
     assert.equal(f.ui.selectedBeadId(), id);
     assert.equal(f.ui.pane(), 'details');
-    assert.deepEqual(f.ui.form('beadRename'), { cellId: 'cell', beadId: id, title: f.beads[id].title });
+    const { token, ...draft } = f.ui.form('beadRename');
+    assert.deepEqual(draft, { cellId: 'cell', beadId: id, title: f.beads[id].title });
+    assert.ok(token);
     const input = f.dock().querySelector(`[data-focus-key="bead-rename:${id}"]`);
     assert.ok(input, 'the detail panel title becomes an input');
     input.value = `Renamed ${id}`; input.fire('input');

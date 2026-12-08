@@ -341,3 +341,34 @@ for (const [name, setup] of [
   assert.equal(head.tagName, 'h3');
   assert.equal(walk(head).some(el => el.tagName === 'button' || el.tagName === 'input'), false);
 });
+
+for (const outcome of ['success', 'failure']) test(`a late ${outcome} reply for one rename leaves another item's draft alone`, t => {
+  for (const other of ['same hive', 'other hive', 'reopened']) {
+    const f = beadFixture(t);
+    const notices = [];
+    f.ctx.notice = (...args) => notices.push(args);
+    walk(f.drawBead()).find(el => el.tagName === 'button').click();
+    let form = f.drawBead();
+    let input = walk(form).find(el => el.tagName === 'input');
+    input.value = 'A title'; fire(input, 'input');
+    fire(form, 'submit');
+    assert.equal(f.forms.get('beadRename').saving, true);
+    const pendingA = f.sent[0].options;
+    if (other === 'other hive') f.cell = { ...f.cell, id: 'c2' };
+    if (other !== 'reopened') f.bead = { ...f.bead, id: 'b2', title: 'B title' };
+    else f.forms.set('beadRename', null);
+    walk(f.drawBead()).find(el => el.tagName === 'button').click();
+    form = f.drawBead();
+    input = walk(form).find(el => el.tagName === 'input');
+    input.value = 'Unsaved draft'; fire(input, 'input');
+    const before = { ...f.forms.get('beadRename') };
+    pendingA.onReply(outcome === 'success' ? { ok: true } : { ok: false, error: 'A failed' });
+    assert.deepEqual(f.forms.get('beadRename'), before, other);
+    assert.equal(before.saving, undefined);
+    assert.equal(before.title, 'Unsaved draft');
+    assert.equal(notices.length, outcome === 'success' ? 0 : 1, other);
+    if (outcome === 'failure') assert.match(notices[0][0], /A failed/);
+    fire(f.drawBead(), 'submit');
+    assert.deepEqual(f.sent[1].msg, { type: 'hive-bead-rename', cellId: f.cell.id, beadId: f.bead.id, title: 'Unsaved draft' });
+  }
+});

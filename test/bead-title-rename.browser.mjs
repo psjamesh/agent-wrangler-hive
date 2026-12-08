@@ -5,7 +5,8 @@ import { readFile, writeFile } from 'node:fs/promises';
 
 const page = `<!doctype html><html><head><link rel="stylesheet" href="/public/styles.css"><style>*{transition:none!important;box-sizing:border-box}body{margin:0}</style></head><body class="light"><div class="hive-root" id="root" style="width:100vw;height:100vh"></div><script type="module">
 import client from '/public/client.js';
-const store = new Map([['cell', JSON.stringify('alpha')], ['pane', JSON.stringify('conversation')]]);
+const q = new URLSearchParams(location.search);
+const store = new Map([['cell', JSON.stringify('alpha')], ['pane', JSON.stringify(q.get('pane') || 'conversation')], ...(q.get('bead') ? [['bead:alpha', JSON.stringify(q.get('bead'))]] : [])]);
 let view, receive;
 const cell = {id:'alpha', taskId:'task', rootBeadId:'root', enabled:true, queenSessionId:'queen', threads:[], messages:[], requests:{}, requestCounts:{human:0,queen:0}, inbox:{human:{ids:[],count:0,rev:1},queen:{ids:[],count:0}}, launches:[],bindings:[],beadLayout:{},workstreamColours:{},workstreamShades:{},archived:{},restoreNotices:[],regionAttachments:{},detachedWorkstreams:[]};
 const beads = {
@@ -34,7 +35,7 @@ test('cluster and cell titles rename from the details title and the map menu (is
   const port = Number(process.env.HIVE_TEST_CDP);
   assert.ok(port > 0 && port !== 7777);
   const server = http.createServer(async (req, res) => {
-    if (req.url === '/') { res.setHeader('Content-Type', 'text/html'); res.end(page); return; }
+    if (req.url.split('?')[0] === '/') { res.setHeader('Content-Type', 'text/html'); res.end(page); return; }
     if (!/^\/public\/[\w.-]+$/.test(req.url)) { res.writeHead(404).end(); return; }
     try { res.setHeader('Content-Type', req.url.endsWith('.css') ? 'text/css' : 'text/javascript'); res.end(await readFile(new URL(`..${req.url}`, import.meta.url))); }
     catch { res.writeHead(404).end(); }
@@ -70,24 +71,28 @@ test('cluster and cell titles rename from the details title and the map menu (is
   };
   await call('Emulation.setDeviceMetricsOverride', { width: 1100, height: 720, deviceScaleFactor: 1, mobile: false });
   await call('Page.enable');
-  const loaded = new Promise(resolve => socket.addEventListener('message', function onLoad(event) {
-    if (JSON.parse(event.data).method !== 'Page.loadEventFired') return;
-    socket.removeEventListener('message', onLoad); resolve();
-  }));
-  await call('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/` });
-  await loaded;
-  await run(`(async()=>{for(let i=0;i<100&&!(window.t&&document.querySelector('[data-tile-id="ws"]'));i++)await new Promise(r=>setTimeout(r,25));if(!document.querySelector('[data-tile-id="ws"]'))throw Error('map did not load');})()`);
-  await settle();
+  const boot = async (query = '') => {
+    const loaded = new Promise(resolve => socket.addEventListener('message', function onLoad(event) {
+      if (JSON.parse(event.data).method !== 'Page.loadEventFired') return;
+      socket.removeEventListener('message', onLoad); resolve();
+    }));
+    await call('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/${query}` });
+    await loaded;
+    await run(`(async()=>{for(let i=0;i<100&&!(window.t&&document.querySelector('[data-tile-id="ws"]'));i++)await new Promise(r=>setTimeout(r,25));if(!document.querySelector('[data-tile-id="ws"]'))throw Error('map did not load');})()`);
+    await settle();
+  };
+  const openMenu = id => run(`(()=>{const tile=document.querySelector('[data-tile-id="${id}"]');if(!tile)return false;tile.focus();tile.dispatchEvent(new KeyboardEvent('keydown',{key:'F10',shiftKey:true,bubbles:true,cancelable:true}));return true;})()`);
   const focused = () => run(`document.activeElement?.dataset.focusKey||null`);
 
   await t.test('map menu Rename opens the details title as a focused input and saves', async () => {
-    await run(`(()=>{const tile=document.querySelector('[data-tile-id="ws"]');tile.focus();tile.dispatchEvent(new KeyboardEvent('keydown',{key:'F10',shiftKey:true,bubbles:true,cancelable:true}));})()`);
+    await boot();
+    assert.equal(await openMenu('ws'), true);
     await settle();
     assert.equal(await run(`document.querySelector('[data-focus-key="wsmenu:rename"]')?.textContent`), 'Rename…');
     await shot('menu-rename');
     await click(await centre('[data-focus-key="wsmenu:rename"]'));
     await settle();
-    assert.equal(await run(`!!document.querySelector('.hive-wsmenu')`), false, 'menu closes');
+    assert.equal(await run(`!!document.querySelector('[data-focus-key="wsmenu:rename"]')`), false, 'menu closes');
     assert.equal(await focused(), 'bead-rename:ws');
     assert.equal(await run(`document.activeElement.value`), 'Delivery cluster');
     await shot('rename-open');
@@ -101,6 +106,7 @@ test('cluster and cell titles rename from the details title and the map menu (is
   });
 
   await t.test('details title shows the rename affordance; Enter opens, Escape cancels', async () => {
+    await boot('?pane=details&bead=ws');
     const title = await centre('.hive-details-head .hive-title-btn');
     await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...title });
     await run('new Promise(r=>setTimeout(r,200))');
@@ -113,19 +119,24 @@ test('cluster and cell titles rename from the details title and the map menu (is
     await press('Escape');
     await settle();
     assert.equal(await focused(), 'bead-rename-open:ws');
-    assert.equal(await run(`t.frames.filter(f=>f.type==='hive-bead-rename').length`), 1);
+    assert.equal(await run(`t.frames.filter(f=>f.type==='hive-bead-rename').length`), 0);
   });
 
   await t.test('closed items and off hives show a plain title and no menu entry', async () => {
-    await run(`(()=>{document.querySelector('[data-tile-id="done"]')?.click();})()`);
-    await settle();
-    await run(`(()=>{t.cell.enabled=false;t.redraw();})()`);
+    await boot('?pane=details&bead=done');
+    assert.equal(await run(`document.querySelector('.hive-details-head h3')?.textContent`), 'Closed item');
+    assert.equal(await run(`!!document.querySelector('.hive-details-head .hive-title-btn')`), false);
+    await boot('?pane=details&bead=item');
+    assert.equal(await run(`!!document.querySelector('.hive-details-head .hive-title-btn')`), true);
+    await run(`(()=>{t.beads.item.status='closed';t.redraw();})()`);
     await settle();
     assert.equal(await run(`!!document.querySelector('.hive-details-head .hive-title-btn')`), false);
-    await run(`(()=>{t.cell.enabled=true;t.beads.item.status='closed';t.redraw();})()`);
-    await settle();
-    await run(`(()=>{const tile=document.querySelector('[data-tile-id="item"]');if(!tile)return;tile.focus();tile.dispatchEvent(new KeyboardEvent('keydown',{key:'F10',shiftKey:true,bubbles:true,cancelable:true}));})()`);
+    await openMenu('item');
     await settle();
     assert.equal(await run(`!!document.querySelector('[data-focus-key="wsmenu:rename"]')`), false);
+    await press('Escape');
+    await run(`(()=>{t.beads.item.status='open';t.cell.enabled=false;t.redraw();})()`);
+    await settle();
+    assert.equal(await run(`!!document.querySelector('.hive-details-head .hive-title-btn')`), false);
   });
 });
