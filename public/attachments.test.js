@@ -129,6 +129,41 @@ test('retained textarea and composer paste/drop handlers stage each image once a
 });
 
 
+test('pasting text with emojis keeps the text and attaches no emoji images', async t => {
+  dom(t);
+  const clip = (data, files = []) => ({ files, getData: (type) => data[type] || '' });
+  const text = 'Ship it 🚀 thanks 🙏';
+  const html = '<p>Ship it <img src="https://example.com/rocket.png" alt="🚀"> thanks <img src="https://example.com/pray.png"></p>';
+  const cases = [
+    clip({ 'text/plain': text, 'text/html': html }),
+    clip({ 'text/plain': text, 'text/html': html }, [png()]),
+    { items: [{ kind: 'file', getAsFile: () => png() }], getData: (type) => type === 'text/plain' ? text : '' },
+  ];
+  for (const [i, clipboardData] of cases.entries()) {
+    const ui = {}, key = `emoji-${i}`, textarea = new Element('textarea');
+    imageComposer({ ui, key, textarea, root: new Element('div'), onChange() {} });
+    assert.equal(imageSources(clipboardData).length > 0, true);
+    assert.equal(textarea.fire('paste', { clipboardData }).prevented, undefined);
+    await settle();
+    assert.equal(imageDraft(ui, key).snapshot().length, 0);
+  }
+});
+
+test('image-only and Finder file pastes still attach', async t => {
+  dom(t);
+  for (const [key, clipboardData] of [
+    ['only', { files: [png()], getData: () => '' }],
+    ['finder', { files: [png()], getData: (type) => type === 'text/plain' ? 'shot.png' : '' }],
+    ['html', { getData: (type) => type === 'text/html' ? '<img src="https://example.com/a.png">' : '' }],
+  ]) {
+    const ui = {}, textarea = new Element('textarea');
+    imageComposer({ ui, key, textarea, root: new Element('div'), onChange() {} });
+    assert.equal(textarea.fire('paste', { clipboardData }).prevented, true, key);
+    assert.equal(imageDraft(ui, key).snapshot().length, 1, key);
+  }
+});
+
+
 for (const list of [false, true]) test(`request images render in ${list ? 'Needs you list' : 'card'} and open the original in the shared viewer`, async t => {
   dom(t);
   const ui = { draftFor: () => '' }, sent = [];
