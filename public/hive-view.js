@@ -25,6 +25,7 @@ import { hiveTile } from './hive-shape.js';
 import { isRetired, overviewPlaces, outcomeMark } from './retired.js';
 import { globalInbox } from './global-inbox.js';
 import { cellDialog, openCellDialog } from './cell-dialog.js';
+import { canRenameBead, startBeadRename } from './cell-settings.js';
 import {
   beadTile, relationsFor, describeRelations, legend, cellPanels, launchState,
 } from './cell-view.js';
@@ -224,7 +225,7 @@ function revealWarning(plan, allClosed) {
   return `${verb} will move this cluster ${plural(plan.shift, 'hex', 'hexes')} to make room for ${things(plan.crowded)}. Some ${allClosed ? 'closed items' : 'items'} may also be placed in new spots within the cluster.`;
 }
 
-function workstreamMenu({ title, at, arranging, fitLabel, confirm, onFit, onConfirm, onCloseRequest, onArchive, archiveLabel, onClose, onDismiss }) {
+function workstreamMenu({ title, at, arranging, fitLabel, confirm, onFit, onConfirm, onRename, onCloseRequest, onArchive, archiveLabel, onClose, onDismiss }) {
   const extra = (key, label, fn) => (fn ? h('button', {
     type: 'button',
     role: 'menuitem',
@@ -261,6 +262,7 @@ function workstreamMenu({ title, at, arranging, fitLabel, confirm, onFit, onConf
       'data-focus-key': 'wsmenu:fit',
       onclick: () => { if (!arranging) onFit(); },
     }, fitLabel) : null,
+    extra('rename', 'Rename…', onRename),
     extra('close-request', 'Ask queen to close', onCloseRequest),
     extra('archive', archiveLabel, onArchive),
   ].filter(Boolean);
@@ -483,6 +485,13 @@ function cellMap(ctx, cell, related = null, previous = null) {
       },
     });
   };
+  const renameHead = () => {
+    const bead = hive.beads[menuHead];
+    ui.setForm('wsMenu', null);
+    ui.setPane('details', { render: false });
+    ui.selectBead(menuHead);
+    startBeadRename(ctx, cell, bead);
+  };
   const archiveGroup = () => {
     ui.setForm('wsMenu', null);
     send({ type: 'hive-ws-archive', cellId: cell.id, headId: menuHead }, { onReply: archiveReply(ctx) });
@@ -619,6 +628,7 @@ function cellMap(ctx, cell, related = null, previous = null) {
         arranging,
         fitLabel,
         confirm,
+        onRename: !readOnly && canRenameBead(cell, hive.beads[menuHead]) ? renameHead : null,
         onCloseRequest: canRequestClose ? requestClose : null,
         onArchive: writable && heads.has(menuHead) && menuClosed ? archiveGroup : null,
         archiveLabel: cell.archived?.[menuHead]?.shown ? 'Hide again' : 'Archive cluster',

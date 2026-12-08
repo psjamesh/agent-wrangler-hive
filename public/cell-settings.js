@@ -62,3 +62,48 @@ export function cellGoalForm({ hive, ui, send }, cell) {
   draft.saved ? h('p', { role: 'status' }, 'Goal and done when saved.') : null,
   readOnly ? null : h('button', { type: 'submit', class: 'hive-btn', disabled: draft.saving }, draft.saving ? 'Saving…' : 'Save goal and done when'));
 }
+
+export const BEAD_RENAME = 'beadRename';
+
+export function canRenameBead(cell, bead) {
+  return Boolean(cell?.enabled && !cell.snapshot && !cell.retired && bead && bead.id !== cell.rootBeadId && bead.status !== 'closed');
+}
+
+export function startBeadRename({ ui }, cell, bead) {
+  ui.setForm(BEAD_RENAME, { cellId: cell.id, beadId: bead.id, title: bead.title || '' });
+  requestAnimationFrame(() => document.querySelector(`[data-focus-key="bead-rename:${bead.id}"]`)?.focus());
+}
+
+export function beadTitle(ctx, cell, bead) {
+  const { ui, send } = ctx;
+  const title = bead.title || bead.id;
+  const focusKey = `bead-rename-open:${bead.id}`;
+  const focus = target => requestAnimationFrame(() => document.querySelector(`[data-focus-key="${target}"]`)?.focus());
+  if (!canRenameBead(cell, bead)) return h('h3', {}, title);
+  const draft = ui.form(BEAD_RENAME);
+  if (draft?.cellId !== cell.id || draft.beadId !== bead.id) return h('h3', {}, h('button', {
+    type: 'button', class: 'hive-title-btn', title: `Rename: ${title}`, 'aria-label': `Rename ${bead.kind === 'workstream' ? 'cluster' : 'cell'}: ${title}`, 'data-focus-key': focusKey,
+    onclick: () => startBeadRename(ctx, cell, bead),
+  }, title));
+  const cancel = () => { if (!ui.form(BEAD_RENAME)?.saving) { ui.setForm(BEAD_RENAME, null); focus(focusKey); } };
+  return h('form', {
+    class: 'hive-title-edit', onsubmit: e => {
+      e.preventDefault();
+      const current = ui.form(BEAD_RENAME);
+      const value = (current?.title || '').trim();
+      if (!current || current.saving || !value) return;
+      ui.patchForm(BEAD_RENAME, { saving: true, error: '' });
+      send({ type: 'hive-bead-rename', cellId: cell.id, beadId: bead.id, title: value }, { onReply: reply => {
+        if (reply.ok) { ui.setForm(BEAD_RENAME, null); focus(focusKey); }
+        else { ui.patchForm(BEAD_RENAME, { saving: false, error: reply.error || 'Could not rename it.' }); focus(`bead-rename:${bead.id}`); }
+      } });
+    },
+    onkeydown: e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancel(); } },
+  }, h('input', {
+    type: 'text', value: draft.title, required: true, maxlength: 200, disabled: draft.saving,
+    'aria-label': bead.kind === 'workstream' ? 'Cluster title' : 'Cell title', 'data-focus-key': `bead-rename:${bead.id}`,
+    oninput: e => ui.patchForm(BEAD_RENAME, { title: e.target.value }),
+  }), h('button', { type: 'submit', class: 'hive-quiet-btn', disabled: draft.saving }, draft.saving ? 'Saving…' : 'Save'),
+  h('button', { type: 'button', class: 'hive-quiet-btn', disabled: draft.saving, onclick: cancel }, 'Cancel'),
+  draft.error ? h('span', { role: 'alert', class: 'hive-error' }, draft.error) : null);
+}

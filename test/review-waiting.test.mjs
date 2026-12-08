@@ -70,7 +70,7 @@ function dom(t) {
 
 function views() {
   const source = fs.readFileSync(new URL('../public/cell-view.js', import.meta.url), 'utf8').replace(/^import[\s\S]*?from .*;\n/gm, '').replaceAll('export ', '');
-  return vm.runInNewContext(`${source}\n({ beadDetails, workstreamProgress, headProgress, hasPanels })`, { ...model, h, progressBar, pickupDetails: () => null, waitingSection: () => null, pullRequestsSection: () => null, markdown: (api, text) => h('p', {}, text), safeHref: url => url || null, sessionLabel: () => '' });
+  return vm.runInNewContext(`${source}\n({ beadDetails, workstreamProgress, headProgress, hasPanels })`, { ...model, h, progressBar, beadTitle: (ctx, cell, bead) => h('h3', {}, bead.title), pickupDetails: () => null, waitingSection: () => null, pullRequestsSection: () => null, markdown: (api, text) => h('p', {}, text), safeHref: url => url || null, sessionLabel: () => '' });
 }
 
 test('review and recorded waiting coexist with an agent mark and use circular badges and a bare blocked cross', t => {

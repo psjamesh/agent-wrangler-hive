@@ -1014,3 +1014,39 @@ test('tiles carry a hover label with the short id, and search accepts the short 
   f.search('vd');
   assert.equal(f.tile('hive-k2vd').classList.contains('is-search-current'), false);
 });
+
+test('map menu renames an open cluster or cell through the detail panel title', t => {
+  const f = fixture(t);
+  client.register({ api: { act: () => new Promise(() => {}), storage: { get: k => f.values.get(k), set: (k, v) => f.values.set(k, v), remove: k => f.values.delete(k) } }, register() {} });
+  f.ui.setPane('conversation');
+  const sent = [];
+  f.ctx.send = (message, options) => sent.push([message, options]);
+  for (const id of ['ws', 'title']) {
+    f.tile(id).fire('keydown', { key: 'F10', shiftKey: true }); f.draw();
+    const item = f.top.querySelector('[data-focus-key="wsmenu:rename"]');
+    assert.equal(item.textContent, 'Rename…');
+    item.fire('click'); f.draw();
+    assert.equal(f.ui.form('wsMenu'), null);
+    assert.equal(f.ui.selectedBeadId(), id);
+    assert.equal(f.ui.pane(), 'details');
+    assert.deepEqual(f.ui.form('beadRename'), { cellId: 'cell', beadId: id, title: f.beads[id].title });
+    const input = f.dock().querySelector(`[data-focus-key="bead-rename:${id}"]`);
+    assert.ok(input, 'the detail panel title becomes an input');
+    input.value = `Renamed ${id}`; input.fire('input');
+    input.closest('form').fire('submit');
+    assert.deepEqual(sent.at(-1)[0], { type: 'hive-bead-rename', cellId: 'cell', beadId: id, title: `Renamed ${id}` });
+    sent.at(-1)[1].onReply({ ok: true });
+    f.draw();
+  }
+});
+
+test('map menu offers no rename for closed work or a retired hive', t => {
+  const f = fixture(t);
+  f.beads.ws.status = 'closed'; f.draw();
+  f.tile('ws')?.fire('keydown', { key: 'F10', shiftKey: true }); f.draw();
+  assert.equal(f.top.querySelector('[data-focus-key="wsmenu:rename"]'), null);
+  f.beads.ws.status = 'open';
+  f.ctx.hive.cells.cell.retired = { at: 1 }; f.draw();
+  f.tile('title').fire('keydown', { key: 'F10', shiftKey: true }); f.draw();
+  assert.equal(f.top.querySelector('[data-focus-key="wsmenu:rename"]'), null);
+});
