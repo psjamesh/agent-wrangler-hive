@@ -15,6 +15,7 @@ class Element {
   showModal() { this.open = true; }
   close() { this.open = false; this.fire('close'); }
   focus() { document.activeElement = this; }
+  click() { this.fire('click'); }
   remove() { if (this.parent) this.parent.children = this.parent.children.filter((n) => n !== this); this.isConnected = false; }
 }
 const descendants = (el) => [el, ...el.children.filter((n) => n instanceof Element).flatMap(descendants)];
@@ -194,4 +195,89 @@ test('private queen-stage request cards do not load images in human views', asyn
   assert.equal(requestCard(r, { cell: { id: 'cell' }, ui: {}, ctx: { send() { count++; } } }), null);
   await settle();
   assert.equal(count, 0);
+});
+
+const textFile = (name, body, type = '') => ({ name, type, size: new TextEncoder().encode(body).length, arrayBuffer: async () => new TextEncoder().encode(body).buffer });
+
+test('the composer stages text, JSON, JSONL and PDF files as chips and refuses other types', async t => {
+  dom(t);
+  const ui = {}, key = 'files', drafts = imageDraft(ui, key), root = new Element('div');
+  const panel = imageComposer({ ui, key, textarea: new Element('textarea'), root, onChange() {} });
+  root.fire('drop', { dataTransfer: { types: ['Files'], files: [textFile('notes.md', '# Hi'), textFile('logo.svg', '<svg/>', 'image/svg+xml'), textFile('events.jsonl', '{}'), textFile('report.pdf', '%PDF-1.4', 'application/pdf')] } });
+  await settle();
+  assert.deepEqual(drafts.frames().map(f => [f.name, f.mime, f.alt]), [['notes.md', 'text/markdown', 'notes.md'], ['events.jsonl', 'application/x-ndjson', 'events.jsonl'], ['report.pdf', 'application/pdf', 'report.pdf']]);
+  assert.equal(Buffer.from(drafts.frames()[0].dataBase64, 'base64').toString(), '# Hi');
+  assert.equal(descendants(panel).some(el => el.attributes['aria-label'] === 'Image description'), false);
+  assert.equal(descendants(panel).filter(el => el.attributes.class === 'hive-file-chip').length, 3);
+  const error = descendants(panel).find(el => el.attributes.class === 'hive-image-error');
+  assert.match(error.textContent, /logo\.svg: use PNG, JPEG, GIF, WebP, \.txt/);
+  const picker = descendants(panel).find(el => el.tagName === 'input' && el.attributes.type === 'file');
+  for (const ext of ['.txt', '.md', '.log', '.csv', '.json', '.jsonl', '.pdf', '.png']) assert.ok(picker.attributes.accept.split(',').includes(ext), ext);
+  assert.equal(picker.attributes.accept.includes('svg'), false);
+});
+
+test('the composer enforces the 10 MB file and 20 MB message limits before reading bytes', async t => {
+  dom(t);
+  const ui = {}, key = 'limits', drafts = imageDraft(ui, key), root = new Element('div');
+  let reads = 0;
+  const big = (name, size) => ({ name, type: 'text/plain', size, arrayBuffer: async () => { reads++; return new ArrayBuffer(1); } });
+  const panel = imageComposer({ ui, key, textarea: new Element('textarea'), root, onChange() {} });
+  root.fire('drop', { dataTransfer: { types: ['Files'], files: [big('huge.txt', 10 * 1024 * 1024 + 1), big('a.txt', 9 * 1024 * 1024), big('b.txt', 9 * 1024 * 1024), big('c.txt', 3 * 1024 * 1024)] } });
+  await settle();
+  assert.deepEqual(drafts.snapshot().map(i => i.name), ['a.txt', 'b.txt']);
+  assert.equal(reads, 2);
+  const error = descendants(panel).find(el => el.attributes.class === 'hive-image-error').textContent;
+  assert.match(error, /huge\.txt: File is over 10 MB/);
+  assert.match(error, /c\.txt: a message holds at most 20 MB/);
+});
+
+test('file attachments render as chips: text opens as plain text, every file downloads without an HTML type', async t => {
+  dom(t);
+  const before = { URL: globalThis.URL }, blobs = [];
+  globalThis.URL = { createObjectURL: blob => { blobs.push(blob); return `blob:test/${blobs.length}`; }, revokeObjectURL() {} };
+  t.after(() => Object.assign(globalThis, before));
+  const sent = [], payload = { 'notes.md': '<script>alert(1)</script>', 'report.pdf': '%PDF-1.4' };
+  const ctx = { send(msg, options) { sent.push({ msg, quiet: options.quiet }); options.onReply({ ok: true, mime: 'x', dataBase64: Buffer.from(payload[msg.file]).toString('base64') }); } };
+  const m = { id: 'msg_files', attachments: [{ file: 'notes.md', alt: 'notes.md', mime: 'text/markdown', size: 26 }, { file: 'report.pdf', alt: 'report.pdf', mime: 'application/pdf', size: 2048, warning: undefined }, { file: 'events.jsonl', alt: 'events.jsonl', mime: 'application/x-ndjson', size: 9, warning: '1 line is not valid JSON (first: line 2)' }] };
+  const row = messageImages(m, { id: 'cell' }, {}, ctx);
+  await settle();
+  assert.equal(sent.length, 0, 'files are never prefetched');
+  assert.equal(descendants(row).some(el => el.tagName === 'img'), false);
+  const label = el => el.attributes['aria-label'];
+  const buttons = descendants(row).filter(el => el.tagName === 'button').map(label);
+  assert.deepEqual(buttons, ['Open notes.md', 'Download notes.md', 'Download report.pdf', 'Open events.jsonl', 'Download events.jsonl']);
+  assert.ok(descendants(row).some(el => el.attributes.class === 'hive-warning' && el.children.join('').includes('1 line is not valid JSON')));
+  descendants(row).find(el => label(el) === 'Open notes.md').fire('click');
+  await settle();
+  assert.deepEqual(sent[0], { msg: { type: 'hive-image', cellId: 'cell', messageId: 'msg_files', file: 'notes.md', full: true }, quiet: true });
+  const dialog = document.body.children.find(el => el.tagName === 'dialog');
+  const pre = descendants(dialog).find(el => el.tagName === 'pre');
+  assert.equal(pre.textContent, '<script>alert(1)</script>');
+  assert.equal(descendants(dialog).some(el => el.tagName === 'script'), false);
+  dialog.fire('keydown', { key: 'Escape' });
+  descendants(row).find(el => label(el) === 'Download notes.md').fire('click');
+  descendants(row).find(el => label(el) === 'Download report.pdf').fire('click');
+  await settle();
+  assert.deepEqual(blobs.map(b => b.type), ['text/plain;charset=utf-8', 'application/octet-stream']);
+  assert.equal(await blobs[1].text(), '%PDF-1.4');
+});
+
+test('request answers stage files and send them with the answer', async t => {
+  dom(t);
+  const drafts = new Map();
+  const ui = { draftFor: k => drafts.get(k) || '', setDraftFor: (k, v) => drafts.set(k, v), draftRev: () => 1, clearDraftIf() {}, setForm() {} };
+  const sent = [];
+  const ctx = { busy: () => false, notice() {}, send(msg, options) { sent.push(msg); options.onReply({ ok: true }); } };
+  const r = { id: 'hreq_files', messageId: 'msg_q', title: 'Send logs?', body: 'Attach them.', audience: 'human', state: 'open', revision: 1, routeRevision: 1, contentRevision: 1 };
+  const card = requestCard(r, { cell: { id: 'cell', requests: { [r.id]: r } }, ui, ctx });
+  card.fire('drop', { dataTransfer: { types: ['Files'], files: [textFile('run.log', 'boom')] } });
+  await settle();
+  drafts.set(`request:${r.id}`, 'Here');
+  descendants(card).find(el => el.attributes['data-focus-key'] === `request-submit:${r.id}`).fire('click');
+  assert.equal(sent[0].type, 'hive-request-answer');
+  assert.deepEqual(sent[0].images.map(i => [i.name, i.mime, i.alt]), [['run.log', 'text/plain', 'run.log']]);
+  assert.equal(imageDraft(ui, `request:${r.id}`).snapshot().length, 0);
+  const answered = { ...r, state: 'answered', answer: { author: 'human', text: 'Here', attachmentId: 'msg_answer', attachments: [{ file: 'run.log', alt: 'run.log', mime: 'text/plain', size: 4 }] }, delivery: { state: 'delivered' } };
+  const done = requestCard(answered, { cell: { id: 'cell', requests: { [r.id]: answered } }, ui, ctx });
+  assert.ok(descendants(done).some(el => el.attributes['aria-label'] === 'Download run.log'));
 });
