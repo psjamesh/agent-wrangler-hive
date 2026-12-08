@@ -1,7 +1,7 @@
 import { isHumanRequest as visibleToHuman, needsHuman, requestSubjectText, requestDisplay } from './request-state.js';
 import { h, markdown, relativeTime, sessionReference, linkBeads } from './dom.js';
 import { beadLinkOptions } from './bead-links.js';
-import { messageImages } from './attachments.js';
+import { messageImages, imageComposer, imageDraft } from './attachments.js';
 import { hiveLink, openHiveLink } from './deep-links.js';
 export { needsHuman } from './request-state.js';
 
@@ -22,11 +22,15 @@ function submitRequest(ui, r, ctx, type, extra = {}) {
   if (form.pending) return false;
   form.pending = true;
   const draftRev = ui.draftRev(key);
-  ctx.send({ type, request_id: r.id, revision: r.revision, route_revision: r.routeRevision, receipt: form.receipt ||= `req-${Date.now()}-${Math.random().toString(36).slice(2)}`, ...extra }, {
+  const files = type === 'hive-request-answer' ? imageDraft(ui, key) : null;
+  if (files?.busy()) { form.pending = false; ctx.notice('Wait for the attached files to finish staging.'); return false; }
+  const sentFiles = files ? files.snapshot() : [];
+  const images = files ? files.frames() : [];
+  ctx.send({ type, request_id: r.id, revision: r.revision, route_revision: r.routeRevision, receipt: form.receipt ||= `req-${Date.now()}-${Math.random().toString(36).slice(2)}`, ...(images.length ? { images } : {}), ...extra }, {
     onReply(frame) {
       form.pending = false;
       if (frame.ok) {
-        if (type === 'hive-request-answer') ui.clearDraftIf(key, draftRev);
+        if (type === 'hive-request-answer') { ui.clearDraftIf(key, draftRev); files.clear(sentFiles); }
         ctx.notice(type === 'hive-request-dismiss' ? 'Request dismissed.' : type === 'hive-request-retry' ? 'Delivery retried.' : 'Answer saved.', { severity: 'success' });
       } else {
         ctx.notice(frame.error || 'Could not update request. Review its current state before retrying.', { severity: 'error' });
@@ -69,7 +73,7 @@ export function requestCard(r, { cell, graph, api, ui, ctx, links = null }) {
     sessionLinks.length ? h('p', { class: 'hive-session-links' }, sessionLinks.map((link, i) => [i ? ' · ' : null, sessionReference(graph, link)])) : null,
     r.forwarded?.recommendation ? h('div', { class: 'hive-quote' }, 'Queen recommendation: ', md(r.forwarded.recommendation)) : null);
   if (r.audience === 'queen' && ['failed', 'uncertain'].includes(r.queenNotification?.state)) out.append(h('p', { class: 'hive-warning' }, `Queen notification ${r.queenNotification.state}: ${r.queenNotification.error || 'Check with the queen.'}`));
-  if (r.answer) out.append(h('div', { class: 'hive-request-answer' }, h('strong', {}, r.answer.author === 'human' ? 'Human answer' : 'Queen answer'), r.answer.optionId ? linked(h('p', {}, `Choice: ${(r.options || []).find(o => o.id === r.answer.optionId)?.label || r.answer.optionId} (${r.answer.optionId})`)) : null, r.answer.text ? md(r.answer.optionId ? `Note: ${r.answer.text}` : r.answer.text) : null, h('p', { class: 'hive-muted' }, `Answer delivery: ${r.delivery?.state || 'pending'}`, r.delivery?.error ? ` — ${r.delivery.error}` : '')));
+  if (r.answer) out.append(h('div', { class: 'hive-request-answer' }, h('strong', {}, r.answer.author === 'human' ? 'Human answer' : 'Queen answer'), r.answer.optionId ? linked(h('p', {}, `Choice: ${(r.options || []).find(o => o.id === r.answer.optionId)?.label || r.answer.optionId} (${r.answer.optionId})`)) : null, r.answer.text ? md(r.answer.optionId ? `Note: ${r.answer.text}` : r.answer.text) : null, r.answer.attachmentId ? messageImages({ id: r.answer.attachmentId, attachments: r.answer.attachments }, cell, ui, ctx) : null, h('p', { class: 'hive-muted' }, `Answer delivery: ${r.delivery?.state || 'pending'}`, r.delivery?.error ? ` — ${r.delivery.error}` : '')));
   if (r.resolution) out.append(h('p', { class: 'hive-muted' }, `Closed: ${r.resolution.reason} by ${r.resolution.by}`));
   const submit = (type, extra = {}) => submitRequest(ui, r, ctx, type, extra);
   if (r.state === 'open' && r.audience !== 'queen') {
@@ -78,6 +82,7 @@ export function requestCard(r, { cell, graph, api, ui, ctx, links = null }) {
     if (options.length) out.append(h('div', { class: 'hive-request-options', role: 'group', 'aria-label': 'Options' }, options.map((o, i) => h('button', { type: 'button', class: 'hive-request-option', disabled: busy || changed, 'data-focus-key': `request-option:${r.id}:${o.id}`, dataset: focusFallback, onclick: () => submit('hive-request-answer', { option_id: o.id, text: ui.draftFor(key).trim() }) }, h('span', { class: 'hive-request-option-num', 'aria-hidden': 'true' }, i + 1), h('span', { class: 'hive-request-option-text' }, inert(h('span', { class: 'hive-request-option-label' }, o.label)), o.description ? inert(h('span', { class: 'hive-request-option-description' }, o.description)) : null)))));
     const textarea = h('textarea', { rows: 3, maxlength: options.length ? 4000 : 20000, disabled: busy, onkeydown: e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); e.stopPropagation(); if (!busy && !changed) sendText(); } }, 'aria-label': `Answer request ${display.title}`, 'data-focus-key': `request-answer:${r.id}`, dataset: focusFallback, value: ui.draftFor(key), oninput: e => ui.setDraftFor(key, e.target.value) });
     out.append(h('label', {}, options.length ? 'Your answer, or a note with your choice' : 'Your answer', textarea));
+    out.append(imageComposer({ ui, key, textarea, root: out, onChange() {}, disabled: busy }));
     if (changed) out.append(h('p', { role: 'status', class: 'hive-warning' }, 'This request or route changed. Review the current question; your draft is kept.'), h('button', { type: 'button', class: 'hive-btn', onclick: () => { form.signature = sig; form.receipt = null; ui.setForm(`request-update:${r.id}`, Date.now()); } }, 'Review current request'));
     out.append(h('div', { class: 'hive-request-actions' },
       h('button', { type: 'button', class: 'hive-btn hive-btn-primary', disabled: busy || changed, 'data-focus-key': `request-submit:${r.id}`, dataset: focusFallback, onclick: sendText }, options.length ? 'Send' : 'Answer request'),

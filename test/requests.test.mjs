@@ -988,7 +988,7 @@ for (const role of ['queen', 'worker', 'reviewer', 'helper']) test(`${role} requ
   if (role !== 'queen') {
     assert.equal((await humanImage(f, r)).missing, true);
     assert.equal(humanConversationDoc(f.rt.metadata.read(), 'cell').conversation.cell.length, 0);
-    assert.deepEqual(requests.requestContext(f.rt, resolveCaller(f.rt, f.host, queen, 'cell')).input_requests[0].attachments, r.attachments);
+    assert.deepEqual(requests.requestContext(f.rt, resolveCaller(f.rt, f.host, queen, 'cell')).input_requests[0].attachments, r.attachments.map(a => ({ ...a, file_path: path.join(messageDir(f.rt, 'cell', r.messageId), a.file) })));
     const forwarded = await requests.forwardRequest(f.rt, f.host, queen, { request_id: r.id, ...rev(r) });
     assert.equal(forwarded.id, r.id);
     assert.equal(forwarded.messageId, r.messageId);
@@ -999,7 +999,7 @@ for (const role of ['queen', 'worker', 'reviewer', 'helper']) test(`${role} requ
   const got = await humanImage(f, r);
   assert.equal(got.mime, 'image/png');
   assert.deepEqual(Buffer.from(got.dataBase64, 'base64'), PNG);
-  assert.deepEqual(requests.listMine(f.rt, f.host, caller)[0].attachments, r.attachments);
+  assert.deepEqual(requests.listMine(f.rt, f.host, caller)[0].attachments, r.attachments.map(a => ({ ...a, file_path: path.join(messageDir(f.rt, 'cell', r.messageId), a.file) })));
 });
 
 test('request attachments reject invalid files atomically with the shared validation', async t => {

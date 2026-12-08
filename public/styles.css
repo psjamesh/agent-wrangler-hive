@@ -1645,6 +1645,10 @@ span.hive-bead-reference { text-decoration: underline dotted; text-underline-off
 .hive-image-controls span { overflow-wrap: anywhere; }
 .hive-image-controls button { color: inherit; background: transparent; border: 1px solid #8888; border-radius: 5px; padding: 6px 12px; }
 .hive-image-thumb:focus-visible, .hive-image-controls button:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+.hive-image-tray li.hive-file-item { display: flex; align-items: center; gap: 4px; }
+.hive-file-chip { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; max-width: 100%; padding: 4px 8px; border: 1px solid #8886; border-radius: 7px; background: #8881; font-size: 12px; }
+.hive-file-name { font-weight: 600; overflow-wrap: anywhere; }
+.hive-file-text { margin: 0; max-height: 78vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; }
 
 .hive-pm-untracked .hive-pm-line { stroke: var(--warn-fg, #b45309); }
 

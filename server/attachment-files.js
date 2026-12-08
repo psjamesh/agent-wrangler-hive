@@ -1,10 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
-import { MAX_IMAGE_BYTES, MAX_ATTACHMENTS, KINDS, safeId, imageName, validate, decodeImageFrame, sniffImage } from './attachment-validation.js';
+import { MAX_ATTACHMENTS, safeId, attachmentName, validate, decodeFrame, sniffImage, maxBytesFor, checkTotal, clientName } from './attachment-validation.js';
 
 const name = (s) => {
-  if (typeof s !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,109}$/.test(s)) throw new Error('Invalid stored image name');
+  if (typeof s !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,109}$/.test(s)) throw new Error('Invalid stored attachment name');
   return s;
 };
 const identity = (st) => ({ dev: st.dev, ino: st.ino });
@@ -22,18 +22,19 @@ function enter(file, create = false, exclusive = false) {
   } finally { fs.closeSync(fd); }
   return identity(st);
 }
-function regular(file, max = MAX_IMAGE_BYTES) {
+const tooLarge = (max) => new Error(`File is over ${max / 1024 / 1024} MB`);
+function regular(file, max = maxBytesFor(file)) {
   const st = fs.lstatSync(name(file));
   if (!st.isFile() || st.isSymbolicLink()) throw new Error('Must be a regular file, not a symlink');
-  if (st.size > max) throw new Error('Image is over 5 MB');
+  if (st.size > max) throw tooLarge(max);
   const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
   try {
     const got = fs.fstatSync(fd);
-    if (!got.isFile() || !same(got, st)) throw new Error('Image changed while opening');
+    if (!got.isFile() || !same(got, st)) throw new Error('File changed while opening');
     const bytes = Buffer.alloc(max + 1);
     let n = 0;
     while (n < bytes.length) { const size = fs.readSync(fd, bytes, n, bytes.length - n, null); if (!size) break; n += size; }
-    if (n > max) throw new Error('Image is over 5 MB');
+    if (n > max) throw tooLarge(max);
     return bytes.subarray(0, n);
   } finally { fs.closeSync(fd); }
 }
@@ -53,19 +54,21 @@ try {
   const cell = (id, create = false) => { reset(); enter('attachments', create); enter(safeId(id), create); };
   let result = {};
   if (action === 'adopt') {
-    if (!Array.isArray(job.attachments) || job.attachments.length > MAX_ATTACHMENTS) throw new Error('Attach at most 4 images per message.');
+    if (!Array.isArray(job.attachments) || job.attachments.length > MAX_ATTACHMENTS) throw new Error('Attach at most 4 files per message.');
     cell(job.cellId, true);
     const parent = process.cwd(), parentId = identity(fs.statSync('.'));
     if (!job.client) { enter('inbox', true); enter(safeId(job.sessionId), true); }
+    const taken = new Set();
     const all = job.attachments.map((a, i) => {
-      const file = job.client ? `image-${i + 1}${KINDS.find(k => k.mime === a.mime)?.exts[0] || '.invalid'}` : a?.file;
+      const file = job.client ? clientName(a, i, taken) : a?.file;
       try {
-        if (!imageName(file)) validate(file, Buffer.alloc(0));
-        const bytes = job.client ? decodeImageFrame(a.dataBase64, file) : regular(file);
-        const kind = validate(file, bytes);
-        return { file, bytes, mime: kind.mime, alt: typeof a.alt === 'string' ? a.alt.slice(0, 500) : file };
-      } catch (e) { throw new Error(`${file}: could not read image: ${e.message}`); }
+        if (!attachmentName(file)) validate(file, Buffer.alloc(0));
+        const bytes = job.client ? decodeFrame(a.dataBase64, file) : regular(file);
+        const { kind, warning } = validate(file, bytes);
+        return { file, bytes, mime: kind.mime, alt: typeof a.alt === 'string' ? a.alt.slice(0, 500) : file, ...(kind.image ? {} : { size: bytes.length }), ...(warning ? { warning } : {}) };
+      } catch (e) { throw new Error(`${file}: could not read file: ${e.message}`); }
     });
+    checkTotal(all);
     process.chdir(parent); if (!same(parentId, fs.statSync('.'))) throw new Error('Attachment parent changed');
     let made;
     try {
@@ -83,8 +86,9 @@ try {
       let temp;
       try {
         cell(request.cellId); enter(safeId(request.messageId));
-        const source = regular(request.file); validate(request.file, source);
-        if (request.full) { images.push({ index, mime: sniffImage(source).mime, dataBase64: source.toString('base64') }); continue; }
+        const source = regular(request.file); const { kind } = validate(request.file, source);
+        if (request.full) { images.push({ index, mime: kind.mime, dataBase64: source.toString('base64') }); continue; }
+        if (!kind.image) throw new Error('No thumbnail for a file attachment');
         const cacheId = enter('thumbs', true), cachePath = process.cwd();
         const thumb = `${request.file}.jpg`;
         let bytes;

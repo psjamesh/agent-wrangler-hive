@@ -7,8 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { HiveError } from './ops.js';
 import { assertCurrent, runtimeKey } from './lifetime.js';
-import { MAX_IMAGE_BYTES, MAX_ATTACHMENTS, imageName, safeId } from './attachment-validation.js';
-export { MAX_IMAGE_BYTES, MAX_ATTACHMENTS, imageName, sniffImage } from './attachment-validation.js';
+import { MAX_ATTACHMENTS, imageName, attachmentName, safeId } from './attachment-validation.js';
+export { MAX_IMAGE_BYTES, MAX_FILE_BYTES, MAX_MESSAGE_BYTES, MAX_ATTACHMENTS, imageName, attachmentName, sniffImage } from './attachment-validation.js';
 
 const runFile = promisify(execFile);
 const fileWorker = fileURLToPath(new URL('./attachment-files.js', import.meta.url));
@@ -87,7 +87,7 @@ export async function attachmentsInbox(rt, cellId, sessionId) {
   return path.join(rt.paths.root, ...cellParts(cellId), 'inbox', safeId(sessionId));
 }
 export async function adoptAttachments(rt, cellId, messageId, attachments = [], { client = false, sessionId } = {}) {
-  if (!Array.isArray(attachments) || attachments.length > MAX_ATTACHMENTS) throw new HiveError('Attach at most 4 images per message.');
+  if (!Array.isArray(attachments) || attachments.length > MAX_ATTACHMENTS) throw new HiveError('Attach at most 4 files per message.');
   const sources = client ? attachments.filter(a => a && typeof a === 'object' && !Array.isArray(a) && !['path', 'file', 'filePath', 'file_path'].some(k => k in a)) : attachments;
   if (!sources.length) return [];
   await rt.attachmentRecovery;
@@ -103,10 +103,20 @@ export async function removeAttachmentBatch(rt, cellId, messages) {
   catch (e) { rt.log?.(`hive: attachment cleanup failed: ${e.message}`); }
 }
 export const removeAttachments = (rt, cellId, messageId) => removeAttachmentBatch(rt, cellId, [messageId]);
+export function ownedAttachments(doc, cellId, messageId) {
+  const m = (doc.conversation?.[cellId] || []).find(x => x.id === messageId);
+  if (m) return m.attachments || [];
+  const r = Object.values(doc.requests || {}).find(x => x.cellId === cellId && x.answer?.attachmentId === messageId);
+  return r?.answer.attachments || [];
+}
+export const answerAttachmentIds = (doc, cellId) => Object.values(doc.requests || {}).filter(r => r.cellId === cellId && r.answer?.attachmentId).map(r => r.answer.attachmentId);
+export const withPaths = (rt, cellId, messageId, list) => list?.length ? list.map(a => ({ ...a, file_path: path.join(messageDir(rt, cellId, messageId), a.file) })) : list;
+export const attachmentLine = (dir, a) => a.mime?.startsWith('image/') ? `Image: ${a.alt} (${dir}/${a.file})` : `File: ${a.alt}${a.warning ? ` [warning: ${a.warning}]` : ''} (${dir}/${a.file})`;
+export const attachmentLines = (rt, cellId, messageId, list) => (list || []).map(a => attachmentLine(messageDir(rt, cellId, messageId), a));
 const queues = new WeakMap();
 function imageRequest(rt, cellId, messageId, file, full, run) {
-  const m = (rt.metadata.read().conversation[cellId] || []).find(x => x.id === messageId);
-  if (!m?.attachments?.some(a => a.file === file) || !imageName(file)) return Promise.resolve(null);
+  const owned = ownedAttachments(rt.metadata.read(), cellId, messageId);
+  if (!owned.some(a => a.file === file) || !(full ? attachmentName(file) : imageName(file))) return Promise.resolve(null);
   if (!queues.has(runtimeKey(rt))) queues.set(runtimeKey(rt), { pending: new Map(), ready: [], scheduled: false });
   const queue = queues.get(runtimeKey(rt)), key = `${cellId}/${messageId}/${file}/${full}`;
   if (queue.pending.has(key)) return queue.pending.get(key);
@@ -125,9 +135,9 @@ async function flushImages(rt, queue) {
   for (let i = 0; i < batch.length; i++) {
     const item = batch[i], got = images.find(x => x.index === i);
     const cell = rt.metadata.cell(item.cellId);
-    const retained = !rt.metadata.error && cell && !cell.snapshot && (rt.metadata.read().conversation[item.cellId] || []).some(m => m.id === item.messageId && m.attachments?.some(a => a.file === item.file));
+    const retained = !rt.metadata.error && cell && !cell.snapshot && ownedAttachments(rt.metadata.read(), item.cellId, item.messageId).some(a => a.file === item.file);
     queue.pending.delete(item.key);
-    item.resolve(retained && got?.dataBase64 ? { bytes: Buffer.from(got.dataBase64, 'base64'), mime: got.mime } : null);
+    item.resolve(retained && typeof got?.dataBase64 === 'string' ? { bytes: Buffer.from(got.dataBase64, 'base64'), mime: got.mime } : null);
   }
 }
 export const readAttachment = (rt, cellId, messageId, file) => imageRequest(rt, cellId, messageId, file, true);
@@ -135,6 +145,6 @@ export const attachmentThumbnail = (rt, cellId, messageId, file, run) => imageRe
 export async function cleanupOrphanAttachments(rt) {
   if (rt.metadata.error || !fs.existsSync(path.join(rt.paths.root, 'attachments'))) return;
   const doc = rt.metadata.read();
-  try { await pinned(rt, { action: 'cleanup', cells: Object.keys(doc.cells).map(cellId => ({ cellId, messages: (doc.conversation[cellId] || []).map(m => m.id) })) }); }
+  try { await pinned(rt, { action: 'cleanup', cells: Object.keys(doc.cells).map(cellId => ({ cellId, messages: [...(doc.conversation[cellId] || []).map(m => m.id), ...answerAttachmentIds(doc, cellId)] })) }); }
   catch (e) { rt.log?.(`hive: attachment recovery failed: ${e.message}`); }
 }

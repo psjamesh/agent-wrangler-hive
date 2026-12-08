@@ -5,7 +5,7 @@ import { beadReferences } from '../public/bead-references.js';
 import { hiveLink } from '../public/deep-links.js';
 import { createHash } from 'node:crypto';
 import { maySeeRequest } from './request-visibility.js';
-import { adoptAttachments, removeAttachments, removeAttachmentBatch, attachmentsInbox, messageDir } from './attachments.js';
+import { adoptAttachments, removeAttachments, removeAttachmentBatch, attachmentsInbox, messageDir, attachmentLine } from './attachments.js';
 import { newId } from './metadata-store.js';
 import { isBeadId } from './bead-model.js';
 import { requireBeadAccess, requireQueen, cellOfBead, resolveCaller, AccessError, COORDINATING_ROLES } from './access.js';
@@ -815,7 +815,7 @@ async function publishMessage(rt, host, actor, { text: body, bead_id, reply_to, 
   }
   if (!replyTo && !threadId && !newTopic) refuseMissingDestination(destinationCandidates(rt, actor, cell.id, beadId));
   const id = newId('msg');
-  if (attachments?.length) requireQueen(actor, 'attach images');
+  if (attachments?.length) requireQueen(actor, 'attach files');
   const kept = await adoptAttachments(rt, cell.id, id, attachments, { sessionId: actor.sessionId });
   const removed = [];
   const at = Date.now();
@@ -825,7 +825,7 @@ async function publishMessage(rt, host, actor, { text: body, bead_id, reply_to, 
   try {
     actor = resolveCaller(rt, host, actor.sessionId, cell.id);
     queen = actor.role === 'queen';
-    if (kept.length || listed.length) requireQueen(actor, 'attach images or answer human messages');
+    if (kept.length || listed.length) requireQueen(actor, 'attach files or answer human messages');
     beadRef(rt, cell.id, bead_id, actor); replyRef(rt, cell.id, reply_to); answersRef(rt, cell.id, answers);
     requireAudienceTarget(rt.metadata.read(), cell.id, threadId, replyTo, actor);
     const mentions = publishedBeadMentions(rt, clean);
@@ -964,7 +964,7 @@ export function deliveryText({ cell, taskName, message, bead, target, thread, at
     lines.push(`Re ${who}: "${clip(oneLine(target.text), QUOTE_LIMIT)}"`);
   }
   lines.push('', message.text);
-  for (const a of message.attachments || []) lines.push(`Image: ${a.alt} (${attachmentDir}/${a.file})`);
+  for (const a of message.attachments || []) lines.push(attachmentLine(attachmentDir, a));
   return lines.join('\n');
 }
 
