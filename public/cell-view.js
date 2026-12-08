@@ -150,7 +150,7 @@ export function beadTile(ctx, bead, tile, kids) {
   if (stale && kind !== 'review-stale') marks.push({ kind: 'review-stale', title: stale });
   if (waitReason && kind !== 'waiting') marks.push({ kind: 'recorded-wait', title: `Waiting for: ${waitReason}` });
   const detail = `${externalWait ? 'Waiting on something outside this hive. ' : ''}${waitReason ? `Waiting for: ${waitReason}. ` : ''}${attachmentText ? `${attachmentText} ` : ''}Work: ${isHead ? `${countText}; ` : ''}${own}. ${agentText}.${waitReasons.length ? ` Waiting: ${waitReasons.join('; ')}.` : ''}`;
-  const menu = isHead || Boolean(cell?.enabled && !snap && !cell.retired && bead.status !== 'closed' && bead.kind !== 'external');
+  const menu = isHead || Boolean(cell?.enabled && !snap && !cell.retired && bead.status !== 'closed');
   return {
     id: bead.id,
     cellId: tile.cellId,

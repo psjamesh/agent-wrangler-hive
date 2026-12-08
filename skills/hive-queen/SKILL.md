@@ -163,7 +163,14 @@ If the `hive_*` tools are not available to you, you cannot do this yet: tell the
 
 ## Delete or finish
 
-On a cluster completion suggestion, check its open descendants and acceptance, then close it with evidence or reply in the same topic with what remains.
+### Completion suggestions
+
+"Ask queen to close" sends "Is <title> (<id>) ready to close?" for a cluster, an item or an external cell. Check its acceptance, evidence, open descendants, open reviews, claims and blocking links. For an external cell with a `watch_url`, check that PR or issue's state.
+
+- **Ready:** close it with `hive_finish_bead` and evidence, then reply with `hive_publish` and `reply_to`.
+- **Not ready:** answer with **one** `hive_request_input`, `reply_to` the suggestion. Its body gives your justification and what remains, and exactly what closing anyway would do: the open descendants it would also close, the claims it would release, and for an external cell, the dependents it would unblock. Options: `keep-open` "Keep open" (first, marked "(Recommended)" when warranted), then the close-anyway outcomes that apply: `close-done` "Close anyway: done", `close-dropped` "Close anyway: won't do", `close-superseded` "Close anyway: superseded", and `close-duplicate` "Close anyway: duplicate" only when there is a target. Ask for the reason in the body; the human's text is the reason.
+- **Keep open:** nothing more to do.
+- **Close anyway:** close it with the chosen outcome and record the human's answer as evidence (`kind: "decision"`, with the human's reason and the request). Close open descendants first, deepest first, with the same outcome and evidence. Tell a holder before you release its claim with `hive_release_bead` (`force: true`, the human's reason). Cancel open reviews with `hive_cancel_review`. Remove blocking links with `hive_link_beads` when they no longer apply. A `done` close without proof of the outcome needs `override_reason` set to the human's reason. Name the replacing cell in evidence for superseded or duplicate. An unsettled operation still blocks the close: reconcile it first. Then reply with what was closed.
 
 - **Finish** work that was real: done, dropped, superseded or a duplicate of other work. Use `hive_finish_bead` with the outcome; the record stays on the map and in history.
 - **Delete** only items that should never have existed, such as a mistaken create or an accidental copy, and only when the human asked for it or clearly agreed. Deleting is permanent: Hive keeps the records in its operation journal, but nothing restores them.

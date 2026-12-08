@@ -7,7 +7,7 @@ import { beadTile, primaryKind, markWords } from '../public/cell-view.js';
 import { hexPath } from '../public/hex-grid.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createBeads, claimBead, finishBead, readyBeads, reconcileForAgent, updateBead, waitingOn } from '../server/ops.js';
+import { createBeads, claimBead, finishBead, readyBeads, reconcileForAgent, releaseBead, updateBead, waitingOn } from '../server/ops.js';
 import { buildGraph, actorFor } from '../server/bead-model.js';
 
 const raw = (id, parent = 'ws', extra = {}) => ({ id, title: id, status: 'open', assignee: null, metadata: { hive_kind: 'work' }, dependencies: parent ? [{ issue_id: id, depends_on_id: parent, type: 'parent-child' }] : [], ...extra });
@@ -2469,6 +2469,33 @@ test('group completion also checks evidence before its fenced writes', async () 
   assert.equal(f.live.a.metadata.hive_evidence.at(-1).detail, 'All child acceptance verified.');
 });
 
+
+test('a queen can close a cluster anyway on the human\'s reason, child by child, with existing tools', async () => {
+  const f = fixture(); reviewFixture(f);
+  f.rt.beads.close = async id => { f.live[id].status = 'closed'; };
+  f.rt.beads.release = async (id, who, { status }) => { f.live[id].assignee = null; f.live[id].status = status; };
+  f.rt.beads.finishFenced = async (id, patch, who, check) => {
+    check({ issues: Object.values(f.live), errors: [] });
+    f.live[id].status = 'closed';
+    f.live[id].metadata.hive_evidence = patch.evidence;
+  };
+  f.live.a.assignee = actorFor('worker-1');
+  f.live.a.status = 'in_progress';
+  f.live.a.metadata.hive_evidence = [{ kind: 'pr', label: 'Unmerged attempt', url: 'https://github.com/example/project/pull/7' }];
+  await f.rt.snapshots.refresh();
+  const reason = { kind: 'decision', label: 'Human chose to close anyway', detail: 'No longer needed after the redesign.' };
+  await assert.rejects(finishBead(f.rt, f.actor(), { bead_id: 'ws', outcome: 'dropped', summary: 'Closed anyway', evidence: [reason] }), /not finished yet/);
+  await assert.rejects(finishBead(f.rt, f.actor(), { bead_id: 'a', outcome: 'dropped', summary: 'Closed anyway', evidence: [reason] }), /claimed by/);
+  await releaseBead(f.rt, f.actor(), { bead_id: 'a', force: true, reason: 'Human chose to close the cluster anyway.', status: 'open' });
+  await finishBead(f.rt, f.actor(), { bead_id: 'a', outcome: 'dropped', summary: 'Closed anyway', evidence: [reason] });
+  await assert.rejects(finishBead(f.rt, f.actor(), { bead_id: 'b', outcome: 'done', summary: 'Closed anyway' }), /no evidence/);
+  await finishBead(f.rt, f.actor(), { bead_id: 'b', outcome: 'done', summary: 'Closed anyway', override_reason: reason.detail });
+  await f.rt.snapshots.refresh();
+  await finishBead(f.rt, f.actor(), { bead_id: 'ws', outcome: 'dropped', summary: 'Closed anyway', evidence: [reason] });
+  assert.deepEqual(['a', 'b', 'ws'].map(id => f.live[id].status), ['closed', 'closed', 'closed']);
+  assert.equal(f.live.ws.metadata.hive_evidence.at(-1).detail, reason.detail);
+  assert.equal(f.live.b.metadata.hive_evidence.at(-1).kind, 'completion-override');
+});
 
 for (const version of ['1.95.0', '2.0.0', '2.2.0', '3.0.0']) for (const holder of ['aw:worker-1', null]) test(`manual archived restore reclaims and rebinds available work (${version}, ${holder})`, async () => {
   const f = fixture(2);

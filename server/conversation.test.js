@@ -729,14 +729,25 @@ test('item close requests name the item and deduplicate concurrent delivery unti
   assert.equal((await ask()).created, true);
 });
 
-for (const mode of ['closed', 'external', 'snapshot', 'retired', 'disabled', 'outside']) test(`item close requests reject ${mode}`, async t => {
+test('external items accept close requests', async t => {
+  const f = await fixture(t);
+  f.cell.rootBeadId = 'root';
+  f.rt.snapshots.hierarchyCurrent = true;
+  f.rt.snapshots.graph.beads = { root: { id: 'root', kind: 'goal' }, ext: { id: 'ext', parentId: 'root', kind: 'external', status: 'open', title: 'Upstream fix' } };
+  const result = await humanAction(f, 'hive-bead-suggest-completion', { beadId: 'ext' });
+  assert.equal(result.ok, true);
+  assert.equal(result.created, true);
+  assert.equal(f.list()[0].text, 'Is Upstream fix (ext) ready to close?');
+  assert.equal(f.list()[0].completionSuggestion, true);
+});
+
+for (const mode of ['closed', 'snapshot', 'retired', 'disabled', 'outside']) test(`item close requests reject ${mode}`, async t => {
   const f = await fixture(t);
   f.cell.rootBeadId = 'root';
   f.rt.snapshots.hierarchyCurrent = true;
   f.rt.snapshots.graph.beads = { root: { id: 'root', kind: 'goal' }, item: { id: 'item', parentId: 'root', kind: 'work', status: 'open', title: 'Example item' } };
   const item = f.rt.snapshots.graph.beads.item;
   if (mode === 'closed') item.status = 'closed';
-  else if (mode === 'external') item.kind = 'external';
   else if (mode === 'outside') item.parentId = 'elsewhere';
   else f.rt.metadata.mutate(d => { if (mode === 'disabled') d.cells[f.cell.id].enabled = false; else d.cells[f.cell.id][mode] = mode === 'snapshot' ? {} : true; });
   const result = await humanAction(f, 'hive-bead-suggest-completion', { beadId: 'item' });
