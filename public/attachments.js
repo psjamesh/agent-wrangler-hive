@@ -120,7 +120,7 @@ function saveFile(a, bytes) {
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 function fileChips(m, cell, ui, ctx, files) {
-  const fetchFile = (a, done) => ctx.send({ type: 'hive-image', cellId: cell.id, messageId: m.id, file: a.file, full: true }, { onReply: (frame) => done(frame.ok && frame.dataBase64 ? bytesOf(frame.dataBase64) : null), quiet: true });
+  const fetchFile = (a, done) => ctx.send({ type: 'hive-image', cellId: cell.id, messageId: m.id, file: a.file, full: true }, { onReply: (frame) => done(frame.ok && typeof frame.dataBase64 === 'string' ? bytesOf(frame.dataBase64) : null), quiet: true });
   const preview = (a) => {
     const openerKey = `file:${cell.id}:${m.id}:${a.file}`;
     const dialog = h('dialog', { class: 'hive-image-zoom hive-file-preview', 'aria-label': `Preview ${a.alt || a.file}` });

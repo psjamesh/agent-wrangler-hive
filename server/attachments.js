@@ -137,7 +137,7 @@ async function flushImages(rt, queue) {
     const cell = rt.metadata.cell(item.cellId);
     const retained = !rt.metadata.error && cell && !cell.snapshot && ownedAttachments(rt.metadata.read(), item.cellId, item.messageId).some(a => a.file === item.file);
     queue.pending.delete(item.key);
-    item.resolve(retained && got?.dataBase64 ? { bytes: Buffer.from(got.dataBase64, 'base64'), mime: got.mime } : null);
+    item.resolve(retained && typeof got?.dataBase64 === 'string' ? { bytes: Buffer.from(got.dataBase64, 'base64'), mime: got.mime } : null);
   }
 }
 export const readAttachment = (rt, cellId, messageId, file) => imageRequest(rt, cellId, messageId, file, true);

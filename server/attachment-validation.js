@@ -71,7 +71,7 @@ export function checkTotal(items) {
 export function clientName(a, i, taken) {
   const claimed = KINDS.find((k) => k.mime === a?.mime);
   const raw = typeof a?.name === 'string' ? a.name : '';
-  const target = claimed?.image ? claimed : kindOf(raw);
+  const target = raw ? kindOf(raw) : claimed?.image ? claimed : null;
   if (!target) return `file-${i + 1}.invalid`;
   if (target.image) return `image-${i + 1}${target.exts[0]}`;
   const ext = path.extname(raw).toLowerCase();

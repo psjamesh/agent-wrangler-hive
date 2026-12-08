@@ -281,3 +281,23 @@ test('request answers stage files and send them with the answer', async t => {
   const done = requestCard(answered, { cell: { id: 'cell', requests: { [r.id]: answered } }, ui, ctx });
   assert.ok(descendants(done).some(el => el.attributes['aria-label'] === 'Download run.log'));
 });
+
+test('a zero-byte text file opens empty and downloads instead of showing as unavailable', async t => {
+  dom(t);
+  const before = { URL: globalThis.URL }, blobs = [];
+  globalThis.URL = { createObjectURL: blob => { blobs.push(blob); return 'blob:test/empty'; }, revokeObjectURL() {} };
+  t.after(() => Object.assign(globalThis, before));
+  const notices = [];
+  const ctx = { notice: (text) => notices.push(text), send(msg, options) { options.onReply({ ok: true, mime: 'text/plain', dataBase64: '' }); } };
+  const row = messageImages({ id: 'msg_empty', attachments: [{ file: 'empty.txt', alt: 'empty.txt', mime: 'text/plain', size: 0 }] }, { id: 'cell' }, {}, ctx);
+  descendants(row).find(el => el.attributes['aria-label'] === 'Open empty.txt').fire('click');
+  await settle();
+  const dialog = document.body.children.find(el => el.tagName === 'dialog');
+  assert.equal(descendants(dialog).find(el => el.tagName === 'pre').textContent, '');
+  dialog.fire('keydown', { key: 'Escape' });
+  descendants(row).find(el => el.attributes['aria-label'] === 'Download empty.txt').fire('click');
+  await settle();
+  assert.equal(blobs.length, 1);
+  assert.equal(blobs[0].size, 0);
+  assert.deepEqual(notices, []);
+});

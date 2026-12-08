@@ -195,3 +195,30 @@ test('a worker request file reaches the queen as a readable path and stays priva
   await requests.forwardRequest(f.rt, f.host, queen, { request_id: r.id, revision: r.revision, route_revision: r.routeRevision });
   assert.equal((await f.read(r.messageId, 'trace.json')).mime, 'application/json');
 });
+
+test('zero-byte text files are kept and read back as empty, never as missing', async t => {
+  const f = fixture(t);
+  for (const name of ['empty.txt', 'empty.md', 'empty.csv', 'empty.jsonl']) await f.put(name, Buffer.alloc(0));
+  const out = await f.send(['empty.txt', 'empty.md', 'empty.csv', 'empty.jsonl'].map(file => ({ file })));
+  for (const file of ['empty.txt', 'empty.jsonl']) {
+    const got = await readAttachment(f.rt, 'cell', out.message_id, file);
+    assert.equal(got.bytes.length, 0, file);
+  }
+  const human = await f.human([{ mime: 'text/plain', name: 'blank.txt', dataBase64: '' }]);
+  const reply = await f.read(human.id, 'blank.txt');
+  assert.equal(reply.missing, undefined);
+  assert.equal(reply.dataBase64, '');
+  assert.equal(reply.mime, 'text/plain');
+});
+
+test('a supplied filename decides the type before any claimed image MIME', async t => {
+  const f = fixture(t);
+  const png = PNG.toString('base64');
+  for (const name of ['a.pdf.html', 'logo.svg', 'run.sh']) await assert.rejects(f.human([{ mime: 'image/png', name, dataBase64: png }]), /bare/, name);
+  await assert.rejects(f.human([{ mime: 'image/png', name: 'notes.txt', dataBase64: png }]), /UTF-8|NUL/);
+  const named = await f.human([{ mime: 'image/png', name: 'shot.png', dataBase64: png }]);
+  assert.deepEqual(named.attachments.map(a => [a.file, a.mime]), [['image-1.png', 'image/png']]);
+  const pasted = await f.human([{ mime: 'image/png', dataBase64: png }]);
+  assert.deepEqual(pasted.attachments.map(a => [a.file, a.mime]), [['image-1.png', 'image/png']]);
+  await assert.rejects(f.human([{ mime: 'application/pdf', dataBase64: PDF.toString('base64') }]), /bare/);
+});
