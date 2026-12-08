@@ -3,6 +3,8 @@ import { workReservations, sessionActivity, trackedHelperBinding } from './work-
 import { ciWaitAttention, ciWaitSuppresses, reconcileCiWaits } from './ci-waits.js';
 import { monitoringProblem } from './monitoring.js';
 import { explicitResume, linksResolved, resolveLinkWaits, structuredWait, waitStatus, STRUCTURED_WAIT_HELP } from './link-waits.js';
+
+export const PARKED_WORK_HELP = 'If the human parked it ("not yet", "later", "follow-up"), do not leave it open: set status "deferred" with resume_review_at or resume_after_bead using hive_update_bead, or add an open prerequisite with hive_link_beads (type "blocks"). Ready work counts toward "Queen not responding".';
 import { pickupState, defaultPickupProblem, idleReadyProblem, idleReadyAvailable } from './pickup.js';
 import { prRepository } from './pr-labels.js';
 import { availableSessionHref } from './session-links.js';
@@ -164,7 +166,7 @@ export function collectWatchdog(rt, host, cell, now = Date.now(), index = watchd
     const idleAnchor = cell.idleReadyAnchors?.[bead.id];
     if (idleProblem && idleAnchor && now - idleAnchor.at >= settings.idleReadyMinutes * 60000) {
       add('idle_ready_work', bead.id, idleAnchor.at, idleAnchor.at,
-        `Ready work ${bead.title || bead.id} cannot start despite free capacity: ${idleProblem}.`, { bead_id: bead.id });
+        `Ready work ${bead.title || bead.id} cannot start despite free capacity: ${idleProblem}. ${PARKED_WORK_HELP}`, { bead_id: bead.id });
     }
     const pickupProblem = defaultPickupProblem(rt, host, cell, bead, rt.snapshots.graph, index.asked.get(cell.id) || new Set(), now);
     if (pickupProblem) add('pickup_unavailable', bead.id, pickupProblem, now, `Free work capacity cannot start scoped work: ${pickupProblem}`, { bead_id: bead.id });

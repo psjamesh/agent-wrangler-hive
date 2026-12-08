@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { setPickup, createPickupDispatcher } from '../server/pickup.js';
 import { pickupFixture } from './helpers/pickup.mjs';
 import { collectWatchdog, createWatchdog, setWatchdogSettings } from '../server/watchdog.js';
+import { queenResponseState } from '../server/projection.js';
 
 const MIN = 60000;
 const flags = f => collectWatchdog(f.rt, f.host, f.doc().cells.cell, f.now()).filter(x => x.kind === 'idle_ready_work');
@@ -103,5 +104,26 @@ for (const mode of ['held', 'disarmed', 'reconciliation', 'rearmed held']) {
     assert.equal(attention[0].kind, mode === 'reconciliation' ? 'pickup_held' : 'idle_ready_work');
     assert.doesNotMatch(attention[0].reason, /No worker profile/i);
     if (mode === 'rearmed held') assert.doesNotMatch(attention[0].reason, /explicit rearm/i);
+  });
+}
+
+for (const parked of ['open', 'deferred', 'blocks prerequisite']) {
+  test(`${parked} parked work ${parked === 'open' ? 'keeps' : 'stops'} counting toward queen not responding`, async () => {
+    const f = await fixture();
+    if (parked === 'deferred') { f.live.a.status = 'deferred'; f.live.a.metadata.hive_resume = { reviewAt: '2099-01-01' }; }
+    if (parked === 'blocks prerequisite') { f.live.b.status = 'in_progress'; f.live.b.assignee = 'aw:queen'; f.live.a.dependencies.push({ issue_id: 'a', depends_on_id: 'b', type: 'blocks' }); }
+    await f.rt.snapshots.refresh();
+    await f.watchdog.run(); f.advance(20 * MIN); await f.watchdog.run();
+    const cell = f.doc().cells.cell;
+    const ready = flags(f).filter(x => x.bead_id === 'a');
+    const pending = queenResponseState(f.doc(), cell).pendingSince;
+    if (parked === 'open') {
+      assert.equal(ready.length, 1);
+      assert.match(ready[0].reason, /deferred.*resume_review_at.*resume_after_bead.*hive_update_bead.*hive_link_beads.*blocks/);
+      assert.notEqual(pending, null);
+    } else {
+      assert.deepEqual(ready, []);
+      assert.equal(pending, null);
+    }
   });
 }
