@@ -1,6 +1,7 @@
 import { trackEvidencePrs } from './pr-evidence.js';
 import { activeWorkerRestores } from './worker-restores.js';
 import { settleClosedBeadWait } from './ci-waits.js';
+import { watchUrlArg } from './external-watch.js';
 import { requireStructuredWait, waitStatus } from './link-waits.js';
 import { consumePickup, managedPickupReceipt, pickupState } from './pickup.js';
 import { storedRole, apiRole, holdsBead } from './bead-sessions.js';
@@ -918,6 +919,7 @@ export async function createBeads(rt, actor, { beads = [], links = [] }) {
       acceptance: text(b.acceptance, `beads[${i}].acceptance`, LIMITS.long) || '',
       summary: text(b.summary, `beads[${i}].summary`, LIMITS.long) || '',
       nextAction: text(b.next_action, `beads[${i}].next_action`, LIMITS.short) || undefined,
+      watchUrl: watchUrlArg(b.watch_url, kind, `beads[${i}].watch_url`) || undefined,
       status: status === 'open' ? undefined : status,
       parentRaw: b.parent,
       cellId: cell.id,
@@ -1084,6 +1086,9 @@ export async function updateBead(rt, actor, input) {
     if (kind === 'goal') throw new HiveError('Use kind "workstream" for nested goals.');
     patch.kind = kind;
   }
+  const finalKind = patch.kind ?? bead.kind;
+  patch.watchUrl = watchUrlArg(input.watch_url, finalKind);
+  if (finalKind !== 'external' && bead.watchUrl && patch.watchUrl !== '') throw new HiveError(`${id} watches ${bead.watchUrl}; only external cells are watched. Clear it with watch_url: "" in the same update to change its kind.`);
   if (input.status !== undefined) {
     if (input.status === 'blocked') throw new HiveError(BLOCKED_STATUS_HELP, 'refused');
     if (!SETTABLE_STATUSES.includes(input.status)) throw new HiveError(`status must be one of ${SETTABLE_STATUSES.join(', ')}. Use hive_finish_bead to close work.`);
@@ -1514,6 +1519,43 @@ function completionEvidence(rt, id, evidence, outcome, overrideReason) {
   if (unresolved.length) throw new HiveError(`Cannot finish ${id} as done: PR(s) have no merge evidence or observed merged/closed state: ${unresolved.join(', ')}. Record merge evidence, keep the PR linked for observation, or ask a queen/coordinator to supply override_reason.`, 'refused');
 }
 
+// The close steps of a finish, run inside its journaled operation and bead
+// lock: summary and evidence first, then the close, then the outcome field.
+export async function closeRecorded(rt, { cell, id, outcome, summary, reason, add, who, opId, phase, verify = () => {}, recorded = () => {} }) {
+  const fresh = await rt.beads.show(id);
+  if (!fresh) throw new HiveError(`Cell ${id} no longer exists.`);
+  if (fresh.status === 'closed') throw new HiveError(`Cell ${id} was closed meanwhile.`);
+  // Beads refuses to close an item another actor holds. Checking before any
+  // write means that predictable refusal changes nothing, instead of saving
+  // the summary and evidence and then failing to close.
+  if (fresh.assignee && fresh.assignee !== who) {
+    throw new HiveError(`Cell ${id} is claimed by ${fresh.assignee}, so only that session can finish it. Nothing was changed. Ask the holder to finish it with hive_finish_bead; if it cannot, a queen or coordinator can check with it and then release the claim with hive_release_bead (force: true and a reason) before finishing.`, 'conflict');
+  }
+  const normalized = normalizeIssue(fresh);
+  verify(normalized);
+  rt.metadata.mutate(d => consumePickup(d, normalized, { source: 'finish', operationId: opId }));
+  const next = [...normalized.evidence, ...add].slice(-LIMITS.evidence);
+  const text = typeof summary === 'function' ? summary(normalized) : summary;
+  await rt.beads.update(id, { summary: text, evidence: next }, who);
+  phase.applied = true;
+  recorded(next);
+  try {
+    await rt.beads.close(id, `${outcome}: ${(reason ?? text.split('\n')[0]).slice(0, 300)}`, who);
+  } catch (err) {
+    throw new BeadsError(err.code === 'uncertain' ? 'uncertain' : 'partial',
+      `The summary and evidence were recorded, but closing ${id} ${err.code === 'uncertain' ? 'has an unknown outcome' : 'was refused'}: ${err.message}`);
+  }
+  settleClosedBeadWait(rt, id);
+  const workstreamRefresh = markWorkstreamRefresh(rt, cell, normalized, opId);
+  try {
+    await rt.beads.update(id, { outcome, waitingFor: '', nextAction: '' }, who);
+  } catch (err) {
+    throw new BeadsError(err.code === 'uncertain' ? 'uncertain' : 'partial',
+      `${id} is closed (reason "${outcome}: ..."), but recording its outcome field ${err.code === 'uncertain' ? 'has an unknown outcome' : 'failed'}: ${err.message}`);
+  }
+  return { evidence: next, workstreamRefresh };
+}
+
 export async function finishBead(rt, actor, input) {
   actor = await waitForWritable(rt, actor);
   const id = beadIdArg(input.bead_id, 'bead_id');
@@ -1547,38 +1589,13 @@ export async function finishBead(rt, actor, input) {
   let workstreamRefresh = null;
   const out = await withLock(`bead:${id}`, () => journaled(rt, { kind: 'finish', cellId: cell.id, actor: who, summary: `Finish ${id} as ${outcome}`, beadIds: [id], intent: { beadId: id, outcome } }, async (opId, phase) => {
     if (openReview(rt, id)) throw new HiveError('This work still has an open review.');
-    const fresh = await rt.beads.show(id);
-    if (!fresh) throw new HiveError(`Cell ${id} no longer exists.`);
-    if (fresh.status === 'closed') throw new HiveError(`Cell ${id} was closed meanwhile.`);
-    // Beads refuses to close an item another actor holds. Checking before any
-    // write means that predictable refusal changes nothing, instead of saving
-    // the summary and evidence and then failing to close.
-    if (fresh.assignee && fresh.assignee !== who) {
-      throw new HiveError(`Cell ${id} is claimed by ${fresh.assignee}, so only that session can finish it. Nothing was changed. Ask the holder to finish it with hive_finish_bead; if it cannot, a queen or coordinator can check with it and then release the claim with hive_release_bead (force: true and a reason) before finishing.`, 'conflict');
-    }
-    requireApprovedMergeHead(rt, cell.id, id, add);
-    const normalized = normalizeIssue(fresh);
-    completionEvidence(rt, id, [...normalized.evidence, ...add], outcome, overrideReason);
-    rt.metadata.mutate(d => consumePickup(d, normalized, { source: 'finish', operationId: opId }));
-    const { evidence } = normalized;
-    const next = [...evidence, ...add].slice(-LIMITS.evidence);
-    await rt.beads.update(id, { summary, evidence: next }, who);
-    phase.applied = true;
-    trackEvidencePrs(rt, cell, { id, evidence: next });
-    try {
-      await rt.beads.close(id, `${outcome}: ${summary.split('\n')[0].slice(0, 300)}`, who);
-    } catch (err) {
-      throw new BeadsError(err.code === 'uncertain' ? 'uncertain' : 'partial',
-        `The summary and evidence were recorded, but closing ${id} ${err.code === 'uncertain' ? 'has an unknown outcome' : 'was refused'}: ${err.message}`);
-    }
-    settleClosedBeadWait(rt, id);
-    workstreamRefresh = markWorkstreamRefresh(rt, cell, normalized, opId);
-    try {
-      await rt.beads.update(id, { outcome, waitingFor: '', nextAction: '' }, who);
-    } catch (err) {
-      throw new BeadsError(err.code === 'uncertain' ? 'uncertain' : 'partial',
-        `${id} is closed (reason "${outcome}: ..."), but recording its outcome field ${err.code === 'uncertain' ? 'has an unknown outcome' : 'failed'}: ${err.message}`);
-    }
+    const closed = await closeRecorded(rt, { cell, id, outcome, summary, add, who, opId, phase,
+      verify: normalized => {
+        requireApprovedMergeHead(rt, cell.id, id, add);
+        completionEvidence(rt, id, [...normalized.evidence, ...add], outcome, overrideReason);
+      },
+      recorded: evidence => trackEvidencePrs(rt, cell, { id, evidence }) });
+    workstreamRefresh = closed.workstreamRefresh;
     return { journal: { outcome } };
   }));
   return { op_id: out.opId, bead_id: id, outcome, closed: true, workstream_refresh: workstreamRefresh || undefined };
