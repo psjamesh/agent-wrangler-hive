@@ -409,3 +409,26 @@ test('a gh-wide alert that definitely failed is retried a bounded number of time
   assert.equal(f.delivered.length, 3);
   assert.equal(f.doc().externalWatchGh.alert.notices.queen.attempts, 3);
 });
+
+for (const [name, failure] of [['refused', { code: 'conflict' }], ['interrupted', { code: 'uncertain' }]]) {
+  test(`a close ${name} after its evidence was recorded is retried once settled, not treated as a reopen`, async t => {
+    const f = fixture();
+    const close = f.rt.beads.close;
+    f.rt.beads.close = async () => { throw Object.assign(new Error(`close ${name}`), failure); };
+    f.reply = () => JSON.stringify({ state: 'MERGED', mergedAt: '2026-12-08T08:00:00Z', closedAt: null });
+    await f.pass();
+    assert.equal(f.live.ext.status, 'open');
+    assert.equal(f.live.ext.metadata.hive_evidence.at(-1).kind, 'external-merged');
+    assert.equal(f.delivered.length, 0);
+    assert.ok(!(await context(t, f)).attention.external_watches.some(e => e.kind === 'reopened'));
+    await f.pass();
+    assert.equal(f.live.ext.status, 'open', 'nothing retries while the finish is unsettled');
+    f.rt.metadata.mutate(d => { for (const op of Object.values(d.operations)) op.state = 'error'; });
+    f.rt.beads.close = close;
+    await f.pass();
+    assert.equal(f.live.ext.status, 'closed');
+    assert.equal(f.live.ext.metadata.hive_evidence.filter(e => e.kind === 'external-merged').length, 1);
+    assert.equal(f.live.ext.notes.match(/Closed automatically by Hive/g).length, 1);
+    assert.deepEqual(f.delivered.map(m => m.id).sort(), ['holder', 'queen']);
+  });
+}

@@ -68,10 +68,11 @@ export function metBy(kind, observed) {
   return observed.state === 'CLOSED' || observed.state === 'MERGED';
 }
 
-const CLOSED_EVIDENCE = new Set(['external-merged', 'external-closed']);
-// Hive's own closing evidence for this URL: once a cell has been closed for
-// a URL, a reopen means a person disagreed, so Hive stops watching that URL.
-export const alreadyClosedFor = (bead, url) => (bead?.evidence || []).some(e => CLOSED_EVIDENCE.has(e.kind) && e.url === url);
+// Hive's record that it closed this cell for this URL, written only after
+// the close succeeded. A reopen after that means a person disagreed, so Hive
+// stops watching that URL. Evidence alone is no proof: it is written before
+// the close and survives a refused or interrupted one.
+export const alreadyClosedFor = (doc, id, url) => doc.externalClosures?.[id]?.state === 'closed' && doc.externalClosures[id].url === url;
 
 async function mapLimit(items, limit, fn) {
   const out = new Array(items.length);
@@ -211,7 +212,7 @@ export function createExternalWatch({ runtime: rt, host, gh = runGh, now = Date.
     for (const [id, closure] of Object.entries(rt.metadata.read().externalClosures || {})) {
       if (!active()) return;
       const cell = rt.metadata.cell(closure.cellId);
-      if (closure.state !== 'closed' || !cell?.enabled || cell.snapshot) continue;
+      if (closure.state !== 'closed' || closure.archived || !cell?.enabled || cell.snapshot) continue;
       if (!closure.recipients) {
         const recipients = closureRecipients(closure);
         rt.metadata.mutate(d => Object.assign(d.externalClosures[id], { recipients: [...recipients.keys()], holders: Object.fromEntries([...recipients].filter(([, dep]) => dep).map(([sid, dep]) => [sid, dep.bead_id])) }));
@@ -256,7 +257,6 @@ export function createExternalWatch({ runtime: rt, host, gh = runGh, now = Date.
   function due() {
     const doc = rt.metadata.read();
     const out = watched().filter(w => {
-      if (alreadyClosedFor(w.bead, w.url)) return false;
       const closure = doc.externalClosures?.[w.beadId];
       if (closure?.url === w.url && closure.state !== 'failed') return false;
       const rec = doc.externalWatches?.[w.beadId];
@@ -269,7 +269,8 @@ export function createExternalWatch({ runtime: rt, host, gh = runGh, now = Date.
 
   // The active watch record follows the cell's current URL: a new or changed
   // URL, or a cell that is gone, closed or no longer external, drops it.
-  // Closure history is separate and kept for a week for attention.
+  // Closure history is separate: shown for a week, then kept in compact form
+  // while the cell still watches that URL, so a reopen is never re-closed.
   function syncRecords() {
     const graph = rt.snapshots.graph;
     const at = now();
@@ -285,8 +286,12 @@ export function createExternalWatch({ runtime: rt, host, gh = runGh, now = Date.
         if (['closing', 'uncertain'].includes(c.state)) continue;
         const sending = Object.values(c.notices || {}).some(r => r.state === 'sending');
         const bead = graph.beads[id];
-        if (c.state === 'failed' && (!bead || bead.status === 'closed' || parseWatchUrl(bead.watchUrl)?.url !== c.url)) delete d.externalClosures[id];
-        else if (c.state === 'closed' && at - (c.at || 0) > RECENT_CLOSURE_MS && !sending) delete d.externalClosures[id];
+        const sameUrl = bead && parseWatchUrl(bead.watchUrl)?.url === c.url;
+        if (c.state === 'failed' && (!bead || bead.status === 'closed' || !sameUrl)) delete d.externalClosures[id];
+        else if (c.state === 'closed' && at - (c.at || 0) > RECENT_CLOSURE_MS && !sending) {
+          if (!sameUrl) delete d.externalClosures[id];
+          else if (!c.archived) d.externalClosures[id] = { state: 'closed', archived: true, at: c.at, beadId: c.beadId, cellId: c.cellId, title: c.title, url: c.url, kind: c.kind, eventAt: c.eventAt, notices: c.notices || {}, dependents: [] };
+        }
       }
     });
   }
@@ -355,12 +360,14 @@ export function createExternalWatch({ runtime: rt, host, gh = runGh, now = Date.
       const closure = { state: 'closing', at: now(), beadId: w.beadId, cellId: w.cellId, title: w.title, url: w.url, kind: w.kind, observedState: observed.state, eventAt, ...(observed.stateReason && w.kind === 'issue' ? { stateReason: observed.stateReason } : {}), dependents: dependentsOf(rt, w.beadId), notices: {} };
       rt.metadata.mutate(d => { (d.externalClosures ||= {})[w.beadId] = closure; if (d.externalWatches?.[w.beadId]) delete d.externalWatches[w.beadId].blocked; });
       const what = w.kind === 'pr' ? 'Watched pull request merged' : 'Watched issue closed';
-      const add = evidenceInput([{ kind: w.kind === 'pr' ? 'external-merged' : 'external-closed', label: what, url: w.url, detail: `${w.kind === 'pr' ? 'Merged' : `Closed${closure.stateReason ? ` as ${closure.stateReason}` : ''}`} at ${eventAt || 'an unreported time'}; observed by Hive at ${iso()} and closed automatically.` }], ACTOR);
+      const evidenceKind = w.kind === 'pr' ? 'external-merged' : 'external-closed';
+      const recorded = (graph.beads[w.beadId]?.evidence || []).some(e => e.kind === evidenceKind && e.url === w.url);
+      const add = recorded ? [] : evidenceInput([{ kind: w.kind === 'pr' ? 'external-merged' : 'external-closed', label: what, url: w.url, detail: `${w.kind === 'pr' ? 'Merged' : `Closed${closure.stateReason ? ` as ${closure.stateReason}` : ''}`} at ${eventAt || 'an unreported time'}; observed by Hive at ${iso()} and closed automatically.` }], ACTOR);
       const note = `Closed automatically by Hive: ${w.url} ${met(closure)}.`;
       try {
         const out = await journaled(rt, { kind: 'finish', cellId: w.cellId, actor: ACTOR, summary: `Finish ${w.beadId} as done`, beadIds: [w.beadId], intent: { beadId: w.beadId, outcome: 'done' } }, async (opId, phase) => {
           await closeRecorded(rt, { cell, id: w.beadId, outcome: 'done', who: ACTOR, opId, phase, add,
-            summary: b => [b.summary, note].filter(Boolean).join('\n\n'), reason: `${what}: ${w.url}`,
+            summary: b => b.summary.includes(`Closed automatically by Hive: ${w.url}`) ? b.summary : [b.summary, note].filter(Boolean).join('\n\n'), reason: `${what}: ${w.url}`,
             verify: b => {
               const current = rt.metadata.cell(w.cellId);
               if (!current?.enabled || current.snapshot) throw new HiveError(`Hive ${w.cellId} was turned off before ${w.beadId} could close.`, 'conflict');
@@ -493,7 +500,7 @@ export function externalWatchAttention(rt, cell, now = Date.now()) {
   const ids = cell.rootBeadId && beads[cell.rootBeadId] ? descendantIds(beads, cell.rootBeadId) : new Set();
   const out = [];
   for (const [id, c] of Object.entries(doc.externalClosures || {})) {
-    if (c.cellId !== cell.id || now - (c.at || 0) > RECENT_CLOSURE_MS) continue;
+    if (c.cellId !== cell.id || now - (c.at || 0) > RECENT_CLOSURE_MS || (c.state === 'failed' && beads[id]?.status !== 'closed' && parseWatchUrl(beads[id]?.watchUrl)?.url !== c.url)) continue;
     out.push({ kind: c.state === 'closed' ? 'closed' : `close_${c.state}`, bead_id: id, title: c.title, url: c.url, at: new Date(c.at).toISOString(), event_at: c.eventAt || undefined,
       dependents: c.dependents, notices: c.notices || {}, error: c.error || undefined });
   }
@@ -501,7 +508,7 @@ export function externalWatchAttention(rt, cell, now = Date.now()) {
     const bead = beads[id];
     const url = bead?.kind === 'external' && bead.status !== 'closed' ? parseWatchUrl(bead.watchUrl)?.url : null;
     if (!url) continue;
-    if (alreadyClosedFor(bead, url)) {
+    if (alreadyClosedFor(doc, id, url)) {
       out.push({ kind: 'reopened', bead_id: id, title: bead.title, url, action: 'Hive closed this cell for this URL and it was reopened, so Hive no longer watches it. Set a different watch_url to watch again, clear it, or close the cell yourself.' });
       continue;
     }
