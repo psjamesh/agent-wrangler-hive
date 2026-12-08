@@ -51,7 +51,16 @@ export function imageComposer({ ui, key, textarea, root, onChange, disabled = fa
     }
     render();
   };
-  textarea.onpaste = (e) => { if (imageSources(e.clipboardData).length) { e.preventDefault(); take(e.clipboardData); } };
+  textarea.onpaste = (e) => {
+    const dt = e.clipboardData, sources = imageSources(dt);
+    if (!sources.length) return;
+    const text = dt?.getData?.('text/plain')?.trim() || '';
+    if (text && !/^data:image\//i.test(text)) {
+      const names = new Set(sources.map((s) => s.file?.name).filter(Boolean));
+      if (!text.split(/[\r\n]+/).every((line) => names.has(line.trim()))) return;
+    }
+    e.preventDefault(); take(dt);
+  };
   const hasFiles = (e) => Array.from(e.dataTransfer?.types || []).includes('Files');
   root.ondragover = (e) => { if (hasFiles(e)) { e.preventDefault(); root.classList.add('hive-image-drag'); } };
   root.ondragleave = () => root.classList.remove('hive-image-drag');
