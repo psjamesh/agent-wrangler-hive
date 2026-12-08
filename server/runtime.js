@@ -146,6 +146,8 @@ export class HiveRuntime {
     this.watchdog = createWatchdog({ runtime: this, host });
     this.prLabels = createPrLabelSweep({ runtime: this, host });
     this.approvalFollow = createApprovalFollow({ runtime: this, host });
+    this.externalWatch = createExternalWatch({ runtime: this, host });
+    this.externalWatch.start();
     this.stopCiObservations = startCiWaits(this, host);
     this.attachmentRecovery = cleanupOrphanAttachments(this);
     try {
@@ -169,8 +171,6 @@ export class HiveRuntime {
         if (recovered !== true || !this.metadata.lifetime.isCurrent(host)) return;
         this.pickup ||= createPickupDispatcher({ runtime: this, host });
         this.pickup.schedule();
-        this.externalWatch ||= createExternalWatch({ runtime: this, host });
-        this.externalWatch.start();
       })
       .catch((err) => this.log(`hive: initial check failed: ${err.message}`));
   }

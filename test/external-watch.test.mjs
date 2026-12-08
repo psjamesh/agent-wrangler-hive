@@ -29,6 +29,7 @@ function fixture({ url = PR, holder = 'holder' } = {}) {
   f.watch = createExternalWatch({ runtime: f.rt, host: f.host, gh: f.gh, now: f.now, setRepeat: () => null, clearRepeat: () => {} });
   f.pass = async () => { await f.rt.snapshots.refresh(); await f.watch.run(); };
   f.record = (id = 'ext') => f.doc().externalWatches?.[id];
+  f.closure = (id = 'ext') => f.doc().externalClosures?.[id];
   return f;
 }
 const to = (f, id) => f.delivered.filter(m => m.id === id);
@@ -95,7 +96,7 @@ test('a merged pull request closes the external cell with evidence and tells the
   const [holder] = to(f, 'holder');
   assert.match(holder.message, /prerequisite of your cell a is met.*a has no other open prerequisites/s);
   assert.equal(f.delivered.length, 2);
-  const closure = f.record().closure;
+  const closure = f.closure();
   assert.equal(closure.state, 'closed');
   assert.equal(closure.notices.queen.state, 'delivered');
   assert.equal(closure.notices.holder.state, 'delivered');
@@ -141,13 +142,14 @@ test('a dependent with other open prerequisites is reported as still waiting', a
 
 test('a closed issue closes the cell and an unclaimed dependent only tells the queen', async () => {
   const f = fixture({ url: ISSUE, holder: null });
-  f.reply = () => JSON.stringify({ state: 'CLOSED', closedAt: '2026-12-08T09:00:00Z' });
+  f.reply = () => JSON.stringify({ state: 'CLOSED', closedAt: '2026-12-08T09:00:00Z', stateReason: 'NOT_PLANNED' });
   await f.pass();
-  assert.deepEqual(f.calls[0], ['issue', 'view', ISSUE, '--json', 'state,closedAt']);
+  assert.deepEqual(f.calls[0], ['issue', 'view', ISSUE, '--json', 'state,closedAt,stateReason']);
   assert.equal(f.live.ext.status, 'closed');
   assert.equal(f.live.ext.metadata.hive_evidence.at(-1).kind, 'external-closed');
   assert.deepEqual(f.delivered.map(m => m.id), ['queen']);
-  assert.match(f.delivered[0].message, /issues\/34 was closed at 2026-12-08T09:00:00Z.*unclaimed/s);
+  assert.match(f.delivered[0].message, /issues\/34 was closed as not planned at 2026-12-08T09:00:00Z.*unclaimed/s);
+  assert.match(f.live.ext.metadata.hive_evidence.at(-1).detail, /Closed as not planned at/);
 });
 
 test('a pull request closed without merging alerts the queen once and leaves the cell open', async t => {
@@ -269,16 +271,16 @@ test('a notice interrupted by a restart is not resent, and a failed one is retri
   f.host.deliver = async (id, message) => { f.delivered.push({ id, message }); return id === 'holder' && mode === 'error' ? { mode: 'error', error: 'not reachable' } : { mode: 'live' }; };
   f.reply = () => JSON.stringify({ state: 'MERGED', mergedAt: '2026-12-08T08:00:00Z', closedAt: null });
   await f.pass();
-  assert.equal(f.record().closure.notices.holder.state, 'failed');
+  assert.equal(f.closure().notices.holder.state, 'failed');
   mode = 'ok';
   await f.pass();
-  assert.equal(f.record().closure.notices.holder.state, 'delivered');
+  assert.equal(f.closure().notices.holder.state, 'delivered');
   assert.equal(to(f, 'holder').length, 2);
   assert.equal(to(f, 'queen').length, 1);
-  f.rt.metadata.mutate(d => { d.externalWatches.ext.closure.notices.queen = { state: 'sending', at: 1, attempts: 1 }; });
+  f.rt.metadata.mutate(d => { d.externalClosures.ext.notices.queen = { state: 'sending', at: 1, attempts: 1 }; });
   const restarted = createExternalWatch({ runtime: f.rt, host: f.host, gh: f.gh, now: f.now, setRepeat: () => null, clearRepeat: () => {} });
   await restarted.run();
-  assert.equal(f.record().closure.notices.queen.state, 'uncertain');
+  assert.equal(f.closure().notices.queen.state, 'uncertain');
   assert.equal(to(f, 'queen').length, 1);
 });
 
@@ -319,7 +321,7 @@ test('an uncertain close owes its notices once the store shows the cell closed',
   f.rt.beads.close = async () => { throw Object.assign(new Error('bd timed out'), { code: 'uncertain' }); };
   f.reply = () => JSON.stringify({ state: 'MERGED', mergedAt: '2026-12-08T08:00:00Z', closedAt: null });
   await f.pass();
-  assert.equal(f.record().closure.state, 'uncertain');
+  assert.equal(f.closure().state, 'uncertain');
   assert.equal(f.delivered.length, 0);
   await f.pass();
   assert.equal(f.calls.length, 1, 'an unsettled close is not checked or closed again');
@@ -328,6 +330,82 @@ test('an uncertain close owes its notices once the store shows the cell closed',
   f.live.ext.metadata.hive_outcome = 'done';
   f.rt.metadata.mutate(d => { for (const op of Object.values(d.operations)) op.state = 'applied'; });
   await f.pass();
-  assert.equal(f.record().closure.state, 'closed');
+  assert.equal(f.closure().state, 'closed');
   assert.deepEqual(f.delivered.map(m => m.id).sort(), ['holder', 'queen']);
+});
+
+for (const [name, change] of [
+  ['the hive is turned off', f => { f.doc().cells.cell.enabled = false; }],
+  ['the hive becomes a snapshot', f => { f.doc().cells.cell.snapshot = true; }],
+  ['the cell moves out of the hive', f => { f.live.ext.dependencies[0].depends_on_id = 'elsewhere'; }],
+  ['the watch URL changes', f => { f.live.ext.metadata.hive_watch = ISSUE; }],
+  ['the cell stops being external', f => { f.live.ext.metadata.hive_kind = 'work'; }],
+]) {
+  test(`an observation in flight is dropped when ${name}`, async () => {
+    const f = fixture();
+    f.reply = () => { change(f); return JSON.stringify({ state: 'MERGED', mergedAt: '2026-12-08T08:00:00Z', closedAt: null }); };
+    await f.pass();
+    assert.equal(f.live.ext.status, 'open');
+    assert.equal(f.delivered.length, 0);
+    assert.equal(f.closure(), undefined);
+  });
+}
+
+test('a reopened auto-closed cell is not closed again for the same URL, and a new URL is watched afresh', async t => {
+  const f = fixture();
+  f.reply = () => JSON.stringify({ state: 'MERGED', mergedAt: '2026-12-08T08:00:00Z', closedAt: null });
+  await f.pass();
+  assert.equal(f.delivered.length, 2);
+  f.live.ext.status = 'open';
+  f.advance(8 * 86400000);
+  await f.pass();
+  await f.pass();
+  assert.equal(f.live.ext.status, 'open');
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.delivered.length, 2);
+  const reopened = (await context(t, f)).attention.external_watches.find(e => e.kind === 'reopened');
+  assert.equal(reopened.url, PR);
+  f.live.ext.metadata.hive_watch = ISSUE;
+  f.reply = () => { throw new Error('not found'); };
+  for (let i = 0; i < ALERT_AFTER_FAILURES; i++) { f.advance(backoff(10)); await f.pass(); }
+  assert.equal(f.record().url, ISSUE);
+  assert.equal(f.record().failures, ALERT_AFTER_FAILURES);
+  const before = f.calls.length;
+  await f.pass();
+  assert.equal(f.calls.length, before, 'backoff applies to the new URL');
+  assert.match(to(f, 'queen').at(-1).message, /cannot check the watched URL.*issues\/34/s);
+  const ctx = await context(t, f);
+  assert.equal(ctx.attention.external_watches.find(e => e.kind === 'check_failing').url, ISSUE);
+  assert.equal(ctx.beads.find(b => b.bead_id === 'ext').watch.failures, ALERT_AFTER_FAILURES);
+});
+
+test('a failure alert that definitely failed is retried, but not after it was delivered or uncertain', async () => {
+  const f = fixture();
+  let mode = 'error';
+  f.host.deliver = async (id, message) => { f.delivered.push({ id, message }); return mode === 'error' ? { mode: 'error', error: 'temporary failure' } : mode === 'unknown' ? { mode: 'error', outcome: 'unknown' } : { mode: 'live' }; };
+  f.reply = () => { throw new Error('not found'); };
+  for (let i = 0; i < ALERT_AFTER_FAILURES; i++) { f.advance(backoff(10)); await f.pass(); }
+  assert.equal(f.delivered.length, 1);
+  mode = 'ok';
+  f.advance(backoff(10)); await f.pass();
+  assert.equal(f.delivered.length, 2);
+  f.advance(backoff(10)); await f.pass();
+  assert.equal(f.delivered.length, 2);
+  assert.equal(f.record().failureAlert.notices.queen.state, 'delivered');
+  f.reply = () => JSON.stringify({ state: 'OPEN' });
+  f.advance(backoff(10)); await f.pass();
+  f.reply = () => { throw new Error('not found'); };
+  mode = 'unknown';
+  for (let i = 0; i < ALERT_AFTER_FAILURES + 2; i++) { f.advance(backoff(10)); await f.pass(); }
+  assert.equal(f.delivered.length, 3);
+  assert.equal(f.record().failureAlert.notices.queen.state, 'uncertain');
+});
+
+test('a gh-wide alert that definitely failed is retried a bounded number of times', async () => {
+  const f = fixture();
+  f.host.deliver = async (id, message) => { f.delivered.push({ id, message }); return { mode: 'error', error: 'temporary failure' }; };
+  f.reply = () => { throw Object.assign(new Error('Command failed'), { code: 'ENOENT' }); };
+  for (let i = 0; i < ALERT_AFTER_FAILURES + 6; i++) { f.advance(backoff(10)); await f.pass(); }
+  assert.equal(f.delivered.length, 3);
+  assert.equal(f.doc().externalWatchGh.alert.notices.queen.attempts, 3);
 });

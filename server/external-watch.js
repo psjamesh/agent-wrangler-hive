@@ -52,12 +52,13 @@ export function ghWide(err) {
 export async function observeWatch(gh, watch) {
   const args = watch.kind === 'pr'
     ? ['pr', 'view', watch.url, '--json', 'state,mergedAt,closedAt']
-    : ['issue', 'view', watch.url, '--json', 'state,closedAt'];
+    : ['issue', 'view', watch.url, '--json', 'state,closedAt,stateReason'];
   const value = JSON.parse(await gh(args));
   const state = String(value?.state || '').toUpperCase();
   if (!['OPEN', 'CLOSED', 'MERGED'].includes(state)) throw new Error(`Unexpected state ${JSON.stringify(value?.state)} from gh.`);
   const stamp = v => (typeof v === 'string' && Number.isFinite(Date.parse(v)) ? v : null);
-  return { state, mergedAt: stamp(value.mergedAt), closedAt: stamp(value.closedAt) };
+  const reason = typeof value.stateReason === 'string' && /^[A-Z_]{1,40}$/i.test(value.stateReason) ? value.stateReason.toLowerCase().replace(/_/g, ' ') : null;
+  return { state, mergedAt: stamp(value.mergedAt), closedAt: stamp(value.closedAt), ...(reason ? { stateReason: reason } : {}) };
 }
 
 // Whether an observation means the prerequisite is met: a merged pull
@@ -66,6 +67,11 @@ export function metBy(kind, observed) {
   if (kind === 'pr') return observed.state === 'MERGED';
   return observed.state === 'CLOSED' || observed.state === 'MERGED';
 }
+
+const CLOSED_EVIDENCE = new Set(['external-merged', 'external-closed']);
+// Hive's own closing evidence for this URL: once a cell has been closed for
+// a URL, a reopen means a person disagreed, so Hive stops watching that URL.
+export const alreadyClosedFor = (bead, url) => (bead?.evidence || []).some(e => CLOSED_EVIDENCE.has(e.kind) && e.url === url);
 
 async function mapLimit(items, limit, fn) {
   const out = new Array(items.length);
@@ -99,7 +105,7 @@ export function dependentsOf(rt, id) {
   return out;
 }
 
-const met = c => c.kind === 'pr' ? `was merged${c.eventAt ? ` at ${c.eventAt}` : ''}` : `was closed${c.eventAt ? ` at ${c.eventAt}` : ''}`;
+const met = c => c.kind === 'pr' ? `was merged${c.eventAt ? ` at ${c.eventAt}` : ''}` : `was closed${c.stateReason ? ` as ${c.stateReason}` : ''}${c.eventAt ? ` at ${c.eventAt}` : ''}`;
 const dependentLine = d => `${d.bead_id} "${d.title}"${d.cell_id ? ` in hive ${d.cell_id}` : ''}: ${d.ready ? 'now ready to continue' : `still waiting on ${d.waiting_on.join(', ')}`}; ${d.owner_session_id ? `holder ${d.owner_session_id}` : 'unclaimed'}`;
 
 export function closureText(c, { holderOf = null } = {}) {
@@ -109,7 +115,7 @@ export function closureText(c, { holderOf = null } = {}) {
   return [
     `[Hive] External prerequisite ${c.beadId} "${c.title}" in hive ${c.cellId} closed automatically (outcome done) because ${c.url} ${met(c)}. The evidence is on the cell.`,
     c.dependents.length ? `It unblocked:\n${c.dependents.map(d => `- ${dependentLine(d)}`).join('\n')}` : 'No open cell was waiting on it.',
-    'Holders of those cells were told too. Reopen the external cell if this closure is wrong. Do not post this to the conversation unless the human must act.',
+    'Holders of those cells were told too. If this closure is wrong, reopen the external cell; Hive then stops watching it until its watch_url changes. Do not post this to the conversation unless the human must act.',
   ].join('\n');
 }
 
@@ -144,27 +150,31 @@ export function createExternalWatch({ runtime: rt, host, gh = runGh, now = Date.
     } finally { clearTimer(timer); }
   }
 
+  // A receipt can be sent (again) when there is none, or the last attempt
+  // failed outright and the attempt budget remains. "sending", "uncertain"
+  // and "delivered" are never repeated.
+  const owed = receipt => !receipt || (receipt.state === 'failed' && (receipt.attempts || 0) < MAX_DELIVERY_ATTEMPTS);
+
   // Sends one notice per recipient, recording "sending" first so a restart
-  // never repeats a delivery whose outcome it cannot know. Only a clear
-  // failure is retried, a few times.
-  async function notify(beadId, path, recipients, text) {
+  // never repeats a delivery whose outcome it cannot know.
+  async function notify(key, holder, recipients, text) {
     for (const sessionId of recipients) {
       if (!active()) return;
-      const key = `${beadId}:${path}:${sessionId}`;
-      const receipt = rt.metadata.read().externalWatches?.[beadId]?.[path]?.notices?.[sessionId];
-      if (inFlight.has(key) || (receipt && receipt.state !== 'failed') || (receipt?.attempts || 0) >= MAX_DELIVERY_ATTEMPTS) continue;
+      const flight = `${key}:${sessionId}`;
+      const receipt = holder(rt.metadata.read())?.notices?.[sessionId];
+      if (inFlight.has(flight) || !owed(receipt)) continue;
       const session = host.sessions?.get?.(sessionId);
       if (!session || session.archived || typeof host.deliver !== 'function') {
-        rt.metadata.mutate(d => { const rec = d.externalWatches?.[beadId]?.[path]; if (rec) (rec.notices ||= {})[sessionId] = { state: 'skipped', at: now(), error: session?.archived ? 'Session archived.' : 'Session unavailable.' }; });
+        if (!receipt) rt.metadata.mutate(d => { const rec = holder(d); if (rec) (rec.notices ||= {})[sessionId] = { state: 'skipped', at: now(), error: session?.archived ? 'Session archived.' : 'Session unavailable.' }; });
         continue;
       }
       const attempts = (receipt?.attempts || 0) + 1;
-      rt.metadata.mutate(d => { const rec = d.externalWatches?.[beadId]?.[path]; if (rec) (rec.notices ||= {})[sessionId] = { state: 'sending', at: now(), attempts }; });
-      inFlight.add(key);
+      rt.metadata.mutate(d => { const rec = holder(d); if (rec) (rec.notices ||= {})[sessionId] = { state: 'sending', at: now(), attempts }; });
+      inFlight.add(flight);
       let result;
-      try { result = await deliver(sessionId, text(sessionId)); } finally { inFlight.delete(key); }
+      try { result = await deliver(sessionId, text(sessionId)); } finally { inFlight.delete(flight); }
       if (!active()) return;
-      rt.metadata.mutate(d => { const rec = d.externalWatches?.[beadId]?.[path]; if (rec) rec.notices[sessionId] = { state: result.state, at: now(), attempts, ...(result.error ? { error: result.error } : {}) }; });
+      rt.metadata.mutate(d => { const rec = holder(d); if (rec) (rec.notices ||= {})[sessionId] = { state: result.state, at: now(), attempts, ...(result.error ? { error: result.error } : {}) }; });
       rt.changed?.();
     }
   }
@@ -181,79 +191,117 @@ export function createExternalWatch({ runtime: rt, host, gh = runGh, now = Date.
     return out;
   }
 
-  // Settles crashed "sending" receipts as uncertain, then sends what is owed.
-  async function deliverOwed() {
+  const closureAt = id => d => d.externalClosures?.[id];
+  const unmergedAt = id => d => d.externalWatches?.[id]?.unmerged;
+  const failureAt = id => d => d.externalWatches?.[id]?.failureAlert;
+  const wideAt = d => d.externalWatchGh?.alert;
+
+  // A "sending" receipt this process is not sending was cut off by a restart:
+  // its outcome is unknown, so it is never repeated.
+  function settleInterrupted() {
+    const stale = (prefix, notices) => { for (const [sid, r] of Object.entries(notices || {})) if (r.state === 'sending' && !inFlight.has(`${prefix}:${sid}`)) Object.assign(r, { state: 'uncertain', error: 'Hive stopped while this notice was being sent; it may have arrived.' }); };
     rt.metadata.mutate(d => {
-      for (const [beadId, rec] of Object.entries(d.externalWatches || {})) for (const path of ['closure', 'unmerged', 'failure']) {
-        for (const [sid, r] of Object.entries(rec[path]?.notices || {})) if (r.state === 'sending' && !inFlight.has(`${beadId}:${path}:${sid}`)) Object.assign(r, { state: 'uncertain', error: 'Hive stopped while this notice was being sent; it may have arrived.' });
-      }
+      for (const [id, c] of Object.entries(d.externalClosures || {})) stale(`closure:${id}`, c.notices);
+      for (const [id, w] of Object.entries(d.externalWatches || {})) { stale(`unmerged:${id}`, w.unmerged?.notices); stale(`failure:${id}`, w.failureAlert?.notices); }
+      stale('gh', d.externalWatchGh?.alert?.notices);
     });
-    for (const [beadId, rec] of Object.entries(rt.metadata.read().externalWatches || {})) {
+  }
+
+  async function deliverOwed() {
+    for (const [id, closure] of Object.entries(rt.metadata.read().externalClosures || {})) {
+      if (!active()) return;
+      const cell = rt.metadata.cell(closure.cellId);
+      if (closure.state !== 'closed' || !cell?.enabled || cell.snapshot) continue;
+      if (!closure.recipients) {
+        const recipients = closureRecipients(closure);
+        rt.metadata.mutate(d => Object.assign(d.externalClosures[id], { recipients: [...recipients.keys()], holders: Object.fromEntries([...recipients].filter(([, dep]) => dep).map(([sid, dep]) => [sid, dep.bead_id])) }));
+      }
+      const c = rt.metadata.read().externalClosures[id];
+      await notify(`closure:${id}`, closureAt(id), c.recipients, sid => closureText(c, { holderOf: c.holders?.[sid] ? c.dependents.find(dep => dep.bead_id === c.holders[sid]) : null }));
+    }
+    for (const [id, rec] of Object.entries(rt.metadata.read().externalWatches || {})) {
       if (!active()) return;
       const cell = rt.metadata.cell(rec.cellId);
-      if (!cell?.enabled || cell.snapshot) continue;
-      if (rec.closure?.state === 'closed') {
-        if (!rec.closure.recipients) {
-          const recipients = closureRecipients(rec.closure);
-          rt.metadata.mutate(d => { d.externalWatches[beadId].closure.recipients = [...recipients.keys()]; d.externalWatches[beadId].closure.holders = Object.fromEntries([...recipients].filter(([, dep]) => dep).map(([sid, dep]) => [sid, dep.bead_id])); });
-        }
-        const closure = rt.metadata.read().externalWatches[beadId].closure;
-        await notify(beadId, 'closure', closure.recipients, sid => closureText(closure, { holderOf: closure.holders?.[sid] ? closure.dependents.find(dep => dep.bead_id === closure.holders[sid]) : null }));
-      }
-      const unmerged = rt.metadata.read().externalWatches?.[beadId]?.unmerged;
-      if (unmerged && !unmerged.recipients && cell.queenSessionId) rt.metadata.mutate(d => { d.externalWatches[beadId].unmerged.recipients = [cell.queenSessionId]; });
-      const owedUnmerged = rt.metadata.read().externalWatches?.[beadId]?.unmerged;
-      if (owedUnmerged?.recipients) await notify(beadId, 'unmerged', owedUnmerged.recipients, () => unmergedText(owedUnmerged));
+      if (!rec.unmerged || !cell?.enabled || cell.snapshot) continue;
+      if (!rec.unmerged.recipients && cell.queenSessionId) rt.metadata.mutate(d => { d.externalWatches[id].unmerged.recipients = [cell.queenSessionId]; });
+      const unmerged = rt.metadata.read().externalWatches[id].unmerged;
+      if (unmerged.recipients) await notify(`unmerged:${id}`, unmergedAt(id), unmerged.recipients, () => unmergedText(unmerged));
     }
   }
 
-  function due() {
+  // Open external cells with a watch URL in enabled, non-snapshot hives.
+  function watched() {
     const graph = rt.snapshots.graph;
-    const doc = rt.metadata.read();
     const out = [];
     for (const cell of rt.metadata.cells()) {
       if (!cell.enabled || cell.snapshot || !cell.rootBeadId || !graph.beads[cell.rootBeadId]) continue;
       for (const id of descendantIds(graph.beads, cell.rootBeadId)) {
         const bead = graph.beads[id];
         const parsed = bead?.kind === 'external' && bead.status !== 'closed' ? parseWatchUrl(bead.watchUrl) : null;
-        if (!parsed) continue;
-        const rec = doc.externalWatches?.[id];
-        const current = rec?.url === parsed.url ? rec : null;
-        if (current?.closure && current.closure.state !== 'failed') continue;
-        if (current && now() < (current.retryAt || 0)) continue;
-        out.push({ beadId: id, cellId: cell.id, title: bead.title, ...parsed });
+        if (parsed) out.push({ beadId: id, cellId: cell.id, queen: cell.queenSessionId || null, title: bead.title, bead, ...parsed });
       }
     }
+    return out;
+  }
+
+  // Whether an observation made for `w` still applies: same hive, still
+  // enabled, the cell still open, external and watching the same URL.
+  function stillWatched(w) {
+    const cell = rt.metadata.cell(w.cellId);
+    const bead = rt.snapshots.graph.beads[w.beadId];
+    return Boolean(cell?.enabled && !cell.snapshot && bead && bead.status !== 'closed' && bead.kind === 'external'
+      && parseWatchUrl(bead.watchUrl)?.url === w.url && cellOfBead(rt, w.beadId)?.id === w.cellId);
+  }
+
+  function due() {
+    const doc = rt.metadata.read();
+    const out = watched().filter(w => {
+      if (alreadyClosedFor(w.bead, w.url)) return false;
+      const closure = doc.externalClosures?.[w.beadId];
+      if (closure?.url === w.url && closure.state !== 'failed') return false;
+      const rec = doc.externalWatches?.[w.beadId];
+      return !(rec?.url === w.url && now() < (rec.retryAt || 0));
+    });
     out.sort((a, b) => a.beadId.localeCompare(b.beadId));
     const start = cursor ? out.findIndex(w => w.beadId > cursor) : 0;
     return start > 0 ? [...out.slice(start), ...out.slice(0, start)] : out;
   }
 
-  // A new or changed watch URL starts a fresh record; records for cells that
-  // are gone, closed by hand or no longer watched are dropped once their
-  // notices are settled, except recent automatic closures kept for attention.
+  // The active watch record follows the cell's current URL: a new or changed
+  // URL, or a cell that is gone, closed or no longer external, drops it.
+  // Closure history is separate and kept for a week for attention.
   function syncRecords() {
     const graph = rt.snapshots.graph;
     const at = now();
     rt.metadata.mutate(d => {
       d.externalWatches ||= {};
+      d.externalClosures ||= {};
       for (const [id, rec] of Object.entries(d.externalWatches)) {
         const bead = graph.beads[id];
-        if (rec.closure?.state === 'closed') {
-          if (at - (rec.closure.at || 0) > RECENT_CLOSURE_MS && !Object.values(rec.closure.notices || {}).some(r => r.state === 'sending')) delete d.externalWatches[id];
-          continue;
-        }
-        if (rec.closure && ['closing', 'uncertain'].includes(rec.closure.state)) continue;
         const parsed = bead && bead.kind === 'external' && bead.status !== 'closed' ? parseWatchUrl(bead.watchUrl) : null;
         if (!parsed || parsed.url !== rec.url) delete d.externalWatches[id];
       }
+      for (const [id, c] of Object.entries(d.externalClosures)) {
+        if (['closing', 'uncertain'].includes(c.state)) continue;
+        const sending = Object.values(c.notices || {}).some(r => r.state === 'sending');
+        const bead = graph.beads[id];
+        if (c.state === 'failed' && (!bead || bead.status === 'closed' || parseWatchUrl(bead.watchUrl)?.url !== c.url)) delete d.externalClosures[id];
+        else if (c.state === 'closed' && at - (c.at || 0) > RECENT_CLOSURE_MS && !sending) delete d.externalClosures[id];
+      }
     });
+  }
+
+  function watchRecord(d, w) {
+    d.externalWatches ||= {};
+    const rec = d.externalWatches[w.beadId];
+    if (rec?.url === w.url) return rec;
+    return (d.externalWatches[w.beadId] = { beadId: w.beadId, cellId: w.cellId, url: w.url, kind: w.kind });
   }
 
   function recordFailure(w, err) {
     const message = errorText(err);
     rt.metadata.mutate(d => {
-      const rec = (d.externalWatches ||= {})[w.beadId] ||= { beadId: w.beadId, cellId: w.cellId, url: w.url, kind: w.kind };
+      const rec = watchRecord(d, w);
       rec.failures = (rec.failures || 0) + 1;
       rec.failureSince ||= now();
       rec.error = { message, at: now() };
@@ -275,15 +323,15 @@ export function createExternalWatch({ runtime: rt, host, gh = runGh, now = Date.
 
   function recordObservation(w, observed) {
     rt.metadata.mutate(d => {
-      d.externalWatches ||= {};
-      const rec = d.externalWatches[w.beadId] ||= { beadId: w.beadId, cellId: w.cellId, url: w.url, kind: w.kind };
+      const rec = watchRecord(d, w);
       Object.assign(rec, { cellId: w.cellId, checkedAt: now(), state: observed.state, failures: 0 });
-      delete rec.retryAt; delete rec.error; delete rec.failureSince; delete rec.failure;
+      delete rec.retryAt; delete rec.error; delete rec.failureSince; delete rec.failureAlert;
       if (w.kind === 'pr' && observed.state === 'CLOSED') {
         if (rec.unmerged?.closedAt !== (observed.closedAt || 'unknown')) rec.unmerged = { closedAt: observed.closedAt || 'unknown', at: now(), beadId: w.beadId, cellId: w.cellId, title: w.title, url: w.url, notices: {} };
       } else if (observed.state === 'OPEN' && rec.unmerged) {
         delete rec.unmerged;
       }
+      if (!metBy(w.kind, observed)) delete rec.blocked;
       if (d.externalWatchGh) delete d.externalWatchGh;
     });
   }
@@ -291,37 +339,40 @@ export function createExternalWatch({ runtime: rt, host, gh = runGh, now = Date.
   async function close(w, observed) {
     return withLock(`bead:${w.beadId}`, async () => {
       if (!usable()) return;
+      await rt.snapshots.refresh();
+      if (!usable() || !stillWatched(w)) return;
       const doc = rt.metadata.read();
       if (Object.values(doc.operations || {}).some(op => UNSETTLED.has(op.state) && (op.beadIds?.includes(w.beadId) || op.intent?.beadId === w.beadId))) return;
       const graph = rt.snapshots.graph;
       const blockers = openBlockers(graph, w.beadId);
       const children = Object.values(graph.beads).filter(b => b.parentId === w.beadId && b.status !== 'closed').map(b => b.id);
       if (blockers.length || children.length) {
-        rt.metadata.mutate(d => { const rec = d.externalWatches[w.beadId]; if (rec) rec.blocked = { at: now(), reason: blockers.length ? `waits on ${blockers.join(', ')}` : `has open child cells ${children.join(', ')}` }; });
+        rt.metadata.mutate(d => { watchRecord(d, w).blocked = { at: now(), reason: blockers.length ? `waits on ${blockers.join(', ')}` : `has open child cells ${children.join(', ')}` }; });
         return;
       }
       const eventAt = (w.kind === 'pr' ? observed.mergedAt : observed.closedAt) || observed.closedAt || null;
       const cell = rt.metadata.cell(w.cellId);
-      const dependents = dependentsOf(rt, w.beadId);
-      const closure = { state: 'closing', at: now(), beadId: w.beadId, cellId: w.cellId, title: w.title, url: w.url, kind: w.kind, observedState: observed.state, eventAt, dependents, notices: {} };
-      rt.metadata.mutate(d => { const rec = d.externalWatches[w.beadId]; if (rec) { rec.closure = closure; delete rec.blocked; } });
+      const closure = { state: 'closing', at: now(), beadId: w.beadId, cellId: w.cellId, title: w.title, url: w.url, kind: w.kind, observedState: observed.state, eventAt, ...(observed.stateReason && w.kind === 'issue' ? { stateReason: observed.stateReason } : {}), dependents: dependentsOf(rt, w.beadId), notices: {} };
+      rt.metadata.mutate(d => { (d.externalClosures ||= {})[w.beadId] = closure; if (d.externalWatches?.[w.beadId]) delete d.externalWatches[w.beadId].blocked; });
       const what = w.kind === 'pr' ? 'Watched pull request merged' : 'Watched issue closed';
-      const add = evidenceInput([{ kind: w.kind === 'pr' ? 'external-merged' : 'external-closed', label: what, url: w.url, detail: `${w.kind === 'pr' ? 'Merged' : 'Closed'} at ${eventAt || 'an unreported time'}; observed by Hive at ${iso()} and closed automatically.` }], ACTOR);
-      const note = `Closed automatically by Hive: ${w.url} ${met({ kind: w.kind, eventAt })}.`;
+      const add = evidenceInput([{ kind: w.kind === 'pr' ? 'external-merged' : 'external-closed', label: what, url: w.url, detail: `${w.kind === 'pr' ? 'Merged' : `Closed${closure.stateReason ? ` as ${closure.stateReason}` : ''}`} at ${eventAt || 'an unreported time'}; observed by Hive at ${iso()} and closed automatically.` }], ACTOR);
+      const note = `Closed automatically by Hive: ${w.url} ${met(closure)}.`;
       try {
         const out = await journaled(rt, { kind: 'finish', cellId: w.cellId, actor: ACTOR, summary: `Finish ${w.beadId} as done`, beadIds: [w.beadId], intent: { beadId: w.beadId, outcome: 'done' } }, async (opId, phase) => {
           await closeRecorded(rt, { cell, id: w.beadId, outcome: 'done', who: ACTOR, opId, phase, add,
             summary: b => [b.summary, note].filter(Boolean).join('\n\n'), reason: `${what}: ${w.url}`,
             verify: b => {
+              const current = rt.metadata.cell(w.cellId);
+              if (!current?.enabled || current.snapshot) throw new HiveError(`Hive ${w.cellId} was turned off before ${w.beadId} could close.`, 'conflict');
               if (b.kind !== 'external' || parseWatchUrl(b.watchUrl)?.url !== w.url) throw new HiveError(`${w.beadId} changed before Hive could close it.`, 'conflict');
             } });
           return { journal: { outcome: 'done', watched: w.url } };
         });
-        rt.metadata.mutate(d => { const rec = d.externalWatches[w.beadId]; if (rec?.closure) Object.assign(rec.closure, { state: 'closed', opId: out.opId, at: now() }); });
+        rt.metadata.mutate(d => { const c = d.externalClosures?.[w.beadId]; if (c) Object.assign(c, { state: 'closed', opId: out.opId, at: now() }); });
         await rt.snapshots.refresh();
       } catch (err) {
         const state = ['uncertain', 'partial'].includes(err?.code) ? 'uncertain' : 'failed';
-        rt.metadata.mutate(d => { const rec = d.externalWatches[w.beadId]; if (rec?.closure) Object.assign(rec.closure, { state, error: errorText(err), opId: err?.opId || null }); });
+        rt.metadata.mutate(d => { const c = d.externalClosures?.[w.beadId]; if (c) Object.assign(c, { state, error: errorText(err), opId: err?.opId || null }); });
         rt.log(`hive: could not close watched external cell ${w.beadId}: ${err.message}`);
       }
     });
@@ -334,49 +385,47 @@ export function createExternalWatch({ runtime: rt, host, gh = runGh, now = Date.
   function settleUncertain() {
     const graph = rt.snapshots.graph;
     const doc = rt.metadata.read();
-    const unsure = Object.entries(doc.externalWatches || {}).filter(([, rec]) => ['uncertain', 'closing'].includes(rec.closure?.state));
+    const unsure = Object.entries(doc.externalClosures || {}).filter(([, c]) => ['uncertain', 'closing'].includes(c.state));
     const settled = unsure.filter(([id]) => graph.beads[id]?.status === 'closed' && graph.beads[id].outcome === 'done').map(([id]) => id);
     const failed = unsure.filter(([id]) => graph.beads[id]?.status !== 'closed' && !Object.values(doc.operations || {}).some(op => UNSETTLED.has(op.state) && (op.beadIds?.includes(id) || op.intent?.beadId === id))).map(([id]) => id);
     if (settled.length || failed.length) rt.metadata.mutate(d => {
-      for (const id of settled) Object.assign(d.externalWatches[id].closure, { state: 'closed' });
-      for (const id of failed) Object.assign(d.externalWatches[id].closure, { state: 'failed' });
+      for (const id of settled) d.externalClosures[id].state = 'closed';
+      for (const id of failed) d.externalClosures[id].state = 'failed';
     });
   }
 
+  // One alert per failure episode and queen: a URL that failed
+  // ALERT_AFTER_FAILURES times, or gh itself unavailable. A definite delivery
+  // failure is retried a few times; anything else is not repeated until a
+  // check succeeds and a new episode starts.
   async function alertFailures() {
     const doc = rt.metadata.read();
+    const wide = doc.externalWatchGh?.failures >= ALERT_AFTER_FAILURES ? doc.externalWatchGh : null;
     const byQueen = new Map();
-    const push = (queen, entry) => { if (!byQueen.has(queen)) byQueen.set(queen, []); byQueen.get(queen).push(entry); };
-    const wide = doc.externalWatchGh && doc.externalWatchGh.failures >= ALERT_AFTER_FAILURES ? doc.externalWatchGh : null;
-    const graph = rt.snapshots.graph;
-    for (const cell of rt.metadata.cells()) {
-      if (!cell.enabled || cell.snapshot || !cell.queenSessionId || !cell.rootBeadId || !graph.beads[cell.rootBeadId]) continue;
-      for (const id of descendantIds(graph.beads, cell.rootBeadId)) {
-        const bead = graph.beads[id];
-        const parsed = bead?.kind === 'external' && bead.status !== 'closed' ? parseWatchUrl(bead.watchUrl) : null;
-        if (!parsed) continue;
-        const rec = doc.externalWatches?.[id];
-        if (rec?.url === parsed.url && (rec.failures || 0) >= ALERT_AFTER_FAILURES && !rec.failure) push(cell.queenSessionId, { kind: 'url', beadId: id, cellId: cell.id, title: bead.title, url: parsed.url, error: rec.error });
-        if (wide && !wide.alerted?.[cell.queenSessionId]) push(cell.queenSessionId, { kind: 'wide', beadId: id, cellId: cell.id, title: bead.title, url: parsed.url });
-      }
+    for (const w of watched()) {
+      if (!w.queen) continue;
+      if (!byQueen.has(w.queen)) byQueen.set(w.queen, { urls: [], wides: [] });
+      const group = byQueen.get(w.queen);
+      const rec = doc.externalWatches?.[w.beadId];
+      if (rec?.url === w.url && (rec.failures || 0) >= ALERT_AFTER_FAILURES && owed(rec.failureAlert?.notices?.[w.queen])) group.urls.push({ ...w, error: rec.error });
+      if (wide && owed(wide.alert?.notices?.[w.queen])) group.wides.push(w);
     }
-    for (const [queen, entries] of byQueen) {
-      if (!active()) return;
-      const session = host.sessions?.get?.(queen);
-      if (!session || session.archived || typeof host.deliver !== 'function') continue;
-      const urls = entries.filter(e => e.kind === 'url');
-      const wides = entries.filter(e => e.kind === 'wide');
+    for (const [queen, { urls, wides }] of byQueen) {
       for (const [items, isWide] of [[urls, false], [wides, true]]) {
-        if (!items.length) continue;
-        rt.metadata.mutate(d => {
-          if (isWide) (d.externalWatchGh.alerted ||= {})[queen] = { state: 'sending', at: now() };
-          else for (const e of items) if (d.externalWatches[e.beadId]) d.externalWatches[e.beadId].failure = { at: now(), notices: { [queen]: { state: 'sending', at: now(), attempts: 1 } } };
-        });
-        const result = await deliver(queen, failureText(items, isWide ? wide : null));
+        if (!items.length || !active()) continue;
+        const session = host.sessions?.get?.(queen);
+        if (!session || session.archived || typeof host.deliver !== 'function') continue;
+        const receipts = d => isWide ? (d.externalWatchGh ? [(d.externalWatchGh.alert ||= { notices: {} })] : []) : items.map(w => d.externalWatches[w.beadId]).filter(Boolean).map(rec => (rec.failureAlert ||= { notices: {} }));
+        const attempts = Math.max(0, ...items.map(w => (isWide ? doc.externalWatchGh.alert : doc.externalWatches?.[w.beadId]?.failureAlert)?.notices?.[queen]?.attempts || 0)) + 1;
+        const flights = isWide ? [`gh:${queen}`] : items.map(w => `failure:${w.beadId}:${queen}`);
+        if (flights.some(f => inFlight.has(f))) continue;
+        rt.metadata.mutate(d => { for (const r of receipts(d)) r.notices[queen] = { state: 'sending', at: now(), attempts }; });
+        flights.forEach(f => inFlight.add(f));
+        let result;
+        try { result = await deliver(queen, failureText(items, isWide ? wide : null)); } finally { flights.forEach(f => inFlight.delete(f)); }
         if (!active()) return;
         rt.metadata.mutate(d => {
-          if (isWide) { if (d.externalWatchGh?.alerted) d.externalWatchGh.alerted[queen] = { state: result.state, at: now() }; }
-          else for (const e of items) { const n = d.externalWatches[e.beadId]?.failure?.notices; if (n) n[queen] = { state: result.state, at: now(), attempts: 1, ...(result.error ? { error: result.error } : {}) }; }
+          for (const r of receipts(d)) r.notices[queen] = { state: result.state, at: now(), attempts, ...(result.error ? { error: result.error } : {}) };
         });
       }
     }
@@ -386,6 +435,7 @@ export function createExternalWatch({ runtime: rt, host, gh = runGh, now = Date.
     if (!usable()) return;
     syncRecords();
     settleUncertain();
+    settleInterrupted();
     const ghBlocked = now() < (rt.metadata.read().externalWatchGh?.retryAt || 0);
     const batch = ghBlocked ? [] : due().slice(0, MAX_CHECKS_PER_PASS);
     if (batch.length) cursor = batch.at(-1).beadId;
@@ -395,9 +445,11 @@ export function createExternalWatch({ runtime: rt, host, gh = runGh, now = Date.
       catch (err) { return { w, err }; }
     });
     if (!usable()) return;
+    if (results.some(Boolean)) await rt.snapshots.refresh();
+    if (!usable()) return;
     let wideSeen = false;
     for (const r of results) {
-      if (!r || !usable()) continue;
+      if (!r || !usable() || !stillWatched(r.w)) continue;
       if (r.err) {
         if (!ghWide(r.err)) recordFailure(r.w, r.err);
         else if (!wideSeen) { wideSeen = true; recordWide(r.err); }
@@ -432,27 +484,37 @@ export function createExternalWatch({ runtime: rt, host, gh = runGh, now = Date.
 }
 
 // What the queen should see about watched external cells in hive_context:
-// recent automatic closures, pull requests closed unmerged, and watches Hive
-// cannot check. A queen that was dormant or replaced finds them here.
+// recent automatic closures, reopened cells Hive no longer watches, pull
+// requests closed unmerged, and watches Hive cannot check. A queen that was
+// dormant or replaced finds them here.
 export function externalWatchAttention(rt, cell, now = Date.now()) {
   const doc = rt.metadata.read();
   const beads = rt.snapshots.graph.beads;
+  const ids = cell.rootBeadId && beads[cell.rootBeadId] ? descendantIds(beads, cell.rootBeadId) : new Set();
   const out = [];
-  for (const [id, rec] of Object.entries(doc.externalWatches || {})) {
-    if (rec.cellId !== cell.id) continue;
+  for (const [id, c] of Object.entries(doc.externalClosures || {})) {
+    if (c.cellId !== cell.id || now - (c.at || 0) > RECENT_CLOSURE_MS) continue;
+    out.push({ kind: c.state === 'closed' ? 'closed' : `close_${c.state}`, bead_id: id, title: c.title, url: c.url, at: new Date(c.at).toISOString(), event_at: c.eventAt || undefined,
+      dependents: c.dependents, notices: c.notices || {}, error: c.error || undefined });
+  }
+  for (const id of ids) {
     const bead = beads[id];
-    if (rec.closure && now - (rec.closure.at || 0) <= RECENT_CLOSURE_MS) {
-      out.push({ kind: rec.closure.state === 'closed' ? 'closed' : `close_${rec.closure.state}`, bead_id: id, title: rec.closure.title, url: rec.url, at: new Date(rec.closure.at).toISOString(), event_at: rec.closure.eventAt || undefined,
-        dependents: rec.closure.dependents, notices: rec.closure.notices || {}, error: rec.closure.error || undefined });
+    const url = bead?.kind === 'external' && bead.status !== 'closed' ? parseWatchUrl(bead.watchUrl)?.url : null;
+    if (!url) continue;
+    if (alreadyClosedFor(bead, url)) {
+      out.push({ kind: 'reopened', bead_id: id, title: bead.title, url, action: 'Hive closed this cell for this URL and it was reopened, so Hive no longer watches it. Set a different watch_url to watch again, clear it, or close the cell yourself.' });
+      continue;
     }
-    if (rec.unmerged && bead && bead.status !== 'closed') out.push({ kind: 'closed_unmerged', bead_id: id, title: bead.title, url: rec.url, closed_at: rec.unmerged.closedAt, notices: rec.unmerged.notices || {}, action: 'The watched pull request closed without merging; the cell stays open. Set a new watch_url, close it, or remove its links.' });
-    if (rec.blocked && bead && bead.status !== 'closed') out.push({ kind: 'cannot_close', bead_id: id, title: bead.title, url: rec.url, reason: rec.blocked.reason, action: 'The watched URL is met, but the cell cannot close while it waits on open cells. Resolve those, then Hive closes it on a later check.' });
-    if ((rec.failures || 0) >= ALERT_AFTER_FAILURES && bead && bead.status !== 'closed') out.push({ kind: 'check_failing', bead_id: id, title: bead.title, url: rec.url, failures: rec.failures, error: rec.error?.message, retry_at: rec.retryAt ? new Date(rec.retryAt).toISOString() : undefined });
+    const rec = doc.externalWatches?.[id];
+    if (rec?.url !== url) continue;
+    if (rec.unmerged) out.push({ kind: 'closed_unmerged', bead_id: id, title: bead.title, url, closed_at: rec.unmerged.closedAt, notices: rec.unmerged.notices || {}, action: 'The watched pull request closed without merging; the cell stays open. Set a new watch_url, close it, or remove its links.' });
+    if (rec.blocked) out.push({ kind: 'cannot_close', bead_id: id, title: bead.title, url, reason: rec.blocked.reason, action: 'The watched URL is met, but the cell cannot close while it waits on open cells. Resolve those, then Hive closes it on a later check.' });
+    if ((rec.failures || 0) >= ALERT_AFTER_FAILURES) out.push({ kind: 'check_failing', bead_id: id, title: bead.title, url, failures: rec.failures, error: rec.error?.message, retry_at: rec.retryAt ? new Date(rec.retryAt).toISOString() : undefined, notices: rec.failureAlert?.notices || {} });
   }
   const g = doc.externalWatchGh;
-  const watched = () => [...descendantIds(beads, cell.rootBeadId)].some(id => beads[id]?.kind === 'external' && beads[id].status !== 'closed' && parseWatchUrl(beads[id].watchUrl));
-  if (g && g.failures >= ALERT_AFTER_FAILURES && cell.rootBeadId && watched()) {
-    out.push({ kind: 'gh_unavailable', failures: g.failures, error: g.message, since: new Date(g.since).toISOString(), retry_at: new Date(g.retryAt).toISOString() });
+  const watching = [...ids].some(id => beads[id]?.kind === 'external' && beads[id].status !== 'closed' && parseWatchUrl(beads[id].watchUrl));
+  if (g && g.failures >= ALERT_AFTER_FAILURES && watching) {
+    out.push({ kind: 'gh_unavailable', failures: g.failures, error: g.message, since: new Date(g.since).toISOString(), retry_at: new Date(g.retryAt).toISOString(), notices: g.alert?.notices || {} });
   }
   return out;
 }

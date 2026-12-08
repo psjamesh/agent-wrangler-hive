@@ -1509,7 +1509,7 @@ function completionEvidence(rt, id, evidence, outcome, overrideReason) {
       return /^\/([^/]+\/[^/]+\/pull\/[1-9]\d*)(?:\/|$)/i.exec(url.pathname)?.[1].toLowerCase() || null;
     } catch { return null; }
   };
-  const merged = new Set(evidence.filter(e => ['merge', 'merged'].includes(e.kind?.toLowerCase())).map(e => prKey(e.url)).filter(Boolean));
+  const merged = new Set(evidence.filter(e => ['merge', 'merged', 'external-merged'].includes(e.kind?.toLowerCase())).map(e => prKey(e.url)).filter(Boolean));
   const unresolved = [...new Map(evidence.map(e => [prKey(e.url), e.url]).filter(([key]) => key && !merged.has(key))).values()].filter(url => {
     let observed;
     try { observed = rt.host?.links?.prObservation?.(url); } catch {}
