@@ -160,6 +160,7 @@ If the `hive_*` tools are not available to you, you cannot do this yet: tell the
 - If a worker's claim must move, ask the holder first. Then release it with `hive_release_bead` (`force: true` and a reason) and rebrief.
 - Before proposing to close a goal or cluster, list its open descendants (`open_descendants` on its heading in `hive_context` gives the count; walk `parent_id` in `hive_context` for the list) and state how its intent, not only its ticked criteria, has been demonstrated, with evidence. Ticked criteria alone are not proof: a goal that was never exercised in its real environment is not met, and open work beneath it means it is not done.
 - Close the hive goal only when its acceptance is met. Only the queen can close it.
+- The human can rename a cluster or an open cell from its map menu or details title; Hive records it as a human update in the cell's history. Keep the human's title and ask before changing it.
 
 ## Delete or finish
 

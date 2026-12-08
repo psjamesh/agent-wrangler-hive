@@ -1533,6 +1533,12 @@ span.hive-bead-reference { text-decoration: underline dotted; text-underline-off
 .hive-settings-cog { display: inline-flex; align-items: center; justify-content: center; padding: 7px; }
 .hive-title-btn { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: inherit; color: inherit; border: 0; background: none; padding: 0; text-align: left; cursor: pointer; }
 .hive-title-btn:hover { text-decoration: underline; text-underline-offset: 3px; }
+.hive-details-head .hive-title-btn { white-space: normal; overflow-wrap: anywhere; cursor: text; border-radius: 3px; }
+.hive-details-head .hive-title-btn::after { content: '\270E'; margin-left: 6px; font-size: 0.9em; font-weight: normal; color: var(--fg-subtle, currentColor); opacity: 0; transition: opacity 0.12s; }
+.hive-details-head .hive-title-btn:is(:hover, :focus-visible)::after { opacity: 1; }
+.hive-details-head .hive-title-btn:hover { text-decoration: underline dotted; text-underline-offset: 3px; }
+.hive-details-head .hive-title-edit { flex: 1; margin: 1em 0; }
+.hive-details-head .hive-title-edit input { flex: 1; width: auto; }
 .hive-cell-popover { width: min(460px, calc(100vw - 32px)); }
 .hive-cell-popover-body { display: flex; flex-direction: column; gap: 12px; }
 .hive-cell-popover-body h4 { margin: 8px 0 4px; }

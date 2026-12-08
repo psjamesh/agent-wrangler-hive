@@ -84,6 +84,7 @@ function mapFixture({contact=false,enclosed=false,hiveHidingStart=true,related=n
       });
       return { el: element };
     },
+    canRenameBead: () => false, startBeadRename() {},
     closedButton: () => null, workstreamMenu: (o) => { menu = o; return []; }, groupClosed: () => false,
     focusTile(id) { located.push(id); }, revealWarning: () => 'Move this region?',
     document: { querySelector: () => null },

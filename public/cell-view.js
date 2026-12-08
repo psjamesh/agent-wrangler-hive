@@ -1,7 +1,7 @@
 import { cellMetrics } from './cell-metrics.js';
 import { workerProfileForm } from './worker-profile.js';
 import { workstreamProfileSettings } from './worker-profile.js';
-import { cellTitle, cellGoalForm } from './cell-settings.js';
+import { cellTitle, cellGoalForm, beadTitle } from './cell-settings.js';
 import { codexApprovalsForm } from './codex-approvals.js';
 import { handoverFields, handoverError } from './handover-fields.js';
 import { pickupDetails } from './pickup.js';
@@ -296,7 +296,7 @@ function beadDetails(ctx, cell) {
   const ref = refId ? snap.sessions?.[refId] : null;
   return h('section', { class: 'hive-panel hive-details', tabindex: '-1', 'data-focus-key': 'panel:details', 'aria-label': 'Cell details', 'data-pane': 'details', dataset: { scrollKey: `details:${cell.id}:${bead.id}` } },
     h('div', { class: 'hive-details-head' },
-      h('h3', {}, bead.title),
+      inCell ? beadTitle(ctx, cell, bead) : h('h3', {}, bead.title),
       h('button', { type: 'button', class: 'hive-quiet-btn', onclick: () => ui.selectBead(null), title: 'Show the hive goal' }, 'Hive goal')),
     waitingSection(ctx, bead),
     !cell.snapshot && !cell.retired && bead.status !== 'closed' && bead.kind === 'workstream' && detail.bead ? workerProfileForm(ctx, cell, detail.bead) : null,
