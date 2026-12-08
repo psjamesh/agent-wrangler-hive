@@ -472,7 +472,7 @@ function cellMap(ctx, cell, related = null, previous = null) {
   const writable = cell.enabled && !cell.snapshot;
   const menuOpen = menuHead && hive.beads[menuHead]?.status !== 'closed';
   const menuClosed = menuHead && !menuOpen && hive.beads[menuHead]?.parentId === cell.rootBeadId && groupClosed(hive, menuHead);
-  const canRequestClose = writable && !readOnly && menuOpen && hive.beads[menuHead]?.kind !== 'external';
+  const canRequestClose = writable && !readOnly && menuOpen;
   const requestClose = () => {
     ui.setForm('wsMenu', null);
     send({ type: 'hive-bead-suggest-completion', cellId: cell.id, beadId: menuHead }, {

@@ -930,11 +930,21 @@ for (const [event, props] of [['contextmenu', { button: 2, clientX: 50, clientY:
   assert.equal(f.beads.title.status, 'open');
 });
 
-for (const mode of ['closed', 'external', 'snapshot', 'retired', 'disabled']) test(`close request unavailable for ${mode} items`, t => {
+test('external items offer a close request', t => {
+  const f = fixture(t);
+  const sent = [];
+  f.ctx.send = (message, options) => sent.push([message, options]);
+  f.beads.title.kind = 'external';
+  f.draw();
+  f.tile('title').fire('keydown', { key: 'ContextMenu' }); f.draw();
+  f.top.querySelector('[data-focus-key="wsmenu:close-request"]').fire('click');
+  assert.deepEqual(sent[0][0], { type: 'hive-bead-suggest-completion', cellId: 'cell', beadId: 'title' });
+});
+
+for (const mode of ['closed', 'snapshot', 'retired', 'disabled']) test(`close request unavailable for ${mode} items`, t => {
   const f = fixture(t);
   const cell = f.ctx.hive.cells.cell;
   if (mode === 'closed') f.beads.title.status = 'closed';
-  else if (mode === 'external') f.beads.title.kind = 'external';
   else if (mode === 'disabled') cell.enabled = false;
   else cell[mode] = mode === 'snapshot' ? {} : true;
   f.draw();

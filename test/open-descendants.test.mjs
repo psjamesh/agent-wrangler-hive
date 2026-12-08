@@ -31,3 +31,15 @@ test('hive-queen skill requires open descendants and demonstrated intent before 
   assert.match(skill, /open_descendants/);
   assert.match(skill, /intent, not only its ticked criteria/);
 });
+
+test('hive-queen skill answers a not-ready completion suggestion with one keep-open or close-anyway request', () => {
+  const skill = fs.readFileSync(new URL('../skills/hive-queen/SKILL.md', import.meta.url), 'utf8');
+  const section = skill.slice(skill.indexOf('### Completion suggestions'), skill.indexOf('- **Finish** work that was real'));
+  assert.match(section, /cluster, an item or an external cell/);
+  assert.match(section, /watch_url/);
+  assert.match(section, /\*\*one\*\* `hive_request_input`, `reply_to` the suggestion/);
+  for (const id of ['keep-open', 'close-done', 'close-dropped', 'close-superseded', 'close-duplicate']) assert.match(section, new RegExp(`\`${id}\``));
+  assert.match(section, /dependents it would unblock/);
+  assert.match(section, /human's reason/);
+  assert.match(section, /override_reason/);
+});
