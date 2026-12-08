@@ -10,6 +10,7 @@ class Node {
   constructor(tag, text = '') { this.tagName = tag?.toUpperCase(); this.nodeType = tag ? 1 : 3; this.data = text; this.childNodes = []; this.attributes = {}; this.dataset = {}; this.style = {}; this.events = {}; this.classes = new Set(); this.classList = { add: (...xs) => xs.forEach(x => this.classes.add(x)), remove: (...xs) => xs.forEach(x => this.classes.delete(x)), contains: x => this.classes.has(x), toggle: (x, on) => on ? this.classes.add(x) : this.classes.delete(x) }; }
   get children() { return this.childNodes.filter(n => n.nodeType === 1); }
   append(...nodes) { for (const node of nodes) { node.parentNode = this; this.childNodes.push(node); } }
+  replaceChildren(...nodes) { this.childNodes = []; this.append(...nodes); }
   insertBefore(node, ref) { if (node.parentNode) node.parentNode.removeChild(node); node.parentNode = this; const i = ref ? this.childNodes.indexOf(ref) : -1; if (i < 0) this.childNodes.push(node); else this.childNodes.splice(i, 0, node); }
   removeChild(node) { const i = this.childNodes.indexOf(node); if (i >= 0) this.childNodes.splice(i, 1); node.parentNode = null; }
   get lastChild() { return this.childNodes.at(-1) || null; }

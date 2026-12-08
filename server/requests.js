@@ -4,7 +4,7 @@ import { isCurrent, runtimeKey } from './lifetime.js';
 import { prRepository } from './pr-labels.js';
 import { sessionReference } from './session-links.js';
 import { requestOptions, requireOptionsForChoices } from './request-options.js';
-import { adoptAttachments, removeAttachments, removeAttachmentBatch } from './attachments.js';
+import { adoptAttachments, removeAttachments, removeAttachmentBatch, attachmentLines, withPaths } from './attachments.js';
 import { pruneConversation, audienceConversationDoc, preserveRequestAudience, preservePublicSequence, holdRequestDiscussion } from './conversation.js';
 import { isHumanRequest, maySeeRequest } from './request-visibility.js';
 import { newId } from './metadata-store.js';
@@ -79,6 +79,13 @@ function get(rt, id) {
   return r;
 }
 const link = r => hiveLink(r.cellId, r.threadId, r.messageId);
+const fileLines = (rt, cellId, messageId, list) => attachmentLines(rt, cellId, messageId, list).map(line => `${line}\n`).join('');
+const readable = (rt, r) => ({
+  ...r,
+  ...(r.attachments?.length ? { attachments: withPaths(rt, r.cellId, r.messageId, r.attachments) } : {}),
+  ...(r.answer?.attachments?.length ? { answer: { ...r.answer, attachments: withPaths(rt, r.cellId, r.answer.attachmentId, r.answer.attachments) } } : {}),
+  link: link(r),
+});
 const present = r => ({ ...r, link: link(r), next_step: r.state === 'open' ? `${r.audience === 'queen' ? `Queued with queen ${r.queenSessionId}; the human has not been asked.` : 'The human has been asked.'} ${r.blocking ? 'End this turn and recover the answer with hive_list_my_requests or its delivery notice.' : 'Continue independent work and recover with hive_list_my_requests.'}` : 'Recover the attributed answer or resolution with hive_list_my_requests.' });
 function prune(d) {
   const closed = Object.values(d.requests).filter(r => r.state === 'resolved' || (r.state === 'answered' && r.delivery?.state === 'delivered')).sort((a, b) => b.updatedAt - a.updatedAt || b.id.localeCompare(a.id));
@@ -293,7 +300,7 @@ export async function notifyQueen(rt, host, id) {
   if (r.state !== 'open' || (r.audience !== 'queen' && !stale) || r.queenNotification.state !== 'pending' || r.queenNotification.attempts.length) return r;
   const target = stale ? queenRoute(host, rt.metadata.cell(r.cellId)) : r.queenSessionId;
   if (!target) return r;
-  return send(rt, host, id, 'queenNotification', target, `[Hive request ${r.id}] ${stale ? 'Your rewrite describes an earlier version. The worker revised this request; refresh its plain-language title and body with hive_forward_request.\n' : ''}${r.title}\n${r.body}${(r.options || []).map(o => `\n- ${o.id}: ${o.label}${o.description ? ` — ${o.description}` : ''}`).join('')}\n${r.subjectPin ? `${requestSubjectText(r)}\nSubject: ${r.subjectPin.url || r.subjectPin.path}\n` : ''}${link(r)}\nCall hive_context. ${stale ? 'Refresh this same id with hive_forward_request and its current revisions.' : 'Answer within your authority with hive_answer_request or forward this same id with hive_forward_request; do not create a second standard request.'}`);
+  return send(rt, host, id, 'queenNotification', target, `[Hive request ${r.id}] ${stale ? 'Your rewrite describes an earlier version. The worker revised this request; refresh its plain-language title and body with hive_forward_request.\n' : ''}${r.title}\n${r.body}${(r.options || []).map(o => `\n- ${o.id}: ${o.label}${o.description ? ` — ${o.description}` : ''}`).join('')}\n${fileLines(rt, r.cellId, r.messageId, r.attachments)}${r.subjectPin ? `${requestSubjectText(r)}\nSubject: ${r.subjectPin.url || r.subjectPin.path}\n` : ''}${link(r)}\nCall hive_context. ${stale ? 'Refresh this same id with hive_forward_request and its current revisions.' : 'Answer within your authority with hive_answer_request or forward this same id with hive_forward_request; do not create a second standard request.'}`);
 }
 function queenRequest(rt, host, callerId, args, allowRewriteRefresh = false) {
   caller(rt, host, callerId);
@@ -359,12 +366,22 @@ async function answer(rt, host, r, args, author, sessionId = null) {
   if (optionId !== null && (typeof optionId !== 'string' || !(r.options || []).some(o => o.id === optionId))) fail('Choose one of this request’s options.');
   const text = bounded(args.text, 'answer', (r.options?.length || optionId) ? 4000 : 20000) || null;
   if (!optionId && !text) fail(r.options?.length ? 'Choose an option or write an answer.' : 'The answer needs some text.');
-  const saved = update(rt, r.id, x => {
-    x.state = 'answered'; x.closedAt = Date.now(); x.receipt = args.receipt || null;
-    x.answer = { optionId, text, author, sessionId, at: Date.now(), contentRevision: x.contentRevision, inputRevision: r.revision, inputRouteRevision: r.routeRevision };
-    if (x.subjectPin) x.answer.subjectPin = structuredClone(x.subjectPin);
-    x.delivery = { state: 'pending', attempts: [] };
-  });
+  const files = author === 'human' && Array.isArray(args.images) ? args.images : [];
+  const attachmentId = files.length ? newId('msg') : null;
+  const kept = attachmentId ? await adoptAttachments(rt, r.cellId, attachmentId, files, { client: true }) : [];
+  let saved;
+  try {
+    saved = update(rt, r.id, x => {
+      if (kept.length && (x.state !== 'open' || x.revision !== r.revision || x.routeRevision !== r.routeRevision)) fail('This request changed while its files were saved. Review the current request and answer again.', 'conflict');
+      x.state = 'answered'; x.closedAt = Date.now(); x.receipt = args.receipt || null;
+      x.answer = { optionId, text, author, sessionId, at: Date.now(), contentRevision: x.contentRevision, inputRevision: r.revision, inputRouteRevision: r.routeRevision, ...(kept.length ? { attachmentId, attachments: kept } : {}) };
+      if (x.subjectPin) x.answer.subjectPin = structuredClone(x.subjectPin);
+      x.delivery = { state: 'pending', attempts: [] };
+    });
+  } catch (error) {
+    if (kept.length) await removeAttachments(rt, r.cellId, attachmentId);
+    throw error;
+  }
   const delivered = await deliverAnswer(rt, host, saved);
   await reconcileRequestSubjects(rt, host);
   return rt.metadata.read().requests?.[r.id] || delivered;
@@ -372,7 +389,7 @@ async function answer(rt, host, r, args, author, sessionId = null) {
 async function deliverAnswer(rt, host, r) {
   const target = session(host, r.requesterSessionId);
   if (!target || target.archived) return update(rt, r.id, x => { x.delivery.state = 'failed'; x.delivery.error = 'Requester is missing or archived. The answer remains available in Hive.'; });
-  return send(rt, host, r.id, 'delivery', r.requesterSessionId, `[Hive request ${r.id}: answered by ${r.answer.author}] ${r.title}\n${r.answer.optionId ? `Choice: ${(r.options || []).find(o => o.id === r.answer.optionId)?.label || r.answer.optionId} (${r.answer.optionId})${r.answer.text ? `\nNote: ${r.answer.text}` : ''}` : r.answer.text}\n${r.subjectPin ? `${requestSubjectText(r)}\nSubject: ${r.subjectPin.url || r.subjectPin.path}\n` : ''}${link(r)}\nThis is an attributed ${r.answer.author} answer.`);
+  return send(rt, host, r.id, 'delivery', r.requesterSessionId, `[Hive request ${r.id}: answered by ${r.answer.author}] ${r.title}\n${r.answer.optionId ? `Choice: ${(r.options || []).find(o => o.id === r.answer.optionId)?.label || r.answer.optionId} (${r.answer.optionId})${r.answer.text ? `\nNote: ${r.answer.text}` : ''}` : r.answer.text}\n${fileLines(rt, r.cellId, r.answer.attachmentId, r.answer.attachments)}${r.subjectPin ? `${requestSubjectText(r)}\nSubject: ${r.subjectPin.url || r.subjectPin.path}\n` : ''}${link(r)}\nThis is an attributed ${r.answer.author} answer.`);
 }
 export async function answerRequest(rt, host, id, args) {
   const previous = get(rt, args.request_id);
@@ -413,7 +430,7 @@ export async function dismissRequest(rt, host, args) {
 }
 export function listMine(rt, host, id, cellId) {
   caller(rt, host, id); reconcileRequests(rt, host);
-  return values(rt).filter(r => r.requesterSessionId === id && (!cellId || r.cellId === cellId)).sort((a, b) => b.createdAt - a.createdAt).slice(0, HISTORY_CAP + OPEN_PER_SESSION).map(r => ({ ...r, link: link(r) }));
+  return values(rt).filter(r => r.requesterSessionId === id && (!cellId || r.cellId === cellId)).sort((a, b) => b.createdAt - a.createdAt).slice(0, HISTORY_CAP + OPEN_PER_SESSION).map(r => readable(rt, r));
 }
 export async function withdrawRequest(rt, host, id, args) {
   caller(rt, host, id);
@@ -435,10 +452,10 @@ export function requestContext(rt, actor, { bead_id } = {}) {
   const queued = actor.role === 'queen' ? all.filter(r => r.state === 'open' && (r.audience === 'queen' || needsRewrite(r))) : [];
   const changed = all.filter(r => r.state !== 'resolved' && r.subjectPin && r.subjectObservation && r.subjectObservation.revision !== r.subjectPin.revision);
   return {
-    my_requests: all.filter(r => r.requesterSessionId === actor.sessionId).slice(-50).map(r => ({ ...r, link: link(r) })),
+    my_requests: all.filter(r => r.requesterSessionId === actor.sessionId).slice(-50).map(r => readable(rt, r)),
     ...(actor.role === 'queen' ? {
-      input_requests: queued.slice(0, 50).map(r => ({ ...r, link: link(r) })), input_requests_total: queued.length,
-      recent_input_requests: all.filter(r => !queued.includes(r)).slice(-50).map(r => ({ ...r, link: link(r) })),
+      input_requests: queued.slice(0, 50).map(r => readable(rt, r)), input_requests_total: queued.length,
+      recent_input_requests: all.filter(r => !queued.includes(r)).slice(-50).map(r => readable(rt, r)),
       approval_subject_changes: changed.slice(-50).map(r => ({ request_id: r.id, bead_id: r.beadId, subject_pin: r.answer?.subjectPin || r.subjectPin, current: r.subjectObservation, notification: r.subjectNotification, text: requestSubjectText(r), link: link(r) })),
       approval_subject_changes_total: changed.length,
     } : {}),

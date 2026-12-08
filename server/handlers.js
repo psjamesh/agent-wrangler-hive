@@ -7,6 +7,7 @@ import { setWatchdogSettings } from './watchdog.js';
 import { setReviewPolicy } from './review-policy.js';
 import { humanAnswer, dismissRequest, retryDelivery } from './requests.js';
 import { readAttachment, attachmentThumbnail } from './attachments.js';
+import { maySeeRequest } from './request-visibility.js';
 import { beadDetail, searchBeads } from './bead-detail.js';
 import { searchInbox } from './inbox-search.js';
 import * as ops from './ops.js';
@@ -262,7 +263,12 @@ const received = humanHandler('hive-mark-received', ({ msg, rt }) => markReceive
 const image = humanHandler('hive-image', async ({ msg, rt }) => {
   const cell = rt.metadata.cell(msg.cellId);
   if (!cell || cell.snapshot) throw new HumanError('Unknown hive image.');
-  const visible = () => !rt.metadata.error && (humanConversationDoc(rt.metadata.read(), cell.id).conversation[cell.id] || []).some(m => m.id === msg.messageId && m.attachments?.some(a => a.file === msg.file));
+  const visible = () => {
+    if (rt.metadata.error) return false;
+    const doc = rt.metadata.read();
+    if ((humanConversationDoc(doc, cell.id).conversation[cell.id] || []).some(m => m.id === msg.messageId && m.attachments?.some(a => a.file === msg.file))) return true;
+    return Object.values(doc.requests || {}).some(r => r.cellId === cell.id && r.answer?.author === 'human' && r.answer.attachmentId === msg.messageId && maySeeRequest(r) && r.answer.attachments?.some(a => a.file === msg.file));
+  };
   if (!visible()) return { missing: true };
   const got = msg.full === true
     ? await readAttachment(rt, cell.id, msg.messageId, msg.file)
