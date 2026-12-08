@@ -224,7 +224,7 @@ function revealWarning(plan, allClosed) {
   return `${verb} will move this cluster ${plural(plan.shift, 'hex', 'hexes')} to make room for ${things(plan.crowded)}. Some ${allClosed ? 'closed items' : 'items'} may also be placed in new spots within the cluster.`;
 }
 
-function workstreamMenu({ title, at, arranging, fitLabel, confirm, onFit, onConfirm, onSuggest, onCloseRequest, onArchive, archiveLabel, onClose, onDismiss }) {
+function workstreamMenu({ title, at, arranging, fitLabel, confirm, onFit, onConfirm, onCloseRequest, onArchive, archiveLabel, onClose, onDismiss }) {
   const extra = (key, label, fn) => (fn ? h('button', {
     type: 'button',
     role: 'menuitem',
@@ -261,7 +261,6 @@ function workstreamMenu({ title, at, arranging, fitLabel, confirm, onFit, onConf
       'data-focus-key': 'wsmenu:fit',
       onclick: () => { if (!arranging) onFit(); },
     }, fitLabel) : null,
-    extra('suggest', 'Suggest completion', onSuggest),
     extra('close-request', 'Ask queen to close', onCloseRequest),
     extra('archive', archiveLabel, onArchive),
   ].filter(Boolean);
@@ -474,9 +473,9 @@ function cellMap(ctx, cell, related = null, previous = null) {
   const menuOpen = menuHead && hive.beads[menuHead]?.status !== 'closed';
   const menuClosed = menuHead && !menuOpen && hive.beads[menuHead]?.parentId === cell.rootBeadId && groupClosed(hive, menuHead);
   const canRequestClose = writable && !readOnly && menuOpen && hive.beads[menuHead]?.kind !== 'external';
-  const suggestCompletion = (item = false) => {
+  const requestClose = () => {
     ui.setForm('wsMenu', null);
-    send(item ? { type: 'hive-bead-suggest-completion', cellId: cell.id, beadId: menuHead } : { type: 'hive-ws-suggest-completion', cellId: cell.id, headId: menuHead }, {
+    send({ type: 'hive-bead-suggest-completion', cellId: cell.id, beadId: menuHead }, {
       onReply: (frame) => {
         if (!frame.ok) ctx.notice(frame.error || 'The completion suggestion could not be sent.', { severity: 'error' });
         else if (['failed', 'uncertain', 'no-queen'].includes(frame.delivery?.state)) ctx.notice('Suggestion saved. Delivery to the queen needs attention.', { severity: 'error' });
@@ -620,8 +619,7 @@ function cellMap(ctx, cell, related = null, previous = null) {
         arranging,
         fitLabel,
         confirm,
-        onSuggest: writable && heads.has(menuHead) && menuOpen ? () => suggestCompletion() : null,
-        onCloseRequest: canRequestClose ? () => suggestCompletion(true) : null,
+        onCloseRequest: canRequestClose ? requestClose : null,
         onArchive: writable && heads.has(menuHead) && menuClosed ? archiveGroup : null,
         archiveLabel: cell.archived?.[menuHead]?.shown ? 'Hide again' : 'Archive cluster',
         onFit: startReveal,
