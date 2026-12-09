@@ -1,6 +1,7 @@
 import { trackEvidencePrs } from './pr-evidence.js';
 import { activeWorkerRestores } from './worker-restores.js';
 import { settleClosedBeadWait } from './ci-waits.js';
+import { settleCompletionSuggestions } from './conversation.js';
 import { watchUrlArg } from './external-watch.js';
 import { requireStructuredWait, waitStatus } from './link-waits.js';
 import { consumePickup, managedPickupReceipt, pickupState } from './pickup.js';
@@ -1546,6 +1547,7 @@ export async function closeRecorded(rt, { cell, id, outcome, summary, reason, ad
       `The summary and evidence were recorded, but closing ${id} ${err.code === 'uncertain' ? 'has an unknown outcome' : 'was refused'}: ${err.message}`);
   }
   settleClosedBeadWait(rt, id);
+  settleCompletionSuggestions(rt, cell.id, [id], { outcome, by: who });
   const workstreamRefresh = markWorkstreamRefresh(rt, cell, normalized, opId);
   try {
     await rt.beads.update(id, { outcome, waitingFor: '', nextAction: '' }, who);
@@ -1660,15 +1662,18 @@ export function finishGroup(rt, { cell, id, outcome, summary, add = [], who, ove
     if (!fresh) throw new HiveError(`Cell ${id} no longer exists.`);
     const evidence = [...normalizeIssue(fresh).evidence, ...add].slice(-LIMITS.evidence);
     let workstreamRefresh = null;
+    let group = [id];
     try {
       await rt.beads.finishFenced(id, { summary, evidence: add.length ? evidence : null, outcome, reason: `${outcome}: ${summary.split('\n')[0].slice(0, 300)}` }, who, (read) => {
-        const { problems } = assessCompletion(rt, cell, id, { ...buildGraph(read.issues), errors: read.errors }, who, opId);
+        const { problems, ids } = assessCompletion(rt, cell, id, { ...buildGraph(read.issues), errors: read.errors }, who, opId);
+        group = ids;
         if (problems.length) throw new HiveError(`${id} was not finished. ${problems.join(' ')}`, 'refused');
         if (checkEvidence) completionEvidence(rt, id, [...normalizeIssue(read.issues.find(b => b.id === id)).evidence, ...add], outcome, overrideReason);
       }, step => {
         phase.applied = true;
         if (step === 1) {
           settleClosedBeadWait(rt, id);
+          settleCompletionSuggestions(rt, cell.id, group, { outcome, by: who });
           workstreamRefresh = markWorkstreamRefresh(rt, cell, normalizeIssue(fresh), opId);
         }
       });
