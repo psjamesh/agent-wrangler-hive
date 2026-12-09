@@ -124,7 +124,8 @@ test('undelivered messages and dormant or archived queens get no nudge', async t
 test('completion suggestions and messages older than the unanswered-message window get no nudge', async t => {
   const f = fixture(t);
   const old = await f.send('Weeks old');
-  f.age(old.id, 31 * 60000);
+  f.age(old.id);
+  f.rt.metadata.mutate(d => { d.conversation.cell.find(x => x.id === old.id).at -= 31 * 60000; });
   f.rt.metadata.mutate(d => {
     d.threads.cell.thr_s = { id: 'thr_s', title: 'Close it', origin: 'new', titleBy: 'hive' };
     d.conversation.cell.push({ id: 'msg_s', cellId: 'cell', author: 'human', text: 'Is A ready to close?', completionSuggestion: true, threadId: 'thr_s', at: Date.now() - 120000, delivery: { state: 'delivered', sessionId: queen, attempts: [{ id: 'try_s', sessionId: queen, at: Date.now() - 120000, finishedAt: Date.now() - 120000, state: 'delivered' }] }, acknowledgedAt: null, response: { required: true, answers: [] } });
@@ -136,4 +137,56 @@ test('completion suggestions and messages older than the unanswered-message wind
   assert.equal(f.nudges().length, 1, 'the window follows the hive setting');
   assert.ok(f.nudges()[0].text.includes(old.id));
   assert.ok(!f.nudges()[0].text.includes('msg_s'));
+});
+
+test('a message past the digest window but delivered late gets the digest only, not a nudge too', async t => {
+  const f = fixture(t);
+  const m = await f.send('Delayed input');
+  f.age(m.id);
+  f.rt.metadata.mutate(d => { d.conversation.cell.find(x => x.id === m.id).at -= 31 * 60000; });
+  await f.sweep();
+  assert.equal(f.nudges().length, 0);
+  assert.equal(f.sent.filter(x => x.text.includes('Watchdog attention') && x.text.includes(m.id)).length, 1);
+});
+
+function secondHive(f) {
+  const queen2 = '22222222-2222-4222-8222-222222222222';
+  f.members.set(queen2, { sessionId: queen2, taskId: 'task2', status: 'idle' });
+  f.rt.metadata.mutate(d => {
+    d.cells.cell2 = { id: 'cell2', taskId: 'task2', enabled: true, queenSessionId: queen2, queenGeneration: 1 };
+    d.conversation.cell2 = [{ ...structuredClone(d.conversation.cell[0]), id: 'msg_second', cellId: 'cell2', delivery: { state: 'delivered', sessionId: queen2, attempts: [{ at: Date.now() - 120000, finishedAt: Date.now() - 120000 }] } }];
+  });
+  return queen2;
+}
+
+for (const [name, change] of [
+  ['hands over', (f) => f.rt.metadata.mutate(d => { d.cells.cell2.queenSessionId = 'successor'; d.cells.cell2.queenGeneration++; })],
+  ['starts working', (f, queen2) => { f.members.get(queen2).status = 'working'; }],
+  ['answers', (f, queen2) => f.rt.metadata.mutate(d => { d.conversation.cell2[0].response.answers.push({ messageId: 'msg_reply', sessionId: queen2 }); })],
+  ['acknowledges', (f, queen2) => f.rt.metadata.mutate(d => { d.conversation.cell2[0].acknowledgedAt = Date.now(); d.conversation.cell2[0].acknowledgedBy = queen2; })],
+]) {
+  test(`a later queen that ${name} during an earlier queen's send is not nudged`, async t => {
+    const f = fixture(t);
+    const a = await f.send('First queen input');
+    f.age(a.id);
+    const queen2 = secondHive(f);
+    const sent = [];
+    await nudgeIdleQueens(f.rt, f.host, { now: Date.now, deliver: async (id) => {
+      sent.push(id);
+      if (id === queen) { await Promise.resolve(); change(f, queen2); }
+      return { state: 'delivered' };
+    } });
+    assert.deepEqual(sent, [queen]);
+    assert.equal(f.rt.metadata.read().conversation.cell2[0].idleNudge, undefined);
+  });
+}
+
+test('a later queen still idle and unanswered after an earlier send is nudged', async t => {
+  const f = fixture(t);
+  const a = await f.send('First queen input');
+  f.age(a.id);
+  const queen2 = secondHive(f);
+  const sent = [];
+  await nudgeIdleQueens(f.rt, f.host, { now: Date.now, deliver: async (id) => { sent.push(id); return { state: 'delivered' }; } });
+  assert.deepEqual(sent, [queen, queen2]);
 });

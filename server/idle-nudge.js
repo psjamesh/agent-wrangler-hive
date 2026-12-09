@@ -1,5 +1,6 @@
 import { awaitingQueen } from './conversation.js';
 import { sessionActivity } from './work-activity.js';
+import { isCurrent } from './lifetime.js';
 
 // A queen that ends its turn with a delivered human message still unanswered
 // has most likely answered only in its terminal, which the human never sees.
@@ -17,7 +18,7 @@ const deliveredAt = (m) => {
 export function idleNudgeCandidates(doc, cell, now, windowMs = DEFAULT_WINDOW_MS) {
   return (doc.conversation?.[cell.id] || []).filter(m => awaitingQueen(m) && !m.acknowledgedAt && !m.requestId && !m.idleNudge && !m.completionSuggestion
     && m.delivery?.state === 'delivered' && m.delivery.sessionId === cell.queenSessionId
-    && deliveredAt(m) && now - deliveredAt(m) >= IDLE_NUDGE_GRACE_MS && now - deliveredAt(m) < windowMs);
+    && deliveredAt(m) && now - deliveredAt(m) >= IDLE_NUDGE_GRACE_MS && m.at && now - m.at < windowMs);
 }
 
 export function idleNudgeText(items) {
@@ -28,19 +29,24 @@ export function idleNudgeText(items) {
   ].join('\n');
 }
 
+function queenItems(doc, host, queen, now, windowFor) {
+  if (sessionActivity(host, queen) !== 'idle') return [];
+  return Object.values(doc.cells || {})
+    .filter(cell => cell.enabled && !cell.snapshot && cell.queenSessionId === queen)
+    .flatMap(cell => idleNudgeCandidates(doc, cell, now, windowFor(cell))
+      .map(message => ({ cellId: cell.id, message, topic: doc.threads?.[cell.id]?.[message.threadId]?.title || '' })));
+}
+
+// Each queen's group is chosen again just before it is sent: an earlier
+// send can take seconds, and meanwhile a hive may change queen, the queen may
+// start working, or the message may be answered.
 export async function nudgeIdleQueens(rt, host, { deliver, now, windowFor = () => DEFAULT_WINDOW_MS }) {
-  const doc = rt.metadata.read();
-  const groups = new Map();
-  for (const cell of Object.values(doc.cells || {})) {
-    const queen = cell.queenSessionId;
-    if (!cell.enabled || cell.snapshot || !queen || sessionActivity(host, queen) !== 'idle') continue;
-    for (const message of idleNudgeCandidates(doc, cell, now, windowFor(cell))) {
-      if (!groups.has(queen)) groups.set(queen, []);
-      groups.get(queen).push({ cellId: cell.id, message, topic: doc.threads?.[cell.id]?.[message.threadId]?.title || '' });
-    }
-  }
-  for (const [queen, items] of groups) {
-    const at = now;
+  const queens = new Set(Object.values(rt.metadata.read().cells || {}).map(cell => cell.queenSessionId).filter(Boolean));
+  for (const queen of queens) {
+    if (!isCurrent(rt, host) || rt.metadata.error) return;
+    const at = typeof now === 'function' ? now() : now;
+    const items = queenItems(rt.metadata.read(), host, queen, at, windowFor);
+    if (!items.length) continue;
     const mark = (patch) => rt.metadata.mutate(d => {
       for (const { cellId, message } of items) {
         const m = d.conversation?.[cellId]?.find(x => x.id === message.id);
