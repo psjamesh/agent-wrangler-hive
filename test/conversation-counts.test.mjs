@@ -364,3 +364,22 @@ for (const state of ['open', 'answered', 'resolved']) for (const legacy of [fals
   assert.equal(f.draw('needs').list.querySelectorAll('.hive-needs-count').length, state === 'open' ? 1 : 0);
   assert.equal(doc.conversation.cell_test[1].ack.state, null);
 });
+
+test('a topic with several open requests and an unread message shows both counts, matching the Needs you total', t => {
+  const cards = Array.from({ length: 8 }, (_, i) => ({ ...queen(`card${i}`, 'many'), n: i + 1, requestId: `hreq_00000000000${i}` }));
+  const lone = { ...queen('lone-card', 'single'), requestId: 'hreq_000000000009' };
+  for (const c of [...cards, lone]) delete c.ack;
+  const unread = { ...queen('unread', 'many'), n: 9 };
+  const requests = Object.fromEntries([...cards, lone].map((c, i) => [c.requestId, { id: c.requestId, cellId: 'cell_test', messageId: c.id, threadId: c.threadId, title: `Question ${i + 1}`, body: `Question ${i + 1}?`, audience: 'human', state: 'open', createdAt: i, delivery: null }]));
+  const f = fixture(t, [...cards, unread, lone]);
+  f.cell.requests = requests;
+  f.cell.requestCounts.human = 9;
+  const badges = f.draw(null).list.querySelectorAll('.hive-unread').map(b => [b.textContent, b.attributes.class, b.attributes['aria-label']]);
+  assert.deepEqual(badges.sort(), [
+    ['1', 'hive-unread is-human-wait', '1 request waiting for you'],
+    ['1', 'hive-unread', '1 unread'],
+    ['8', 'hive-unread is-human-wait', '8 requests waiting for you'],
+  ]);
+  assert.match(f.draw(null).head.querySelector('.hive-inbox-totals').textContent, /^9 needs you/);
+  assert.deepEqual(f.draw('human').list.querySelectorAll('.hive-needs-count').map(b => b.textContent).sort(), ['1', '8']);
+});

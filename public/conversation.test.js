@@ -1990,12 +1990,11 @@ for (const state of ['answered', 'withdrawn']) test(`topic badge clears after re
   assert.equal(f.draw().list.querySelector('.hive-unread')?.textContent, '2');
   delete f.cell.requests.second;
   f.cell.messages.push({ id: 'unread', threadId: thr, author: 'session', sessionId: 'queen', role: 'queen', text: 'Please read', at: 2, n: 2, ack: { required: true, state: null, rev: 0 } });
-  let badge = f.draw().list.querySelector('.hive-unread');
-  assert.equal(badge.textContent, '1');
-  assert.match(badge.attributes.class, /is-human-wait/);
-  assert.equal(badge.attributes['aria-label'], '1 unread; 1 request waiting for you');
+  const both = f.draw().list.querySelectorAll('.hive-unread').map(b => [b.textContent, b.attributes.class, b.attributes['aria-label']]);
+  assert.deepEqual(both, [['1', 'hive-unread', '1 unread'], ['1', 'hive-unread is-human-wait', '1 request waiting for you']]);
   Object.assign(request, { state, delivery: { state: 'delivered' } });
-  badge = f.draw().list.querySelector('.hive-unread');
+  assert.equal(f.draw().list.querySelectorAll('.hive-unread').length, 1);
+  const badge = f.draw().list.querySelector('.hive-unread');
   assert.equal(badge.textContent, '1');
   assert.doesNotMatch(badge.attributes.class, /is-human-wait/);
   assert.equal(badge.attributes['aria-label'], '1 unread');
@@ -2023,9 +2022,7 @@ test('topic request badges keep unread totals and stay scoped to the request top
   f.cell.threads.push({ id: 'other', title: 'Other topic', beads: [], count: 0, retained: 0, lastAt: 1 });
   f.cell.messages.push(...[2, 3].map(n => ({ id: `unread-${n}`, threadId: thr, author: 'session', sessionId: 'queen', role: 'queen', text: 'Please read', at: n, n, ack: { required: true, state: null, rev: 0 } })));
   const badges = descendants(f.draw().list).filter(el => (el.attributes.class || '').split(' ').includes('hive-unread'));
-  assert.equal(badges.length, 1);
-  assert.equal(badges[0].textContent, '2');
-  assert.equal(badges[0].attributes['aria-label'], '2 unread; 1 request waiting for you');
+  assert.deepEqual(badges.map(b => [b.textContent, b.attributes['aria-label']]), [['2', '2 unread'], ['1', '1 request waiting for you']]);
 });
 
 function orderedTopicsFixture(t) {
@@ -2123,17 +2120,17 @@ for (const view of ['cell', 'global', 'cell-search', 'global-search']) test(`${v
   assert.deepEqual(topicTitlesIn(list()), ['needs-new', 'unread-old', 'unread-new', 'needs-old', ...(view.includes('search') ? ['read-old', 'read-new'] : [])]);
 });
 
-test('scoped topic hint counts unread messages and topics waiting for you independently', t => {
+test('scoped topic hint counts unread messages and requests waiting for you independently', t => {
   const f = orderedTopicsFixture(t);
   f.ui.setAllTopics(f.cell.id, false);
   f.cell.threads.forEach(topic => { topic.beadId = topic.id === 'read-old' ? 'hive-one' : 'hive-two'; topic.beads = [topic.beadId]; });
   f.cell.requests.extra = { ...f.cell.requests['needs-old'], id: 'extra' };
   f.cell.requests.hidden = { ...f.cell.requests['needs-old'], id: 'hidden', threadId: 'read-new', audience: 'queen' };
   const hint = () => f.draw().head.querySelectorAll('button').find(el => el.textContent.includes('in other topics'));
-  assert.equal(hint().textContent, '4 unread and 2 waiting for you in other topics');
+  assert.equal(hint().textContent, '4 unread and 3 waiting for you in other topics');
   f.cell.messages = [];
   f.cell.inbox.human = { count: 0, ids: [], rev: 2 };
-  assert.equal(hint().textContent, '2 waiting for you in other topics');
+  assert.equal(hint().textContent, '3 waiting for you in other topics');
   for (const request of Object.values(f.cell.requests)) request.state = 'withdrawn';
   assert.equal(hint(), undefined);
 });
