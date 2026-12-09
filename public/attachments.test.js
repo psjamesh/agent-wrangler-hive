@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { imageSources, sourceToFrame } from './clipboard-images.js';
+import { imageSources, sourceToFrame, imageMimeOf } from './clipboard-images.js';
+import { ACCEPT } from './attachment-kinds.js';
 import { imageComposer, imageDraft, messageImages } from './attachments.js';
 import { requestCard, requestList } from './requests.js';
 
@@ -42,6 +43,19 @@ test('staging sends allowed original bytes without re-encoding and refuses unsup
   assert.equal(Buffer.from(frame.dataBase64, 'base64').toString(), 'original bytes');
   await assert.rejects(sourceToFrame({ file: new Blob(['<svg/>'], { type: 'image/svg+xml' }) }), /PNG/);
   await assert.rejects(sourceToFrame({ file: { type: 'image/png', size: 5 * 1024 * 1024 + 1 } }), /5 MB/);
+});
+
+test('HEIC photos stage by type or extension with their own size limit', async () => {
+  for (const ext of ['.heic', '.heif', 'image/heic', 'image/heif']) assert.ok(ACCEPT.split(',').includes(ext), ext);
+  assert.equal(imageMimeOf({ type: 'image/heic', name: 'a.heic' }), 'image/heic');
+  assert.equal(imageMimeOf({ type: '', name: 'IMG_1.HEIC' }), 'image/heic');
+  assert.equal(imageMimeOf({ type: 'application/octet-stream', name: 'IMG_1.heif' }), 'image/heif');
+  assert.equal(imageMimeOf({ type: 'application/octet-stream', name: 'a.png' }), null);
+  const heic = Object.assign(new Blob(['heic bytes'], { type: 'image/heic' }), { name: 'IMG_1.heic' });
+  assert.equal((await sourceToFrame({ file: heic })).mime, 'image/heic');
+  await assert.rejects(sourceToFrame({ file: { type: 'image/heic', name: 'a.heic', size: 15 * 1024 * 1024 + 1 } }), /15 MB/);
+  const big = Object.assign(new Blob([new Uint8Array(6 * 1024 * 1024)], { type: 'image/heic' }), { name: 'big.heic' });
+  assert.equal((await sourceToFrame({ file: big })).mime, 'image/heic');
 });
 
 test('paste stages a tray, blocks Send until bytes are read and preserves it across redraws', async (t) => {
@@ -210,7 +224,7 @@ test('the composer stages text, JSON, JSONL and PDF files as chips and refuses o
   assert.equal(descendants(panel).some(el => el.attributes['aria-label'] === 'Image description'), false);
   assert.equal(descendants(panel).filter(el => el.attributes.class === 'hive-file-chip').length, 3);
   const error = descendants(panel).find(el => el.attributes.class === 'hive-image-error');
-  assert.match(error.textContent, /logo\.svg: use PNG, JPEG, GIF, WebP, \.txt/);
+  assert.match(error.textContent, /logo\.svg: use PNG, JPEG, GIF, WebP, HEIC, \.txt/);
   const picker = descendants(panel).find(el => el.tagName === 'input' && el.attributes.type === 'file');
   for (const ext of ['.txt', '.md', '.log', '.csv', '.json', '.jsonl', '.pdf', '.png']) assert.ok(picker.attributes.accept.split(',').includes(ext), ext);
   assert.equal(picker.attributes.accept.includes('svg'), false);

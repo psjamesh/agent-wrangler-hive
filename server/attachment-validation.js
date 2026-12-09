@@ -4,6 +4,17 @@ export const MAX_ATTACHMENTS = 4;
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
 export const MAX_MESSAGE_BYTES = 20 * 1024 * 1024;
+export const MAX_HEIC_BYTES = 15 * 1024 * 1024;
+const HEIC_BRANDS = new Set(['heic', 'heix', 'mif1', 'msf1']);
+const NOT_HEIC = new Set(['avif', 'avis']);
+export function isHeic(bytes) {
+  if (bytes.length < 16 || bytes.subarray(4, 8).toString('latin1') !== 'ftyp') return false;
+  const size = bytes.readUInt32BE(0);
+  if (size < 16 || size > bytes.length || size % 4) return false;
+  const brands = [bytes.subarray(8, 12).toString('latin1')];
+  for (let i = 16; i + 4 <= size; i += 4) brands.push(bytes.subarray(i, i + 4).toString('latin1'));
+  return HEIC_BRANDS.has(brands[0]) && !brands.some((b) => NOT_HEIC.has(b));
+}
 const utf8 = new TextDecoder('utf-8', { fatal: true });
 function text(bytes) {
   if (bytes.includes(0)) return { error: 'contains NUL bytes, so it is not a text file' };
@@ -34,6 +45,7 @@ export const KINDS = [
   image('image/jpeg', ['.jpg', '.jpeg'], [255, 216, 255]),
   image('image/gif', ['.gif'], [71, 73, 70, 56]),
   image('image/webp', ['.webp'], [82, 73, 70, 70, null, null, null, null, 87, 69, 66, 80]),
+  { mime: 'image/heic', mimes: ['image/heic', 'image/heif'], exts: ['.heic', '.heif'], match: isHeic, image: true, convert: true, max: MAX_HEIC_BYTES },
   file('text/plain', ['.txt', '.log'], textCheck, 'text'),
   file('text/markdown', ['.md'], textCheck, 'Markdown'),
   file('text/csv', ['.csv'], textCheck, 'CSV'),
@@ -41,12 +53,12 @@ export const KINDS = [
   file('application/x-ndjson', ['.jsonl'], jsonlCheck, 'JSON Lines'),
   file('application/pdf', ['.pdf'], pdfCheck, 'PDF'),
 ];
-export const TYPES_TEXT = 'PNG, JPEG, GIF, WebP, .txt, .md, .log, .csv, .json, .jsonl or .pdf';
+export const TYPES_TEXT = 'PNG, JPEG, GIF, WebP, HEIC, .txt, .md, .log, .csv, .json, .jsonl or .pdf';
 const BARE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 export const kindOf = (n) => typeof n === 'string' ? KINDS.find((k) => k.exts.includes(path.extname(n).toLowerCase())) || null : null;
 export const attachmentName = (n) => typeof n === 'string' && BARE.test(n) && Boolean(kindOf(n));
 export const imageName = (n) => attachmentName(n) && kindOf(n).image;
-export const sniffImage = (bytes) => KINDS.find((k) => k.image && k.magic.every((b, i) => b === null || bytes[i] === b)) || null;
+export const sniffImage = (bytes) => KINDS.find((k) => k.image && (k.match ? k.match(bytes) : k.magic.every((b, i) => b === null || bytes[i] === b))) || null;
 export const safeId = (id) => { if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,80}$/.test(id)) throw new HiveError('Invalid attachment owner.'); return id; };
 const fail = (file, why) => { throw new HiveError(`${file}: ${why}`); };
 const mb = (n) => `${n / 1024 / 1024} MB`;
@@ -57,7 +69,7 @@ export function validate(file, bytes) {
   if (bytes.length > kind.max) fail(file, `${kind.image ? 'image' : 'file'} is over ${mb(kind.max)}`);
   if (kind.image) {
     const sniffed = sniffImage(bytes);
-    if (!sniffed || !sniffed.exts.includes(path.extname(file).toLowerCase())) fail(file, 'image magic bytes do not match its extension (PNG, JPEG, GIF or WebP only)');
+    if (!sniffed || !sniffed.exts.includes(path.extname(file).toLowerCase())) fail(file, kind.convert ? 'is not a HEIC/HEIF image (no ftyp box with a heic, heix, mif1 or msf1 brand)' : 'image magic bytes do not match its extension (PNG, JPEG, GIF, WebP or HEIC only)');
     return { kind: sniffed };
   }
   const got = kind.check(bytes);
@@ -69,7 +81,7 @@ export function checkTotal(items) {
   if (total > MAX_MESSAGE_BYTES) throw new HiveError(`Attachments total over ${mb(MAX_MESSAGE_BYTES)} for one message.`);
 }
 export function clientName(a, i, taken) {
-  const claimed = KINDS.find((k) => k.mime === a?.mime);
+  const claimed = KINDS.find((k) => k.mime === a?.mime || k.mimes?.includes(a?.mime));
   const raw = typeof a?.name === 'string' ? a.name : '';
   const target = raw ? kindOf(raw) : claimed?.image ? claimed : null;
   if (!target) return `file-${i + 1}.invalid`;
