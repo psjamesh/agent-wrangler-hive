@@ -69,7 +69,7 @@ test('composer updates keep the textarea connected, its draft and selection, wit
     get lastChild() { return this.childNodes.at(-1); }
   }
   let input;
-  const api = vm.runInNewContext(code + '; ({ composerInput, composerShell })', { WeakMap, h: tag => new Element(tag), syncChildren });
+  const api = vm.runInNewContext(code + '; ({ composerInput, composerShell })', { WeakMap, h: tag => new Element(tag), syncChildren, composerResizeHandle: () => new Element('handle') });
   let draft = 'typing', saves = 0;
   const ui = { draftFor: () => draft, setDraftFor: (_key, value) => { draft = value; saves++; } };
   input = api.composerInput(ui, 'cell:topic', { placeholder: 'Reply' });

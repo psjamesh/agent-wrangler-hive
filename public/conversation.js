@@ -8,6 +8,7 @@ import { requestDisplay } from './request-state.js';
 import { conversationEpoch } from './view-state.js';
 import { confirmHive } from './confirm-dialog.js';
 import { imageDraft, imageComposer, messageImages } from './attachments.js';
+import { composerResizeHandle } from './composer-resize.js';
 import { conversationInputs } from './view-inputs.js';
 import { h, syncChildren, markdown, relativeTime, sessionReference, linkBeads } from './dom.js';
 import { hiveLink } from './deep-links.js';
@@ -348,7 +349,15 @@ function unreadIn(t, msgs, ackOf, snapshot) {
 function composerRow({ cell, beads, ui, ctx, attach, selected, onSubmit, label }) {
   return h('div', { class: 'hive-composer-row' },
     attach ? h('label', { for: attach.id, class: 'hive-muted hive-attach' }, attach, selected ? ` About "${beads[selected]?.title || selected}" (untick to clear)` : ' Select a cell to attach it') : h('span'),
-    h('button', { type: 'button', class: 'hive-btn hive-btn-primary', disabled: ctx.busy('hive-send'), onclick: onSubmit }, ctx.busy('hive-send') ? 'Sending…' : label));
+    h('div', { class: 'hive-composer-send' },
+      h('button', { type: 'button', class: 'hive-btn hive-btn-primary', disabled: ctx.busy('hive-send'), onclick: onSubmit }, ctx.busy('hive-send') ? 'Sending…' : label)));
+}
+
+function attachImages(composer, row, panel) {
+  const hint = panel.querySelector('.hive-image-hint');
+  const box = row.querySelector('.hive-composer-send');
+  if (hint && box) box.insertBefore(hint, box.querySelector('.hive-btn-primary'));
+  composer.insertBefore(panel, row);
 }
 
 // A draft may be longer than a message can be, for instance one kept from
@@ -411,7 +420,8 @@ export function keepMessageList(ui, key, next, ctx) {
 function composerInput(ui, key, attrs) {
   let saved = composers.get(ui);
   if (!saved || saved.key !== key) {
-    saved = { key, textarea: h('textarea'), root: h('div') };
+    const textarea = h('textarea');
+    saved = { key, textarea, root: h('div'), handle: composerResizeHandle(textarea) };
     composers.set(ui, saved);
   }
   for (const [name, value] of Object.entries(attrs)) saved.textarea.setAttribute(name, value);
@@ -424,6 +434,8 @@ function composerInput(ui, key, attrs) {
 function composerShell(ui, key, attrs, ...children) {
   const saved = composers.get(ui);
   saved.root.setAttribute('class', attrs.class);
+  const at = children.indexOf(saved.textarea);
+  if (at >= 0) children.splice(at, 0, saved.handle);
   return syncChildren(saved.root, children);
 }
 
@@ -780,7 +792,7 @@ function newTopicComposer({ cell, beads, ui, ctx, selected }) {
   const reattach = !anchor && ui.topicAboutFor(cell.id) === '' && picked && picked !== cell.rootBeadId && beads[picked] ? picked : null;
   const textarea = composerInput(ui, key, {
     class: 'hive-composer-input',
-    rows: '3',
+    rows: '8',
     placeholder: cell.queenSessionId ? 'Message the queen…' : 'No queen yet: messages are kept until you launch one.',
     'aria-label': 'Message to the queen',
   });
@@ -816,7 +828,7 @@ function newTopicComposer({ cell, beads, ui, ctx, selected }) {
     textarea,
     guard.note,
     row);
-  composer.insertBefore(imageComposer({ ui, key, textarea, root: composer, onChange: guard.update, disabled: ctx.busy('hive-send') }), row);
+  attachImages(composer, row, imageComposer({ ui, key, textarea, root: composer, onChange: guard.update, disabled: ctx.busy('hive-send') }));
   return { composer, textarea, focusKey: `composer:${key}` };
 }
 
@@ -967,7 +979,7 @@ function threadView({ cell, hive, beads, graph, api, ui, ctx, t, window, epoch }
 
   const textarea = composerInput(ui, key, {
     class: 'hive-composer-input',
-    rows: '3',
+    rows: '8',
     placeholder: cell.queenSessionId ? 'Reply in this topic…' : 'No queen yet: messages are kept until you launch one.',
     'aria-label': `Message in ${t.title}`,
   });
@@ -1067,7 +1079,7 @@ function threadView({ cell, hive, beads, graph, api, ui, ctx, t, window, epoch }
     hint,
     guard.note,
     row);
-  composer.insertBefore(imageComposer({ ui, key, textarea, root: composer, onChange: guard.update, disabled: ctx.busy('hive-send') }), row);
+  attachImages(composer, row, imageComposer({ ui, key, textarea, root: composer, onChange: guard.update, disabled: ctx.busy('hive-send') }));
   const widen = e => { if (e.key === 'Escape') ui.selectConversationMessage?.(cell.id, t.id, null); };
   head.addEventListener('keydown', widen);
   composer.onkeydown = widen;
@@ -1087,7 +1099,7 @@ function renderStream({ cell, hive, graph, api, ui, ctx }) {
 
   const textarea = composerInput(ui, key, {
     class: 'hive-composer-input',
-    rows: '3',
+    rows: '8',
     placeholder: cell.queenSessionId ? 'Message the queen…' : 'No queen yet: messages are kept until you launch one.',
     'aria-label': 'Message to the queen',
   });
