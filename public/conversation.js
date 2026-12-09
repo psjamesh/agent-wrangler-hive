@@ -694,7 +694,7 @@ function listView({ cell, hive, beads, graph, ui, ctx, topics, scope, all, selec
     .sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0) || a.id.localeCompare(b.id));
   const outside = all ? [] : topics.filter(t => !inScope(t, scope)).map(t => priorities.get(t.id));
   const elsewhere = outside.reduce((n, t) => n + t.unreadCount, 0);
-  const waitingElsewhere = outside.filter(t => t.needsCount).length;
+  const waitingElsewhere = outside.reduce((n, t) => n + t.needsCount, 0);
   const hint = [elsewhere ? `${elsewhere} unread` : '', waitingElsewhere ? `${waitingElsewhere} waiting for you` : ''].filter(Boolean).join(' and ');
   const scopeName = scope ? (beads[selected]?.title || selected) : null;
   const toggle = h('button', { type: 'button', class: 'hive-link-btn', 'aria-pressed': all ? 'true' : 'false', onclick: () => ui.setAllTopics(cell.id, !all) }, all ? 'Only this selection' : 'All topics');
@@ -711,11 +711,8 @@ function listView({ cell, hive, beads, graph, ui, ctx, topics, scope, all, selec
   for (const t of shown) {
     const needs = priorities.get(t.id)?.needsCount || 0;
     const unread = priorities.get(t.id)?.unreadCount || 0;
-    const count = unread || needs;
-    const waiting = `${needs} request${needs === 1 ? '' : 's'} waiting for you`;
-    const label = needs ? `${unread ? `${unread} unread; ` : ''}${waiting}` : `${unread} unread`;
     const p = t.preview;
-    list.append(h('li', { class: `hive-topic${count ? ' is-unread' : ''}` },
+    list.append(h('li', { class: `hive-topic${unread || needs ? ' is-unread' : ''}` },
       h('button', {
         type: 'button',
         class: 'hive-topic-btn',
@@ -724,7 +721,8 @@ function listView({ cell, hive, beads, graph, ui, ctx, topics, scope, all, selec
       },
       h('span', { class: 'hive-topic-line' },
         h('strong', { class: 'hive-topic-title' }, marked(t.title, query)),
-        count ? h('span', { class: `hive-unread${needs ? ' is-human-wait' : ''}`, 'aria-label': label }, String(count)) : null,
+        unread ? h('span', { class: 'hive-unread', 'aria-label': `${unread} unread` }, String(unread)) : null,
+        needs ? h('span', { class: 'hive-unread is-human-wait', 'aria-label': `${needs} request${needs === 1 ? '' : 's'} waiting for you` }, String(needs)) : null,
         h('span', { class: 'hive-muted hive-topic-time' }, relativeTime(t.lastAt))),
       h('span', { class: 'hive-topic-line' },
         h('span', { class: 'hive-chip hive-topic-context' }, contextLabel(t, cell, beads)),
