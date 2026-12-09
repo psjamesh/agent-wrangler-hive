@@ -45,7 +45,7 @@ export function candidateTopics(visibleDoc, cellId, { beads, beadIds = [], origi
   for (const beadId of beadIds.filter(Boolean)) ancestry(beads, beadId).forEach((id, depth) => { if (!chain.has(id) || chain.get(id) > depth) chain.set(id, depth); });
   const awaiting = new Map();
   for (const m of messages) {
-    if (m.author !== 'human' || !m.response?.required || m.response.answers?.length || m.response.withdrawn) continue;
+    if (m.author !== 'human' || !m.response?.required || m.response.answers?.length || m.response.withdrawn || m.response.closed) continue;
     if (!awaiting.has(m.threadId)) awaiting.set(m.threadId, []);
     awaiting.get(m.threadId).push(m.id);
   }

@@ -14,7 +14,7 @@ const REPEAT_MIN_TOKENS = 8;
 const REPEAT_SIMILARITY = 0.9;
 
 const stamp = value => typeof value === 'number' && Number.isFinite(value) ? value : typeof value === 'string' ? Date.parse(value) || 0 : 0;
-const awaiting = m => m.author === 'human' && Boolean(m.response?.required) && !m.response.answers?.length && !m.response.withdrawn;
+const awaiting = m => m.author === 'human' && Boolean(m.response?.required) && !m.response.answers?.length && !m.response.withdrawn && !m.response.closed;
 
 export function appendDrift(d, cellId, event, now = Date.now()) {
   d.threadDrift ||= {};

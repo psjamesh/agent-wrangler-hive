@@ -101,3 +101,16 @@ test('the queen is told to close silently when it agrees', () => {
   assert.match(text, /hive_request_input/);
   assert.doesNotMatch(deliveryText({ cell, taskName: 'Task', message: { ...message, completionSuggestion: undefined } }), /hive_finish_bead/);
 });
+
+test('a closed-settled suggestion is no longer an unanswered topic or drift', async () => {
+  const { candidateTopics } = await import('../server/destinations.js');
+  const { driftFlags } = await import('../server/thread-drift.js');
+  const f = fixture();
+  f.rt.metadata.mutate(d => { d.threadDrift = { cell: [{ id: 'drift_1', kind: 'topic_beside_unanswered', at: AT, thread_id: 'thr_other', bead_id: 'a', pending: [{ message_id: 'msg_s', thread_id: 'thr_s' }] }] }; });
+  const topic = () => candidateTopics(f.doc(), 'cell', { beads: f.rt.snapshots.graph.beads }).find(t => t.thread_id === 'thr_s');
+  assert.deepEqual(topic().awaiting_reply, ['msg_s']);
+  assert.equal(driftFlags(f.doc(), f.doc().cells.cell, AT + 1).length, 1);
+  await finishBead(f.rt, f.actor(), { bead_id: 'a', ...done });
+  assert.equal(topic().awaiting_reply, undefined);
+  assert.equal(driftFlags(f.doc(), f.doc().cells.cell, AT + 1).length, 0);
+});
