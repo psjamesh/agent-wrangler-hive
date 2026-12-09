@@ -348,9 +348,9 @@ function unreadIn(t, msgs, ackOf, snapshot) {
   return Math.max(0, n + ackDelta(known, ackOf, snapshot));
 }
 
-function composerRow({ cell, beads, ui, ctx, attach, selected, onSubmit, label }) {
+function composerRow({ ctx, onSubmit, label }) {
   return h('div', { class: 'hive-composer-row' },
-    attach ? h('label', { for: attach.id, class: 'hive-muted hive-attach' }, attach, selected ? ` About "${beads[selected]?.title || selected}" (untick to clear)` : ' Select a cell to attach it') : h('span'),
+    h('span'),
     h('div', { class: 'hive-composer-send' },
       h('button', { type: 'button', class: 'hive-btn hive-btn-primary', disabled: ctx.busy('hive-send'), onclick: onSubmit }, ctx.busy('hive-send') ? 'Sending…' : label)));
 }
@@ -746,7 +746,7 @@ function listView({ cell, hive, beads, graph, ui, ctx, topics, scope, all, selec
       }),
     }, 'Show older topics')));
   }
-  return { head, list, ...newTopicComposer({ cell, hive, beads, ui, ctx, selected }), scrollKey: `topics:${cell.id}`, follow: false };
+  return { head, list, ...newTopicComposer({ cell, hive, beads, ui, ctx }), scrollKey: `topics:${cell.id}`, follow: false };
 }
 
 // Server order within a topic: `n` counts messages as they were added.
@@ -776,7 +776,7 @@ function loadHistory(ui, ctx, cell, threadId, before, epoch, limit = WINDOW, onF
 
 // A message that is not a reply starts its own topic, named from its first
 // line; replying happens inside an open topic.
-function newTopicComposer({ cell, beads, ui, ctx, selected }) {
+function newTopicComposer({ cell, beads, ui, ctx }) {
   const key = `${cell.id}:new`;
   const images = imageDraft(ui, key);
   ui.foldTopicTitle(cell.id);
@@ -821,7 +821,7 @@ function newTopicComposer({ cell, beads, ui, ctx, selected }) {
     anchor ? ['About ', h('span', { class: 'hive-chip' }, beads[anchor]?.title || 'removed item'), ' ',
       h('button', { type: 'button', class: 'hive-link-btn', onclick: () => ui.setTopicAbout(cell.id, '') }, 'Make hive-wide')]
       : ['Hive-wide', reattach ? [' ', h('button', { type: 'button', class: 'hive-link-btn', onclick: () => ui.setTopicAbout(cell.id, null) }, `About "${beads[reattach].title}"`)] : null]);
-  const row = composerRow({ cell, beads, ui, ctx, attach: null, selected, onSubmit: submit, label: 'Send' });
+  const row = composerRow({ ctx, onSubmit: submit, label: 'Send' });
   const guard = lengthGuard(ui, ctx, textarea, row, images);
   const composer = composerShell(ui, key, { class: 'hive-composer hive-new-topic' },
     h('div', { class: 'hive-composer-head' }, aboutEl),
@@ -983,9 +983,6 @@ function threadView({ cell, hive, beads, graph, api, ui, ctx, t, window, epoch }
     placeholder: cell.queenSessionId ? 'Reply in this topic…' : 'No queen yet: messages are kept until you launch one.',
     'aria-label': `Message in ${t.title}`,
   });
-  const selected = ui.selectedBeadId();
-  const attach = h('input', { type: 'checkbox', id: `hive-attach-${cell.id}`, checked: ui.attachFor(key, selected), disabled: !selected });
-  attach.addEventListener('change', () => ui.setAttachFor(key, attach.checked, selected));
   const replyId = ui.replyFor(key);
   const replyTarget = replyId ? byId.get(replyId) : null;
   const submit = () => {
@@ -998,8 +995,7 @@ function threadView({ cell, hive, beads, graph, api, ui, ctx, t, window, epoch }
     const sentImages = images.snapshot();
     const ackRev = replyTarget ? ui.ackOf(cell.id, replyTarget)?.rev ?? null : null;
     const shown = searching ? null : msgs.at(-1);
-    const about = ui.selectedBeadId();
-    ctx.send({ type: 'hive-send', images: images.frames(), cellId: cell.id, threadId: t.id, text: value, beadId: ui.attachFor(key, about) ? about : null, replyTo, ackRev, readThrough: shown?.id || null }, {
+    ctx.send({ type: 'hive-send', images: images.frames(), cellId: cell.id, threadId: t.id, text: value, replyTo, ackRev, readThrough: shown?.id || null }, {
       onReply: (frame) => {
         if (frame.ok) {
           if (shown) ui.markRead(cell.id, t.id, shown.at);
@@ -1069,7 +1065,7 @@ function threadView({ cell, hive, beads, graph, api, ui, ctx, t, window, epoch }
   textarea.oninput = () => { saveDraft(); updateHint(); };
   updateHint();
   sendOnCtrlEnter(textarea, submit);
-  const row = composerRow({ cell, beads, ui, ctx, attach, selected, onSubmit: submit, label: 'Send' });
+  const row = composerRow({ ctx, onSubmit: submit, label: 'Send' });
   const guard = lengthGuard(ui, ctx, textarea, row, images);
   const composer = composerShell(ui, key, { class: 'hive-composer' },
     replyTarget ? h('div', { class: 'hive-quote' }, `Replying to: ${replyTarget.text.slice(0, 120)} `,
@@ -1103,9 +1099,6 @@ function renderStream({ cell, hive, graph, api, ui, ctx }) {
     placeholder: cell.queenSessionId ? 'Message the queen…' : 'No queen yet: messages are kept until you launch one.',
     'aria-label': 'Message to the queen',
   });
-  const selected = ui.selectedBeadId();
-  const attach = h('input', { type: 'checkbox', id: `hive-attach-${cell.id}`, checked: ui.attachFor(cell.id, selected), disabled: !selected });
-  attach.addEventListener('change', () => ui.setAttachFor(cell.id, attach.checked, selected));
   const submit = () => {
     const raw = textarea.value;
     const value = raw.trim();
@@ -1117,8 +1110,7 @@ function renderStream({ cell, hive, graph, api, ui, ctx }) {
     const target = replyTo ? byId.get(replyTo) : null;
     const ackRev = target ? ui.ackOf(cellId, target)?.rev ?? null : null;
     const shown = target ? cell.messages.filter((m) => m.threadId === target.threadId).at(-1) : null;
-    const about = ui.selectedBeadId();
-    ctx.send({ type: 'hive-send', cellId, text: value, beadId: ui.attachFor(cellId, about) ? about : null, replyTo, ackRev, readThrough: shown?.id || null }, {
+    ctx.send({ type: 'hive-send', cellId, text: value, replyTo, ackRev, readThrough: shown?.id || null }, {
       onReply: (frame) => {
         if (frame.ok) {
           if (shown) ui.markRead(cellId, shown.threadId, shown.at);
@@ -1144,7 +1136,7 @@ function renderStream({ cell, hive, graph, api, ui, ctx }) {
       h('button', { type: 'button', class: 'hive-link-btn', onclick: () => ui.setReplyFor(cell.id, null) }, 'Cancel')) : null,
     textarea,
     h('div', { class: 'hive-composer-row' },
-      h('label', { for: `hive-attach-${cell.id}`, class: 'hive-muted' }, attach, selected ? ` About "${beads[selected]?.title || selected}"` : ' Select a cell to attach it'),
+      h('span'),
       h('button', { type: 'button', class: 'hive-btn hive-btn-primary', disabled: ctx.busy('hive-send'), onclick: submit }, ctx.busy('hive-send') ? 'Sending…' : 'Send')));
   list = keepMessageList(ui, key, list, ctx);
   return { list, composer, textarea };

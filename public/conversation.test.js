@@ -185,52 +185,26 @@ function replyFixture(t) {
   f.cell.threads = [thread]; f.ui.setAllTopics(f.cell.id, true); f.ui.openThreadFor(f.cell.id, thread.id, thread);
   return { f, key: `${f.cell.id}:${thread.id}` };
 }
-const checkbox = (out) => descendants(out.composer).find((el) => el.attributes.type === 'checkbox');
-
-test('a reply carries the selected bead by default and shows it', (t) => {
+test('a reply has no subject checkbox and never carries the map-selected bead', (t) => {
   const { f } = replyFixture(t);
-  const out = f.draw();
-  assert.notEqual(checkbox(out).attributes.checked, undefined);
-  assert.ok(out.composer.textContent.includes('About "One"'));
-  assert.equal(f.send(out).beadId, 'hive-one');
-});
-
-test('unticking the reply bead clears it for that bead only and sending resets it', (t) => {
-  const { f, key } = replyFixture(t);
   let out = f.draw();
-  const check = checkbox(out); check.checked = false; check.fire('change'); out = f.draw();
-  assert.equal(f.send(out).beadId, null);
+  assert.equal(descendants(out.composer).find((el) => el.attributes.type === 'checkbox'), undefined);
+  assert.ok(!out.composer.textContent.includes('About "One"'));
+  assert.ok(!out.composer.textContent.includes('Select a cell to attach it'));
+  assert.equal(f.send(out).beadId, undefined);
   f.ui.selectBead('hive-two'); out = f.draw();
-  assert.equal(f.send(out).beadId, 'hive-two');
-  f.ui.selectBead('hive-one');
-  assert.equal(f.ui.attachFor(key, 'hive-one'), false);
-  f.ui.clearDraftIf(key, f.ui.draftRev(key));
-  assert.equal(f.ui.attachFor(key, 'hive-one'), true);
-  assert.equal(createUi().attachFor(key, 'hive-one'), true);
+  assert.equal(f.send(out).beadId, undefined);
 });
 
-test('with no bead selected a reply is not anchored', (t) => {
-  const { f } = replyFixture(t);
-  f.ui.selectBead(null);
-  assert.equal(f.send(f.draw()).beadId, null);
-});
-
-test('the bead selected when sending wins over a stale render, and redraws keep it', (t) => {
-  const { f } = replyFixture(t);
+test('a hive-wide stream message never carries the map-selected bead', (t) => {
+  const f = fixture(t);
+  f.cell.threads = undefined;
   const out = f.draw();
-  f.ui.selectBead('hive-two');
-  assert.equal(f.send(out).beadId, 'hive-two');
-  f.draw(); f.draw();
-  assert.equal(f.send(f.draw()).beadId, 'hive-two');
-});
-
-test('clicking and focusing the composer keeps the selected bead through a redraw', (t) => {
-  const { f } = replyFixture(t);
-  let out = f.draw();
-  out.composer.fire('click'); out.textarea.focus(); out.textarea.fire('focus'); out.textarea.fire('mousedown');
-  out = f.draw();
+  assert.equal(descendants(out.composer).find((el) => el.attributes.type === 'checkbox'), undefined);
   assert.equal(f.ui.selectedBeadId(), 'hive-one');
-  assert.equal(f.send(out).beadId, 'hive-one');
+  const sent = f.send(out);
+  assert.equal(sent.threadId, undefined);
+  assert.equal(sent.beadId, undefined);
 });
 
 test('a new topic anchors the thread and the message to the selected bead through redraws and composer clicks', (t) => {
