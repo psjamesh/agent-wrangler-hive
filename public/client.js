@@ -272,6 +272,10 @@ export function createUi() {
       putDraft(mem, key, { ...draftOf(mem, key), text: '', title: '', about: null, aboutAuto: false, reply: null, rev: newRev() });
       bump();
     },
+    // Replies no longer carry the map selection. These stay for an older
+    // conversation module still loaded beside this one.
+    attachFor: () => false,
+    setAttachFor() {},
     replyFor: (key) => draftOf(mem, key).reply,
     setReplyFor(key, id) { editDraft(mem, key, { reply: id || null }); bump(); },
     // Drafts saved while the composer had a topic field may hold a title.
