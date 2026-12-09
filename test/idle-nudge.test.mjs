@@ -70,7 +70,7 @@ test('an idle queen with an unanswered delivered message is nudged exactly once'
   assert.equal(f.nudges()[0].id, queen);
   assert.match(f.nudges()[0].text, new RegExp(`reply_to: ${m.id} \\(topic: List the questions here\\)`));
   assert.match(f.nudges()[0].text, /cannot see your terminal/);
-  assert.match(f.nudges()[0].text, /only reminder/);
+  assert.match(f.nudges()[0].text, /will not repeat/);
   const saved = f.rt.metadata.read().conversation.cell.find(x => x.id === m.id);
   assert.equal(saved.idleNudge.state, 'delivered');
   assert.equal(saved.idleNudge.sessionId, queen);
@@ -119,4 +119,21 @@ test('undelivered messages and dormant or archived queens get no nudge', async t
     await f.sweep();
     assert.equal(f.nudges().length, 0);
   }
+});
+
+test('completion suggestions and messages older than the unanswered-message window get no nudge', async t => {
+  const f = fixture(t);
+  const old = await f.send('Weeks old');
+  f.age(old.id, 31 * 60000);
+  f.rt.metadata.mutate(d => {
+    d.threads.cell.thr_s = { id: 'thr_s', title: 'Close it', origin: 'new', titleBy: 'hive' };
+    d.conversation.cell.push({ id: 'msg_s', cellId: 'cell', author: 'human', text: 'Is A ready to close?', completionSuggestion: true, threadId: 'thr_s', at: Date.now() - 120000, delivery: { state: 'delivered', sessionId: queen, attempts: [{ id: 'try_s', sessionId: queen, at: Date.now() - 120000, finishedAt: Date.now() - 120000, state: 'delivered' }] }, acknowledgedAt: null, response: { required: true, answers: [] } });
+  });
+  await f.sweep();
+  assert.equal(f.nudges().length, 0);
+  f.rt.metadata.mutate(d => { d.cells.cell.watchdogSettings = { messageMinutes: 60 }; });
+  await f.sweep();
+  assert.equal(f.nudges().length, 1, 'the window follows the hive setting');
+  assert.ok(f.nudges()[0].text.includes(old.id));
+  assert.ok(!f.nudges()[0].text.includes('msg_s'));
 });

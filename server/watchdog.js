@@ -499,7 +499,7 @@ export function createWatchdog({ runtime: rt, host, now = Date.now, setTimer = s
     if (usable()) reconcileInactiveBindings(rt, host, now());
     if (usable()) syncCloseouts(rt, host, now());
     if (usable()) await syncHandoverLinks(rt, host, { deliver: boundedDeliver, now }).catch(err => rt.log(`hive: could not relink handed-over PRs: ${err.message}`));
-    if (active() && !rt.metadata.error) await nudgeIdleQueens(rt, host, { deliver: boundedDeliver, now: now() }).catch(err => rt.log(`hive: could not nudge an idle queen: ${err.message}`));
+    if (active() && !rt.metadata.error) await nudgeIdleQueens(rt, host, { deliver: boundedDeliver, now: now(), windowFor: cell => watchdogSettings(cell).messageMinutes * 60000 }).catch(err => rt.log(`hive: could not nudge an idle queen: ${err.message}`));
     const index = watchdogIndex(rt, host);
     if (usable()) {
       saveWorkerActivity(rt, host, index.activity);
