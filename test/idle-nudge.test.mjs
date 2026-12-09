@@ -1,0 +1,122 @@
+import { schema } from './helpers/host-schema.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { MetadataStore } from '../server/metadata-store.js';
+import { recordHumanInput, deliver, deliveryText, acknowledgeInput, publish as rawPublish } from '../server/conversation.js';
+import { nudgeIdleQueens, IDLE_NUDGE_GRACE_MS } from '../server/idle-nudge.js';
+import { createManifest } from '../server/manifest.js';
+import { createWatchdog } from '../server/watchdog.js';
+import { buildGraph } from '../server/bead-model.js';
+import { publishWithTopic } from './helpers/destinations.mjs';
+const publish = publishWithTopic(rawPublish);
+
+const queen = '11111111-1111-4111-8111-111111111111';
+
+function fixture(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hive-idle-nudge-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const metadata = new MetadataStore({ file: path.join(root, 'metadata.json') });
+  metadata.mutate(d => { d.cells.cell = { id: 'cell', taskId: 'task', rootBeadId: 'root', enabled: true, queenSessionId: queen, queenGeneration: 1 }; });
+  const graph = buildGraph([{ id: 'root', title: 'Root', status: 'open' }]);
+  const rt = { metadata, paths: { root, attachmentDir: root }, changed() {}, log() {}, recover: async () => {}, workerRestores: new Map(), pendingParticipants: new Map(), snapshots: { graph, current: { loadedAt: 1 }, refresh: async () => {}, maybeRefresh() {} }, beads: { status: { state: 'ready' } } };
+  const sent = [], members = new Map([[queen, { sessionId: queen, taskId: 'task', status: 'idle' }]]);
+  const host = { schema, stores: { hive: rt }, sessions: { get: id => members.get(id), forTask: () => [...members.values()] }, tasks: { get: () => ({ name: 'Example' }), forSession: () => ({ taskId: 'task' }) }, deliver: async (id, text) => { sent.push({ id, text }); return { mode: 'live' }; } };
+  rt.host = host;
+  rt.watchdog = createWatchdog({ runtime: rt, host });
+  const actor = { cell: metadata.cell('cell'), sessionId: queen, role: 'queen' };
+  const sweep = () => createManifest({ dir: root }).sweeps.find(s => s.id === 'refresh').run({ host });
+  const nudges = () => sent.filter(s => s.text.includes('unanswered in Hive'));
+  const age = (id, ms = IDLE_NUDGE_GRACE_MS + 1000) => metadata.mutate(d => {
+    const a = d.conversation.cell.find(m => m.id === id).delivery.attempts.at(-1);
+    a.at -= ms; a.finishedAt -= ms;
+  });
+  const send = async (text, extra = {}) => {
+    const m = await recordHumanInput(rt, { cellId: 'cell', text, newThread: { title: text }, ...extra });
+    assert.equal((await deliver(rt, host, { cellId: 'cell', messageId: m.id })).state, 'delivered');
+    return m;
+  };
+  return { rt, host, sent, members, actor, sweep, nudges, age, send };
+}
+
+test('the delivered [Hive] message ends with a reminder to answer in Hive', () => {
+  const text = deliveryText({ cell: { id: 'cell', queenSessionId: queen }, taskName: 'Task', message: { id: 'msg_1', text: 'List the questions here' } });
+  const last = text.split('\n').at(-1);
+  assert.match(last, /hive_publish reply_to msg_1/);
+  assert.match(last, /hive_request_input reply_to msg_1/);
+  assert.match(last, /cannot see your terminal/);
+  assert.match(last, /"here" means this Hive topic/);
+  assert.ok(text.indexOf('List the questions here') < text.indexOf(last));
+});
+
+test('the reminder follows attachments and is left off completion suggestions', () => {
+  const message = { id: 'msg_1', text: 'See file', attachments: [{ file: 'a.txt', mime: 'text/plain', size: 1 }] };
+  const text = deliveryText({ cell: { queenSessionId: queen }, taskName: 'Task', message, attachmentDir: '/tmp/x' });
+  assert.ok(text.indexOf('a.txt') < text.indexOf('hive_publish reply_to msg_1'));
+  const suggestion = deliveryText({ cell: { queenSessionId: queen }, taskName: 'Task', message: { id: 'msg_s', text: 'Ready?', completionSuggestion: true } });
+  assert.doesNotMatch(suggestion, /hive_publish reply_to/);
+});
+
+test('an idle queen with an unanswered delivered message is nudged exactly once', async t => {
+  const f = fixture(t);
+  const m = await f.send('List the questions here');
+  await f.sweep();
+  assert.equal(f.nudges().length, 0, 'no nudge inside the grace period');
+  f.age(m.id);
+  await f.sweep();
+  assert.equal(f.nudges().length, 1);
+  assert.equal(f.nudges()[0].id, queen);
+  assert.match(f.nudges()[0].text, new RegExp(`reply_to: ${m.id} \\(topic: List the questions here\\)`));
+  assert.match(f.nudges()[0].text, /cannot see your terminal/);
+  assert.match(f.nudges()[0].text, /only reminder/);
+  const saved = f.rt.metadata.read().conversation.cell.find(x => x.id === m.id);
+  assert.equal(saved.idleNudge.state, 'delivered');
+  assert.equal(saved.idleNudge.sessionId, queen);
+  await f.sweep();
+  assert.equal(f.nudges().length, 1, 'never repeated');
+});
+
+test('several unanswered messages share one nudge', async t => {
+  const f = fixture(t);
+  const a = await f.send('First'), b = await f.send('Second');
+  f.age(a.id); f.age(b.id);
+  await f.sweep();
+  assert.equal(f.nudges().length, 1);
+  assert.match(f.nudges()[0].text, /2 human messages/);
+  assert.ok(f.nudges()[0].text.includes(a.id) && f.nudges()[0].text.includes(b.id));
+});
+
+test('no nudge while the queen works, after an answer, or after an acknowledgement', async t => {
+  const f = fixture(t);
+  const working = await f.send('Still working');
+  const answered = await f.send('Answered');
+  const acked = await f.send('Acknowledged');
+  for (const m of [working, answered, acked]) f.age(m.id);
+  await publish(f.rt, f.actor, { text: 'Here they are', reply_to: answered.id });
+  acknowledgeInput(f.rt, f.actor, { message_ids: [acked.id] });
+  f.members.get(queen).status = 'working';
+  await f.sweep();
+  assert.equal(f.nudges().length, 0);
+  f.members.get(queen).status = 'idle';
+  await f.sweep();
+  assert.equal(f.nudges().length, 1);
+  assert.ok(f.nudges()[0].text.includes(working.id));
+  assert.ok(!f.nudges()[0].text.includes(answered.id));
+  assert.ok(!f.nudges()[0].text.includes(acked.id));
+});
+
+test('undelivered messages and dormant or archived queens get no nudge', async t => {
+  const f = fixture(t);
+  const pending = await recordHumanInput(f.rt, { cellId: 'cell', text: 'Never delivered', newThread: { title: 'Never delivered' } });
+  await nudgeIdleQueens(f.rt, f.host, { deliver: async () => ({ state: 'delivered' }), now: Date.now() + 10 * IDLE_NUDGE_GRACE_MS });
+  assert.equal(f.rt.metadata.read().conversation.cell.find(x => x.id === pending.id).idleNudge, undefined);
+  const m = await f.send('Delivered');
+  f.age(m.id);
+  for (const state of [{ dormant: true }, { archived: true }]) {
+    Object.assign(f.members.get(queen), { dormant: false, archived: false }, state);
+    await f.sweep();
+    assert.equal(f.nudges().length, 0);
+  }
+});
