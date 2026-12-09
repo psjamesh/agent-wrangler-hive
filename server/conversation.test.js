@@ -536,7 +536,7 @@ test('reaction handler wakes the queen through normal delivery once; silent read
   assert.equal(deliveries[0][0], f.cell.queenSessionId);
   assert.ok(deliveries[0][1].includes(`reply_to: ${approved.reactionMessageId}`));
   assert.ok(deliveries[0][1].includes('Re your message: "Ready to proceed"'));
-  assert.ok(deliveries[0][1].endsWith('\n\nYes'));
+  assert.ok(deliveries[0][1].includes('\n\nYes\n\nReply in Hive with hive_publish reply_to '));
   const repeat = await humanAction(f, 'hive-ack', input, host);
   assert.equal(repeat.created, false);
   assert.equal(deliveries.length, 1);

@@ -13,6 +13,7 @@ import { OPEN_REVIEW_STATES, beadApprovalStale } from './review-state.js';
 import { savedFollow } from './approval-follow.js';
 import { safeDeliver } from './sessions.js';
 import { syncHandoverLinks } from './handover-links.js';
+import { nudgeIdleQueens } from './idle-nudge.js';
 import { isCurrent } from './lifetime.js';
 import { HiveError, refuseSnapshot } from './ops.js';
 import { liveClaimant, sleepingReason, reconcileInactiveBindings, startingSession } from './tracking.js';
@@ -498,6 +499,7 @@ export function createWatchdog({ runtime: rt, host, now = Date.now, setTimer = s
     if (usable()) reconcileInactiveBindings(rt, host, now());
     if (usable()) syncCloseouts(rt, host, now());
     if (usable()) await syncHandoverLinks(rt, host, { deliver: boundedDeliver, now }).catch(err => rt.log(`hive: could not relink handed-over PRs: ${err.message}`));
+    if (active() && !rt.metadata.error) await nudgeIdleQueens(rt, host, { deliver: boundedDeliver, now, windowFor: cell => watchdogSettings(cell).messageMinutes * 60000 }).catch(err => rt.log(`hive: could not nudge an idle queen: ${err.message}`));
     const index = watchdogIndex(rt, host);
     if (usable()) {
       saveWorkerActivity(rt, host, index.activity);

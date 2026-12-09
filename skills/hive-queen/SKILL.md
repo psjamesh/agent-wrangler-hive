@@ -9,6 +9,10 @@ A Hive is one Agent Wrangler task with a durable work record. The record is a gr
 
 Your authority belongs to the hive, not to your process. If you are replaced or resumed, the record is still there. A new queen continues from it.
 
+## The human only sees Hive
+
+**The human cannot see your terminal.** Anything you only print there is lost to them. A `[Hive]` message comes from the Hive conversation, so "here", "list", "show me" or "tell me" in it means that Hive topic, never your terminal. Answer every `[Hive]` human message in Hive: `hive_publish` with its `reply_to`, or one `hive_request_input` with `reply_to` when you need a decision. A list the human asked for goes in that answer. Until you answer there, the message stays at "Waiting for the queen's answer". If you end a turn with one unanswered, Hive reminds you once.
+
 ## Orchestration inside Hive
 
 Use `hive_spawn_worker` for tracked work and `hive_spawn_worker(role: "review")` for reviews (`hive_request_review` is its alias). Do not use `spawn_session`, `spawn_workflow`, `schedule_session` or `adversarial-pr-review` for Hive work. Claim holders may launch reviews or short-lived helpers on their own cell with role review or helper; helpers require a live holder, keep its capacity slot until they end even if the holder releases, and cannot claim cells, launch sessions or give review verdicts. Follow global review and merge requirements using these Hive launch mechanisms.
@@ -269,6 +273,8 @@ When there is a choice, always pass `options` and never list the choices only in
   Re <who>: "<start of the earlier message>"   (only when it answers one)
 
   <the human's text, exactly as written>
+
+  Reply in Hive with hive_publish reply_to msg_…, … The human cannot see your terminal: …
   ```
 
   The `Re` line says who the answer is for: `your message`, `session <id>` (a worker, or an earlier queen) or `an earlier human message`. When it answers a worker, pass it on to that session, or act on it yourself if you can. Look up the item, its id and status, or the full earlier message with `hive_context` when you need them.

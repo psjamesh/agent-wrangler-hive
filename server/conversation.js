@@ -953,7 +953,8 @@ export function acknowledgeInput(rt, actor, { message_ids }) {
 
 // What the queen's terminal receives: a topic line, the one id to reply to
 // or acknowledge, who an answer is to when it is one, then the human's text
-// exactly as written. How to act on it is in the hive-queen skill.
+// exactly as written, then a reminder to answer in Hive. How to act on it
+// is in the hive-queen skill.
 export function deliveryText({ cell, taskName, message, bead, target, thread, attachmentDir }) {
   const topic = [oneLine(taskName), bead ? oneLine(bead.title) : ''].filter(Boolean).join(' › ');
   const lines = [`[Hive] ${topic || 'Message from the human'}`, `reply_to: ${message.id}`];
@@ -970,8 +971,11 @@ export function deliveryText({ cell, taskName, message, bead, target, thread, at
     lines.push('', 'If it is ready, close it with hive_finish_bead and evidence, and do not reply: closing it answers this message. If it is not, answer with one hive_request_input, reply_to this message, giving your reasons and the close-anyway options.');
   }
   for (const a of message.attachments || []) lines.push(attachmentLine(attachmentDir, a));
+  if (!message.completionSuggestion) lines.push('', replyFooter(message.id));
   return lines.join('\n');
 }
+
+export const replyFooter = (id) => `Reply in Hive with hive_publish reply_to ${id}, or hive_request_input reply_to ${id} if you need a decision. The human cannot see your terminal: "here" means this Hive topic.`;
 
 // Reading the conversation and settling what the human owes stay open in a
 // hive that is turned off; sending to its queen does not.
