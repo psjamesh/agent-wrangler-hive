@@ -1135,7 +1135,15 @@ span.hive-bead-reference { text-decoration: underline dotted; text-underline-off
 }
 
 .hive-composer { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; flex: 0 0 auto; }
-.hive-composer-input { resize: vertical; min-height: 3.2em; max-height: 12em; }
+.hive-composer-input { resize: none; min-height: 72px; max-height: 60vh; box-sizing: border-box; }
+.hive-composer-resize { flex: 0 0 auto; height: 8px; margin-bottom: -6px; cursor: ns-resize; touch-action: none; display: flex; align-items: center; justify-content: center; border-radius: 4px; }
+.hive-composer-resize::before { content: ''; width: 36px; height: 3px; border-radius: 2px; background: var(--border); }
+.hive-composer-resize:hover::before, .hive-composer-resize[data-dragging]::before { background: var(--muted, currentColor); }
+.hive-composer-resize:focus-visible { outline: 2px solid var(--accent, Highlight); outline-offset: 1px; }
+.hive-composer-send { display: flex; flex-wrap: nowrap; gap: 8px; align-items: center; justify-content: flex-end; margin-left: auto; min-width: 0; }
+.hive-composer-send .hive-image-hint { font-size: 12px; min-width: 0; }
+.hive-composer-send .hive-btn-primary { flex: 0 0 auto; }
+.hive-composer-send .hive-image-hint button { color: inherit; background: transparent; border: 1px solid currentColor; border-radius: 5px; }
 .hive-composer-limit { margin: 0; font-size: 12.5px; color: var(--warn-fg, var(--fg)); }
 .hive-composer-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
 

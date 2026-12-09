@@ -24,7 +24,7 @@ export function imageComposer({ ui, key, textarea, root, onChange, disabled = fa
   const error = h('p', { role: 'alert', class: 'hive-image-error' });
   const picker = h('input', { type: 'file', accept: ACCEPT, multiple: true, hidden: true });
   const attach = h('button', { type: 'button', class: 'hive-link-btn', disabled, onclick: () => picker.click() }, 'Attach files');
-  const panel = h('div', { class: 'hive-image-panel' }, tray, h('div', {}, attach, ' or paste / drop images or files', picker), error);
+  const panel = h('div', { class: 'hive-image-panel' }, tray, h('div', { class: 'hive-image-hint' }, attach, ' or paste / drop images or files', picker), error);
   const render = () => {
     tray.replaceChildren();
     for (const item of d.items) {
