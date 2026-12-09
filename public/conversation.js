@@ -37,7 +37,7 @@ function deliveryControls(m, cell, ctx) {
   const d = m.delivery || {};
   const state = m.acknowledgedAt ? 'acknowledged' : d.state;
   const out = [];
-  if (m.response?.withdrawn && !m.response.answers?.length && state !== 'acknowledged' && state !== 'delivered') return out;
+  if ((m.response?.withdrawn || m.response?.closed) && !m.response.answers?.length && state !== 'acknowledged' && state !== 'delivered') return out;
   if (state === 'acknowledged') {
     out.push(h('span', { class: 'hive-badge hive-badge-ok' }, 'Received'));
     return out;
@@ -80,6 +80,7 @@ function answerState(m, cell) {
   if (!m.response?.required) return null;
   if (m.response.answers?.length) return 'answered';
   if (m.response.withdrawn) return 'withdrawn';
+  if (m.response.closed) return 'closed';
   const first = cell.inbox?.queen;
   if (first && !first.more && !first.ids.includes(m.id)) return 'answered';
   return 'waiting';
@@ -89,6 +90,7 @@ function answerBadge(m, cell) {
   const s = answerState(m, cell);
   if (!s) return null;
   if (s === 'withdrawn') return h('span', { class: 'hive-badge hive-badge-withdrawn' }, 'Withdrawn');
+  if (s === 'closed') return h('span', { class: 'hive-badge hive-badge-ok' }, 'Closed');
   return s === 'answered'
     ? h('span', { class: 'hive-badge hive-badge-ok' }, 'Answered')
     : h('span', { class: 'hive-badge hive-badge-waiting' }, 'Waiting for the queen\'s answer');

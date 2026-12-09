@@ -33,7 +33,7 @@ export function missedInput(doc, cell) {
   const topics = doc.threads?.[cell.id] || {};
   const key = noticeKey(cell);
   const messages = (doc.conversation?.[cell.id] || [])
-    .filter(m => m.author === 'human' && !m.requestId && !m.acknowledgedAt && !m.response?.answers?.length && !m.response?.withdrawn && missed(m.delivery))
+    .filter(m => m.author === 'human' && !m.requestId && !m.acknowledgedAt && !m.response?.answers?.length && !m.response?.withdrawn && !m.response?.closed && missed(m.delivery))
     .map(m => ({ message_id: m.id, thread_id: m.threadId, topic: topics[m.threadId]?.title || 'Earlier messages', excerpt: excerpt(m.text), delivery: m.delivery.state, notice: m.delivery.recoveryNotices?.[key], link: hiveLink(cell.id, m.threadId, m.id) }));
   const answers = Object.values(doc.requests || {})
     .filter(r => outstandingAnswer(doc, cell, r))

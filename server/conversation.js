@@ -35,7 +35,8 @@ const inFlight = new Set();
 
 // Human messages await a queen answer; queen messages stay unread until
 // read, reacted to or replied to. Receipt (acknowledgedAt) is separate.
-export const awaitingQueen = (m) => m.author === 'human' && Boolean(m.response?.required) && !m.response.answers?.length && !m.response.withdrawn;
+export const awaitingQueen = (m) => m.author === 'human' && Boolean(m.response?.required) && !m.response.answers?.length && !m.response.withdrawn && !m.response.closed;
+const settledByClose = (m) => m.author === 'human' && Boolean(m.response?.closed) && !m.response.answers?.length;
 export const unreadForHuman = (m) => m.author === 'session' && !m.requestId && Boolean(m.ack?.required) && !m.ack.state;
 export const unsettledMessage = (m) => awaitingQueen(m) || unreadForHuman(m);
 
@@ -58,6 +59,7 @@ export function linkedTargets(m) {
 function settlement(m) {
   const attachmentCount = m.attachments?.length || 0;
   if (m.author === 'human' && m.response?.withdrawn && !m.response.answers?.length) return [{ id: m.id, attachmentCount, kind: 'withdrawn', at: m.at, by: m.response.withdrawn.by, withdrawnAt: m.response.withdrawn.at }];
+  if (settledByClose(m)) return [{ id: m.id, attachmentCount, kind: 'closed', at: m.at, beadId: m.response.closed.beadId, outcome: m.response.closed.outcome, by: m.response.closed.by, closedAt: m.response.closed.at }];
   if (m.author === 'human' && m.response) return (m.response.answers || []).map((a) => ({ id: m.id, attachmentCount, kind: 'response', at: m.at, answerMessageId: a.messageId, sessionId: a.sessionId ?? null, answeredAt: a.at }));
   if (m.author === 'session' && m.ack?.required) return [{ id: m.id, attachmentCount, kind: 'ack', at: m.at, sessionId: m.sessionId, role: m.role, state: m.ack.state, ...(m.answers?.length ? { answers: m.answers } : {}) }];
   return [];
@@ -79,7 +81,7 @@ function prune(d, cellId, list, removed) {
     const m = list[i];
     const r = m.requestId && d.requests?.[m.requestId];
     const heldRequest = r && (r.state === 'open' || (r.state === 'answered' && r.delivery?.state !== 'delivered'));
-    const settled = !heldRequest && (m.author !== 'human' || m.acknowledgedAt || m.response?.withdrawn) && !unsettledMessage(m) && !quoted.has(m.id);
+    const settled = !heldRequest && (m.author !== 'human' || m.acknowledgedAt || m.response?.withdrawn || m.response?.closed) && !unsettledMessage(m) && !quoted.has(m.id);
     if (settled) {
       const topic = d.threads[cellId]?.[m.threadId];
       if (topic && visible.has(m.id)) {
@@ -964,6 +966,9 @@ export function deliveryText({ cell, taskName, message, bead, target, thread, at
     lines.push(`Re ${who}: "${clip(oneLine(target.text), QUOTE_LIMIT)}"`);
   }
   lines.push('', message.text);
+  if (message.completionSuggestion) {
+    lines.push('', 'If it is ready, close it with hive_finish_bead and evidence, and do not reply: closing it answers this message. If it is not, answer with one hive_request_input, reply_to this message, giving your reasons and the close-anyway options.');
+  }
   for (const a of message.attachments || []) lines.push(attachmentLine(attachmentDir, a));
   return lines.join('\n');
 }
@@ -1006,6 +1011,27 @@ export const recordCompletionSuggestion = (rt, { cellId, beadId, title }) => mes
   const saved = await recordHumanMessage(rt, { cellId, beadId, text: `Is ${title} (${beadId}) ready to close?`, newThread: { beadId }, completionSuggestion: true });
   return { ...saved, created: true };
 });
+
+// Closing an item answers the human's open suggestion to close it, with no
+// queen message: agreement needs no reply. A suggestion the queen already
+// answered, such as with a request to close anyway, is left as it is.
+export function settleCompletionSuggestions(rt, cellId, beadIds, { outcome, by }) {
+  const ids = new Set(beadIds);
+  const open = (m) => m.completionSuggestion && ids.has(m.beadId) && awaitingQueen(m);
+  if (!cellId || !(rt.metadata.read().conversation?.[cellId] || []).some(open)) return [];
+  const settled = [];
+  rt.metadata.mutate((d) => {
+    const at = Date.now();
+    for (const m of d.conversation?.[cellId] || []) {
+      if (!open(m)) continue;
+      m.response.closed = { beadId: m.beadId, outcome, by, at };
+      settled.push(m.id);
+    }
+    if (settled.length) bumpInbox(d, cellId);
+  });
+  if (settled.length) rt.changed?.();
+  return settled;
+}
 
 export function recordHumanReaction(rt, { cellId, messageId, reaction, rev }) {
   if (!['approve', 'decline'].includes(reaction)) return Promise.reject(new HiveError('Choose Yes or No.'));
@@ -1154,6 +1180,7 @@ function changeWithdrawal(rt, cellId, messageId, withdraw) {
     const m = messagesOf(d, cellId).find((x) => x.id === messageId);
     if (!m || m.author !== 'human' || !m.response?.required) throw new HiveError('That is not one of your own messages.');
     if (withdraw && m.response.answers?.length) throw new HiveError('The queen has already answered that message.');
+    if (withdraw && m.response.closed) throw new HiveError('That item is closed, which settled this message.');
     if (withdraw !== Boolean(m.response.withdrawn)) {
       if (withdraw) m.response.withdrawn = { by: HUMAN, at: Date.now() };
       else delete m.response.withdrawn;
@@ -1401,6 +1428,7 @@ export async function deliver(rt, host, { cellId, messageId, force = false }) {
     refuseSnapshot(cell);
     if (msg.acknowledgedAt) return { message_id: messageId, state: 'acknowledged' };
     if (msg.response?.withdrawn && !msg.response.answers?.length) return { message_id: messageId, state: 'withdrawn' };
+    if (settledByClose(msg)) return { message_id: messageId, state: 'closed' };
     if (!cell.enabled) throw new HiveError('This hive is off. Turn it on to send to its queen.');
     const state = msg.delivery?.state;
     if (state === 'delivered' && !force) return { message_id: messageId, state };
@@ -1480,6 +1508,8 @@ export async function cellContextConversation(rt, host, actor, { recent = 20, be
     answers: m.answers?.length ? m.answers : undefined,
     awaiting_answer: m.author === 'human' && m.response?.required ? awaitingQueen(m) : undefined,
     withdrawn_by_human: m.author === 'human' && m.response?.withdrawn && !m.response.answers?.length ? true : undefined,
+    completion_suggestion: m.completionSuggestion || undefined,
+    settled_by_close: settledByClose(m) ? { bead_id: m.response.closed.beadId, outcome: m.response.closed.outcome } : undefined,
     human_acknowledged: m.ack?.required ? (m.ack.state ? (m.ack.state.kind === 'read' ? 'seen' : m.ack.state.reaction || m.ack.state.kind) + (m.ack.state.emoji ? ` ${m.ack.state.emoji}` : '') : false) : undefined,
     at: new Date(m.at).toISOString(),
   });
