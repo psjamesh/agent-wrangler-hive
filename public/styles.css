@@ -1059,7 +1059,7 @@ span.hive-bead-reference { text-decoration: underline dotted; text-underline-off
 /* The message list scrolls by itself; when the panel is too short for the
    heading, some messages and the composer, the panel scrolls instead, so
    Send is always reachable. */
-.hive-conversation { padding-bottom: 12px; overflow: auto; }
+.hive-conversation { padding-bottom: 8px; overflow: auto; }
 
 .hive-messages {
   list-style: none;
@@ -1640,6 +1640,8 @@ span.hive-bead-reference { text-decoration: underline dotted; text-underline-off
 .hive-image-tray li > img, .hive-image-tray li > span { width: 100px; height: 70px; object-fit: contain; grid-column: 1 / -1; }
 .hive-image-tray input { width: 100%; min-width: 0; box-sizing: border-box; }
 .hive-image-panel { font-size: 12px; color: inherit; }
+.hive-image-tray, .hive-image-error { margin: 0; }
+.hive-image-tray[hidden], .hive-image-error[hidden], .hive-image-panel:not(:has(> :not([hidden]))) { display: none; }
 .hive-image-panel button, .hive-image-panel input { color: inherit; background: transparent; border: 1px solid currentColor; border-radius: 5px; }
 .hive-image-error { color: #bc3333; }
 .hive-image-drag { outline: 2px dashed currentColor; }

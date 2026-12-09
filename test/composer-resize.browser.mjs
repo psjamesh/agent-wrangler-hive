@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 
 const page = `<!doctype html><html><head><link rel="stylesheet" href="/public/styles.css"><style>*{box-sizing:border-box}body{margin:0}</style></head><body><div class="hive-root" id="root" style="width:100vw;height:100vh"></div><script type="module">
 import client from '/public/client.js';
@@ -34,17 +34,27 @@ window.t={
     await new Promise(r=>setTimeout(r,50));
     const input=composer.querySelector('.hive-composer-input'), handle=composer.querySelector('.hive-composer-resize');
     const row=composer.querySelector('.hive-composer-row'), hint=row?.querySelector('.hive-image-hint'), send=row?.querySelector('.hive-btn-primary');
+    const panel=composer.closest('.hive-conversation'), pr=panel.getBoundingClientRect(), ps=getComputedStyle(panel);
+    const tray=composer.querySelector('.hive-image-tray'), shown=[...composer.children].filter(el=>el.getBoundingClientRect().height>0).map(el=>el.className||el.tagName);
+    const gaps={boxToRow:box(row).top-box(input).bottom,rowToComposer:box(composer).bottom-box(row).bottom,rowToPanel:pr.bottom-box(row).bottom,panelPad:parseFloat(ps.paddingBottom)+parseFloat(ps.borderBottomWidth),tray:tray?box(tray).height:0,shown:shown.join(' | ')};
     const ref=document.createElement('textarea'); ref.className='hive-composer-input'; ref.rows=3; ref.style.cssText='height:auto;min-height:0'; composer.append(ref);
     const old=box(ref).height; ref.remove();
     return {topics:[...root.querySelectorAll('.hive-topic-btn')].map(b=>b.textContent).join('|'),valuenow:handle?.getAttribute('aria-valuenow'),input:box(input),handle:handle&&box(handle),label:handle?.getAttribute('aria-label'),role:handle?.getAttribute('role'),before:!!handle&&handle.nextElementSibling===input,
-      hint:hint&&box(hint),hintText:hint?.textContent,send:send&&box(send),panelHint:!!composer.querySelector('.hive-image-panel .hive-image-hint'),old,stored:localStorage.getItem('hive:composer-height')};
+      hint:hint&&box(hint),hintText:hint?.textContent,send:send&&box(send),panelHint:!!composer.querySelector('.hive-image-panel .hive-image-hint'),old,gaps,stored:localStorage.getItem('hive:composer-height')};
+  },
+  drop: async () => {
+    const composer=root.querySelector('.hive-composer'), dt=new DataTransfer();
+    dt.items.add(new File(['notes'],'notes.txt',{type:'text/plain'}));
+    composer.dispatchEvent(new DragEvent('drop',{dataTransfer:dt,bubbles:true,cancelable:true}));
+    const item=await wait(()=>root.querySelector('.hive-composer .hive-image-tray li'),'attached file');
+    return {tray:box(item.parentElement).height,item:item.textContent};
   },
   focusHandle: () => { document.querySelector('.hive-composer-resize').focus(); return document.activeElement?.className; },
 };
 view.mount(root,null);view.update(root,null,graph);
 </script></body></html>`;
 
-test('message composers put the attach hint beside Send, start twice as tall and resize from a top handle shared across hives', { skip: !process.env.HIVE_TEST_CHROME || !process.env.HIVE_TEST_CDP ? 'CI-only isolated Chrome' : false }, async t => {
+test('message composers put the attach hint beside Send, sit tight to the panel bottom, start twice as tall and resize from a top handle shared across hives', { skip: !process.env.HIVE_TEST_CHROME || !process.env.HIVE_TEST_CDP ? 'CI-only isolated Chrome' : false }, async t => {
   const port = Number(process.env.HIVE_TEST_CDP);
   assert.ok(port > 0 && port !== 7777);
   const server = http.createServer(async (req, res) => {
@@ -82,6 +92,12 @@ test('message composers put the attach hint beside Send, start twice as tall and
     await call('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: name, code: name, windowsVirtualKeyCode: code });
     await call('Input.dispatchKeyEvent', { type: 'keyUp', key: name, code: name, windowsVirtualKeyCode: code });
   };
+  const shot = async name => {
+    const dir = process.env.HIVE_SCREENSHOT_DIR;
+    if (!dir) return;
+    const { data } = await call('Page.captureScreenshot', { format: 'png' });
+    await writeFile(`${dir}/${name}.png`, Buffer.from(data, 'base64'));
+  };
   const near = (actual, expected, label) => assert.ok(Math.abs(actual - expected) <= 2, `${label}: ${actual} vs ${expected}`);
 
   await boot('?reset');
@@ -98,6 +114,12 @@ test('message composers put the attach hint beside Send, start twice as tall and
     assert.equal(c.label, 'Resize message box');
     assert.ok(c.before && c.handle.bottom <= c.input.top + 1, `${which}: handle sits on the top edge`);
     assert.equal(c.stored, null);
+    const g = c.gaps;
+    assert.equal(g.tray, 0, `${which}: an empty attachment tray takes no space (${g.shown})`);
+    assert.ok(g.boxToRow <= 8, `${which}: message box to Send row is ${g.boxToRow}px (${g.shown})`);
+    assert.ok(g.rowToComposer <= 1, `${which}: nothing sits below the Send row in the composer (${g.rowToComposer}px)`);
+    assert.ok(Math.abs(g.rowToPanel - g.panelPad) <= 1 && g.panelPad <= 9, `${which}: Send row to panel edge is ${g.rowToPanel}px, padding ${g.panelPad}px`);
+    await shot(topic ? 'topic-composer' : 'new-topic-composer');
   }
 
   await boot();
@@ -131,4 +153,9 @@ test('message composers put the attach hint beside Send, start twice as tall and
   near(other.input.height, 172, 'another hive uses the size after a reload');
   near((await run('t.composer(true)')).input.height, 172, 'another hive topic composer uses the size');
   assert.equal(await run(`localStorage.getItem('hive:composer-height')`), '172');
+
+  const dropped = await run('t.drop()');
+  assert.match(dropped.item, /notes\.txt/);
+  assert.ok(dropped.tray > 0, 'an attached file still shows in the tray');
+  await shot('composer-with-attachment');
 });
