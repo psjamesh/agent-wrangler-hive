@@ -56,7 +56,7 @@ test('an agent HEIC is converted with sips and stored only as a JPEG named after
   const f = fixture(t);
   await f.put('IMG_0001.HEIC', HEIC);
   const out = await f.send([{ file: 'IMG_0001.HEIC', alt: 'Whiteboard photo' }]);
-  assert.deepEqual(f.stored(out.message_id), [{ file: 'IMG_0001.jpg', alt: 'Whiteboard photo', mime: 'image/jpeg' }]);
+  assert.deepEqual(f.stored(out.message_id), [{ file: 'IMG_0001.jpg', alt: 'Whiteboard photo', mime: 'image/jpeg', original: 'IMG_0001.HEIC' }]);
   assert.deepEqual(fs.readdirSync(messageDir(f.rt, 'cell', out.message_id)), ['IMG_0001.jpg']);
   assert.deepEqual((await readAttachment(f.rt, 'cell', out.message_id, 'IMG_0001.jpg')).bytes, JPEG);
   assert.equal(f.calls.length, 1);
@@ -74,6 +74,26 @@ test('a converted name never collides with another file in the same message', as
   await f.put('photo.heic', HEIC); await f.put('photo.jpg', JPEG); await f.put('photo.heif', ftyp('mif1', 'heic'));
   const out = await f.send([{ file: 'photo.heic' }, { file: 'photo.jpg' }, { file: 'photo.heif' }]);
   assert.deepEqual(f.stored(out.message_id).map(a => [a.file, a.mime]), [['photo-2.jpg', 'image/jpeg'], ['photo.jpg', 'image/jpeg'], ['photo-3.jpg', 'image/jpeg']]);
+});
+
+test('collision-suffixed converted names stay within the 100-character limit and stay readable', async t => {
+  const f = fixture(t), stem = 'a'.repeat(95);
+  await f.put(`${stem}.heic`, HEIC); await f.put(`${stem}.heif`, HEIC);
+  const out = await f.send([{ file: `${stem}.heic` }, { file: `${stem}.heif` }]);
+  const files = f.stored(out.message_id).map(a => a.file);
+  assert.deepEqual(files, [`${stem}.jpg`, `${'a'.repeat(94)}-2.jpg`]);
+  for (const file of files) assert.deepEqual((await readAttachment(f.rt, 'cell', out.message_id, file)).bytes, JPEG);
+});
+
+test('a request retried with the same HEIC attachment is an idempotent dedupe', async t => {
+  const f = fixture(t);
+  await f.put('photo.heic', HEIC);
+  const args = { title: 'Is this rack right?', body: 'See the photo.', dedupe_key: 'rack-photo', attachments: [{ file: 'photo.heic', alt: 'Photo' }] };
+  const first = await createRequest(f.rt, f.host, queen, args);
+  const again = await createRequest(f.rt, f.host, queen, args);
+  assert.equal(again.request_id ?? again.id, first.request_id ?? first.id);
+  assert.equal(f.calls.length, 1);
+  await assert.rejects(createRequest(f.rt, f.host, queen, { ...args, attachments: [{ file: 'photo.jpg', alt: 'Photo' }] }), /retain their images/);
 });
 
 test('HEIC is refused clearly when sips is missing, conversion fails or the output is not a small JPEG', async t => {

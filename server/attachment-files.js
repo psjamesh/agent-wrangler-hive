@@ -95,10 +95,12 @@ try {
       const source = a.file;
       a.bytes = await convertHeic(source, a.bytes, index, job.scratch);
       const stem = source.slice(0, -path.extname(source).length);
-      let file = `${stem}.jpg`;
-      for (let n = 2; names.has(file.toLowerCase()); n++) file = `${stem}-${n}.jpg`;
+      const named = (suffix) => `${stem.slice(0, 100 - suffix.length - 4)}${suffix}.jpg`;
+      let file = named('');
+      for (let n = 2; names.has(file.toLowerCase()); n++) file = named(`-${n}`);
+      if (!attachmentName(file)) throw new Error(`${source}: could not name the converted JPEG`);
       names.add(file.toLowerCase());
-      Object.assign(a, { file, mime: 'image/jpeg' });
+      Object.assign(a, { file, mime: 'image/jpeg', original: source });
       delete a.convert;
     }
     checkTotal(all);

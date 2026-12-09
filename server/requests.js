@@ -180,7 +180,7 @@ export async function createRequest(rt, host, id, args) {
   if (old) {
     if (args.attachments !== undefined) {
       const submitted = Array.isArray(args.attachments) && args.attachments.map(a => ({ file: a?.file, alt: a?.alt ?? a?.file }));
-      const retained = (old.attachments || []).map(a => ({ file: a.file, alt: a.alt }));
+      const retained = (old.attachments || []).map(a => ({ file: a.original || a.file, alt: a.alt }));
       if (JSON.stringify(submitted) !== JSON.stringify(retained)) fail('Dedupe updates retain their images. Use a new request to change attachments.');
     }
     if ((args.bead_id && args.bead_id !== old.beadId) || (threadId && threadId !== old.threadId) || (replyTo && replyTo !== old.replyTo) || newTopic) fail('A dedupe update cannot move request context.');
