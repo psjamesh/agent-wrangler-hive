@@ -15,7 +15,7 @@ const fileWorker = fileURLToPath(new URL('./attachment-files.js', import.meta.ur
 async function pinned(rt, job, runs = []) {
   assertCurrent(rt);
   const st = fs.statSync(rt.paths.root);
-  const scratch = job.action === 'image-batch' ? fs.mkdtempSync(path.join(os.tmpdir(), 'hive-thumbnail-')) : null;
+  const scratch = job.action === 'image-batch' || job.action === 'adopt' ? fs.mkdtempSync(path.join(os.tmpdir(), job.action === 'adopt' ? 'hive-convert-' : 'hive-thumbnail-')) : null;
   try {
     if (scratch) { fs.chmodSync(scratch, 0o700); job = { ...job, scratch: { path: scratch, dev: fs.statSync(scratch).dev, ino: fs.statSync(scratch).ino } }; }
     return await new Promise((resolve, reject) => {
@@ -50,7 +50,7 @@ async function pinned(rt, job, runs = []) {
           Promise.resolve().then(() => {
             assertCurrent(rt);
             if (controller.signal.aborted) throw new Error('Thumbnail cancelled');
-            const task = (runs[index] || runFile)('sips', args, { timeout: 15000, killSignal: 'SIGKILL', signal: controller.signal });
+            const task = (runs[index] || rt.runSips || runFile)('sips', args, { timeout: 15000, killSignal: 'SIGKILL', signal: controller.signal });
             if (task.child) {
               const process = task.child;
               const drain = new Promise(resolve => process.once('close', resolve));
@@ -58,11 +58,11 @@ async function pinned(rt, job, runs = []) {
               drain.then(() => running.delete(process));
             }
             return task;
-          }).then(() => reply(true), () => reply(false));
-          function reply(ok) {
+          }).then(() => reply(true), error => reply(false, error?.code === 'ENOENT'));
+          function reply(ok, missing = false) {
             if (closed || controller.signal.aborted) return;
             watchdog();
-            child.stdin.write(JSON.stringify({ ok }) + '\n');
+            child.stdin.write(JSON.stringify({ ok, ...(missing ? { missing } : {}) }) + '\n');
           }
         } else result = frame;
       });

@@ -1,6 +1,6 @@
 import { h } from './dom.js';
-import { imageSources, sourceToFrame, imageMimeOf } from './clipboard-images.js';
-import { ACCEPT, TYPES_TEXT, MAX_FILES, MAX_IMAGE_BYTES, MAX_FILE_BYTES, MAX_MESSAGE_BYTES, fileMimeOf, fileToFrame, formatSize, isImageMime, isTextMime, bytesOf } from './attachment-kinds.js';
+import { imageSources, sourceToFrame, imageMimeOf, imageLimitOf } from './clipboard-images.js';
+import { ACCEPT, TYPES_TEXT, MAX_FILES, MAX_IMAGE_BYTES, MAX_FILE_BYTES, MAX_MESSAGE_BYTES, fileMimeOf, fileToFrame, formatSize, isImageMime, isHeicMime, isTextMime, bytesOf } from './attachment-kinds.js';
 
 const drafts = new WeakMap();
 function draft(ui, key) {
@@ -33,7 +33,9 @@ export function imageComposer({ ui, key, textarea, root, onChange, disabled = fa
         tray.append(h('li', { class: 'hive-file-item' }, h('span', { class: 'hive-file-chip' }, h('span', { class: 'hive-file-name' }, item.name), ` · ${formatSize(item.size)}`, item.frame ? null : ' · Staging…'), remove));
         continue;
       }
-      const img = item.frame ? h('img', { src: `data:${item.frame.mime};base64,${item.frame.dataBase64}`, alt: item.alt }) : h('span', { role: 'status' }, 'Staging…');
+      const img = !item.frame ? h('span', { role: 'status' }, 'Staging…')
+        : isHeicMime(item.frame.mime) ? h('span', { class: 'hive-file-chip' }, 'HEIC · converted to JPEG on send')
+        : h('img', { src: `data:${item.frame.mime};base64,${item.frame.dataBase64}`, alt: item.alt });
       const alt = h('input', { type: 'text', maxlength: '500', value: item.alt, 'aria-label': 'Image description', 'data-focus-key': `image-description:${key}:${item.id}`, disabled });
       alt.addEventListener('input', () => { item.alt = alt.value; });
       tray.append(h('li', {}, img, alt, remove));
@@ -55,8 +57,8 @@ export function imageComposer({ ui, key, textarea, root, onChange, disabled = fa
       const file = source.file, docMime = file && !imageMimeOf(file) ? fileMimeOf(file) : null;
       const label = file?.name || 'Pasted image';
       if (file && !imageMimeOf(file) && !docMime) { errors.push(`${label}: use ${TYPES_TEXT} files.`); continue; }
-      const size = file?.size || 0;
-      if (size > (docMime ? MAX_FILE_BYTES : MAX_IMAGE_BYTES)) { errors.push(`${label}: ${docMime ? 'File is over 10 MB.' : 'Image is over 5 MB.'}`); continue; }
+      const size = file?.size || 0, limit = docMime ? MAX_FILE_BYTES : file ? imageLimitOf(imageMimeOf(file)) : MAX_IMAGE_BYTES;
+      if (size > limit) { errors.push(`${label}: ${docMime ? 'File' : 'Image'} is over ${limit / 1024 / 1024} MB.`); continue; }
       if (total + size > MAX_MESSAGE_BYTES) { errors.push(`${label}: a message holds at most 20 MB of files.`); continue; }
       total += size;
       const item = docMime ? { id: ++d.seq, kind: 'file', alt: label, name: label, size, frame: null } : { id: ++d.seq, alt: label, size, frame: null };

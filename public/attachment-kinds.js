@@ -2,11 +2,13 @@ export const MAX_FILES = 4;
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
 export const MAX_MESSAGE_BYTES = 20 * 1024 * 1024;
+export const MAX_HEIC_BYTES = 15 * 1024 * 1024;
 const FILE_MIME = { txt: 'text/plain', log: 'text/plain', md: 'text/markdown', csv: 'text/csv', json: 'application/json', jsonl: 'application/x-ndjson', pdf: 'application/pdf' };
-export const ACCEPT = '.png,.jpg,.jpeg,.gif,.webp,.txt,.md,.log,.csv,.json,.jsonl,.pdf,image/png,image/jpeg,image/gif,image/webp';
-export const TYPES_TEXT = 'PNG, JPEG, GIF, WebP, .txt, .md, .log, .csv, .json, .jsonl or .pdf';
+export const ACCEPT = '.png,.jpg,.jpeg,.gif,.webp,.heic,.heif,.txt,.md,.log,.csv,.json,.jsonl,.pdf,image/png,image/jpeg,image/gif,image/webp,image/heic,image/heif';
+export const TYPES_TEXT = 'PNG, JPEG, GIF, WebP, HEIC, .txt, .md, .log, .csv, .json, .jsonl or .pdf';
 const extension = (name) => typeof name === 'string' && name.includes('.') ? name.split('.').at(-1).toLowerCase() : '';
 export const fileMimeOf = (file) => FILE_MIME[extension(file?.name)] || null;
+export const isHeicMime = (mime) => mime === 'image/heic' || mime === 'image/heif';
 export const isImageMime = (mime) => typeof mime === 'string' && mime.startsWith('image/');
 export const isTextMime = (mime) => typeof mime === 'string' && (mime.startsWith('text/') || mime === 'application/json' || mime === 'application/x-ndjson');
 export function formatSize(bytes) {

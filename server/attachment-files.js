@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
-import { MAX_ATTACHMENTS, safeId, attachmentName, validate, decodeFrame, sniffImage, maxBytesFor, checkTotal, clientName } from './attachment-validation.js';
+import { MAX_ATTACHMENTS, MAX_IMAGE_BYTES, safeId, attachmentName, validate, decodeFrame, sniffImage, maxBytesFor, checkTotal, clientName } from './attachment-validation.js';
 
 const name = (s) => {
   if (typeof s !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,109}$/.test(s)) throw new Error('Invalid stored attachment name');
@@ -38,12 +38,32 @@ function regular(file, max = maxBytesFor(file)) {
     return bytes.subarray(0, n);
   } finally { fs.closeSync(fd); }
 }
+async function convertHeic(file, source, index, scratch) {
+  const scratchId = directory(fs.lstatSync(scratch.path));
+  if (!same(scratchId, scratch)) throw new Error('Temporary directory changed');
+  process.chdir(scratch.path);
+  if (!same(scratchId, fs.statSync('.'))) throw new Error('Temporary directory changed');
+  const tempId = enter(`heic-${index}`, true, true), temp = process.cwd();
+  try {
+    const sourcePath = path.join(temp, 'source.heic'), out = path.join(temp, 'converted.jpg');
+    fs.writeFileSync(sourcePath, source, { flag: 'wx', mode: 0o600 });
+    emit({ sips: { index, args: ['-s', 'format', 'jpeg', sourcePath, '--out', out] } });
+    const reply = JSON.parse((await frames.next()).value);
+    if (!reply.ok) throw new Error(reply.missing ? `${file}: HEIC conversion is unavailable because macOS sips was not found; attach a PNG or JPEG instead` : `${file}: could not convert HEIC to JPEG; attach a PNG or JPEG instead`);
+    process.chdir(temp); if (!same(tempId, fs.statSync('.'))) throw new Error('Temporary directory changed');
+    let bytes;
+    try { bytes = regular('converted.jpg', MAX_IMAGE_BYTES); }
+    catch (e) { throw new Error(e.code === 'ENOENT' ? `${file}: could not convert HEIC to JPEG; attach a PNG or JPEG instead` : /over/.test(e.message) ? `${file}: converted JPEG is over ${MAX_IMAGE_BYTES / 1024 / 1024} MB` : `${file}: could not read converted JPEG: ${e.message}`); }
+    if (sniffImage(bytes)?.mime !== 'image/jpeg') throw new Error(`${file}: HEIC conversion did not produce a JPEG`);
+    return bytes;
+  } finally { fs.rmSync(temp, { recursive: true, force: true }); }
+}
 function write(file, bytes) { fs.writeFileSync(name(file), bytes, { mode: 0o600, flag: fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW }); }
 const lines = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
-const input = lines[Symbol.asyncIterator]();
+const frames = lines[Symbol.asyncIterator]();
 const emit = (value) => process.stdout.write(JSON.stringify(value) + '\n');
 try {
-  const job = JSON.parse((await input.next()).value);
+  const job = JSON.parse((await frames.next()).value);
   const { pins, action, file, max, files, exclusive } = job;
   for (let i = pins.length - 1, up = '.'; i >= 0; i--, up += '/..') {
     const st = fs.statSync(up);
@@ -65,9 +85,24 @@ try {
         if (!attachmentName(file)) validate(file, Buffer.alloc(0));
         const bytes = job.client ? decodeFrame(a.dataBase64, file) : regular(file);
         const { kind, warning } = validate(file, bytes);
-        return { file, bytes, mime: kind.mime, alt: typeof a.alt === 'string' ? a.alt.slice(0, 500) : file, ...(kind.image ? {} : { size: bytes.length }), ...(warning ? { warning } : {}) };
+        return { file, bytes, mime: kind.mime, ...(kind.convert ? { convert: true } : {}), alt: typeof a.alt === 'string' ? a.alt.slice(0, 500) : file, ...(kind.image ? {} : { size: bytes.length }), ...(warning ? { warning } : {}) };
       } catch (e) { throw new Error(`${file}: could not read file: ${e.message}`); }
     });
+    checkTotal(all);
+    const names = new Set(all.filter(a => !a.convert).map(a => a.file.toLowerCase()));
+    for (const [index, a] of all.entries()) {
+      if (!a.convert) continue;
+      const source = a.file;
+      a.bytes = await convertHeic(source, a.bytes, index, job.scratch);
+      const stem = source.slice(0, -path.extname(source).length);
+      const named = (suffix) => `${stem.slice(0, 100 - suffix.length - 4)}${suffix}.jpg`;
+      let file = named('');
+      for (let n = 2; names.has(file.toLowerCase()); n++) file = named(`-${n}`);
+      if (!attachmentName(file)) throw new Error(`${source}: could not name the converted JPEG`);
+      names.add(file.toLowerCase());
+      Object.assign(a, { file, mime: 'image/jpeg', original: source });
+      delete a.convert;
+    }
     checkTotal(all);
     process.chdir(parent); if (!same(parentId, fs.statSync('.'))) throw new Error('Attachment parent changed');
     let made;
@@ -103,7 +138,7 @@ try {
           const sourcePath = path.join(temp, `source${path.extname(request.file)}`), out = path.join(temp, 'thumbnail.jpg');
           fs.writeFileSync(sourcePath, source, { flag: 'wx', mode: 0o600 });
           emit({ sips: { index, args: ['-s', 'format', 'jpeg', '-Z', '320', sourcePath, '--out', out] } });
-          const reply = JSON.parse((await input.next()).value);
+          const reply = JSON.parse((await frames.next()).value);
           if (!reply.ok) throw new Error('Thumbnail generation failed');
           const tempId = identity(fs.lstatSync(temp));
           process.chdir(temp); if (!same(tempId, fs.statSync('.'))) throw new Error('Temporary directory changed');
