@@ -269,15 +269,11 @@ export function createUi() {
     draftRev: (key) => draftOf(mem, key).rev,
     clearDraftIf(key, rev) {
       if (!sameRev(mem, key, rev)) return;
-      putDraft(mem, key, { ...draftOf(mem, key), text: '', title: '', about: null, aboutAuto: false, detach: null, reply: null, rev: newRev() });
+      putDraft(mem, key, { ...draftOf(mem, key), text: '', title: '', about: null, aboutAuto: false, reply: null, rev: newRev() });
       bump();
     },
     replyFor: (key) => draftOf(mem, key).reply,
     setReplyFor(key, id) { editDraft(mem, key, { reply: id || null }); bump(); },
-    // A reply carries the selected item unless the human removed that item
-    // from this composer; choosing another item attaches it again.
-    attachFor: (key, selected) => Boolean(selected) && draftOf(mem, key).detach !== selected,
-    setAttachFor(key, on, selected) { editDraft(mem, key, { detach: on ? null : selected || null }); bump(); },
     // Drafts saved while the composer had a topic field may hold a title.
     // It is kept as the message's first line, which also names the topic.
     // A draft is kept whole even past the send limit; the composer says how

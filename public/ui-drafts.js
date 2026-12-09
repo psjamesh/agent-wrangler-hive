@@ -1,7 +1,7 @@
 export const DRAFT_PREFIX = 'draft:';
 export const DRAFT_TEXT_MAX = 20000;
 const DRAFT_KEEP_MAX = 2 * DRAFT_TEXT_MAX;
-const EMPTY_DRAFT = Object.freeze({ text: '', title: '', reply: null, about: null, aboutAuto: false, detach: null, rev: '' });
+const EMPTY_DRAFT = Object.freeze({ text: '', title: '', reply: null, about: null, aboutAuto: false, rev: '' });
 const newRev = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
 
 const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
@@ -17,7 +17,6 @@ function readDraft(io, key) {
     reply: id(got.reply),
     about,
     aboutAuto: false,
-    detach: id(got.detach),
     rev: str(got.rev, 40),
   };
 }
@@ -41,7 +40,7 @@ function draftOf(io, mem, key) {
 }
 
 function saveDraft(io, key, d) {
-  const empty = !d || (!d.text && !d.title && !d.reply && d.about === null && d.detach === null);
+  const empty = !d || (!d.text && !d.title && !d.reply && d.about === null);
   if (!empty) io.save(`${DRAFT_PREFIX}${key}`, d);
   else if (io.remove) io.remove(`${DRAFT_PREFIX}${key}`);
   else io.save(`${DRAFT_PREFIX}${key}`, null);
