@@ -889,7 +889,7 @@ async function publishMessage(rt, host, actor, { text: body, bead_id, reply_to, 
     const pending = humanConversationDoc(rt.metadata.read(), cell.id).conversation[cell.id].filter(m => awaitingQueen(m) && m.threadId !== topic);
     if (pending.length) result.pending_human_input = pending.slice(-5).map(m => ({ message_id: m.id, thread_id: m.threadId, link: hiveLink(cell.id, m.threadId, m.id) }));
   }
-  if (publishedHumanAsk(body)) result.warning = 'This published message looks like it asks the human to decide, approve or act. Use hive_request_input with reply_to instead: put the whole answer, including findings, in its body and choices in options. The publish succeeded; do not leave the ask only in this message.';
+  if (publishedHumanAsk(body)) result.warning = 'This published message looks like it asks the human to decide, approve or act. Use hive_request_input with reply_to instead: put the whole answer, including findings, in its body and choices in options. Ask one decision per question; independent decisions can go together in questions. The publish succeeded; do not leave the ask only in this message.';
   return result;
 }
 

@@ -13,6 +13,7 @@ import { searchInbox } from './inbox-search.js';
 import * as ops from './ops.js';
 import { checkRetire, retireCell, reopenCell } from './retire.js';
 import { launchQueen, reconcileLaunch, sendActivationBrief, validateHandoverSource } from './sessions.js';
+import { cleanSessionExt } from './session-ext.js';
 import { checkWorkstream, completeWorkstream, suggestBeadCompletion, archiveWorkstream, showWorkstream, reopenWorkstream, dismissRestoreNotice } from './workstreams.js';
 import { recordHumanInput, recordHumanReaction, deliver, markReceived, renameThread, resolveDeepLink, threadHistory, threadList, topicRelations, inboxPage, acknowledgeMessage, autoReadMessages, undoAcknowledge, withdrawMessage, undoWithdraw, humanConversationDoc } from './conversation.js';
 
@@ -98,7 +99,7 @@ const createCell = humanHandler('hive-cell-create', async ({ msg, host, rt }) =>
 // only. Saved queen instructions travel separately as `instructions`.
 function pickLaunch(q = {}) {
   if (q.archiveSourceAfterHandover !== undefined && typeof q.archiveSourceAfterHandover !== 'boolean') throw new HumanError('Archive source after handover must be a checkbox value.');
-  return { cwd: str(q.cwd, 4096), agent: str(q.agent, 40), model: str(q.model, 120), effort: str(q.effort, 40), autoCompactTokens: compactTokens(q.autoCompactTokens), intent: str(q.intent, 20000), handoverSourceSessionId: q.handoverSourceSessionId, archiveSourceAfterHandover: q.archiveSourceAfterHandover };
+  return { cwd: str(q.cwd, 4096), agent: str(q.agent, 40), model: str(q.model, 120), effort: str(q.effort, 40), autoCompactTokens: compactTokens(q.autoCompactTokens), intent: str(q.intent, 20000), handoverSourceSessionId: q.handoverSourceSessionId, archiveSourceAfterHandover: q.archiveSourceAfterHandover, ext: cleanSessionExt(q.ext) };
 }
 
 // Unset or empty is the agent's default. Anything else must be a whole number

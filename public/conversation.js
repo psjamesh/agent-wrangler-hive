@@ -2,9 +2,9 @@ import { schedulesView } from './routine-view.js';
 import { inboxRows, needsRows, mergeRows, inboxRow, previewReferences, inboxFilters, inboxTotals, searchedInbox, searchStatus, marked, orderInboxTopics } from './global-inbox.js';
 import { searchTerms, topicMatches } from './inbox-search.js';
 import { beadReferences } from './bead-references.js';
-import { requestCard, needsHuman } from './requests.js';
+import { requestCard, needsHuman, appendRequestAnswer } from './requests.js';
 import { beadLinkOptions } from './bead-links.js';
-import { requestDisplay } from './request-state.js';
+import { requestDisplay, questionCount } from './request-state.js';
 import { conversationEpoch } from './view-state.js';
 import { confirmHive } from './confirm-dialog.js';
 import { imageDraft, imageComposer, messageImages } from './attachments.js';
@@ -1017,7 +1017,7 @@ function threadView({ cell, hive, beads, graph, api, ui, ctx, t, window, epoch }
   const saved = composers.get(ui);
   const status = saved.decisionStatus ||= h('span', { class: 'hive-topic-decision-status hive-sr-only', role: 'status', 'aria-live': 'polite' });
   const hint = h('div', { class: 'hive-topic-decision-hint hive-warning' });
-  const warning = decision ? `This topic has an open decision: "${requestDisplay(decision).title}"${decisions.length > 1 ? ` (+${decisions.length - 1} more)` : ''}. Text here is sent as a message, not an answer.` : '';
+  const warning = decision ? `This topic has an open decision: "${requestDisplay(decision).title}"${decision.questions?.length ? ` (${questionCount(decision)})` : ''}${decisions.length > 1 ? ` (+${decisions.length - 1} more)` : ''}. Text here is sent as a message, not an answer.` : '';
   const updateHint = () => {
     hint.hidden = !decision || !textarea.value.trim();
     const text = hint.hidden ? '' : warning;
@@ -1026,9 +1026,7 @@ function threadView({ cell, hive, beads, graph, api, ui, ctx, t, window, epoch }
   const moveAnswer = () => {
     const raw = textarea.value;
     if (!raw.trim() || ctx.busy('hive-send')) return;
-    const answerKey = `request:${decision.id}`;
-    const existing = ui.draftFor(answerKey);
-    ui.setDraftFor(answerKey, existing ? `${existing}\n\n${raw}` : raw);
+    const answerKey = appendRequestAnswer(ui, decision, raw);
     ui.setDraftFor(key, '');
     textarea.value = '';
     guard.update();

@@ -5,6 +5,7 @@ import { newId } from './metadata-store.js';
 import { isSessionId } from './bead-model.js';
 import { participation, notePendingParticipant } from './access.js';
 import { HiveError, recordQueen, clearQueen, text, refuseSnapshot, setQueenInstructions } from './ops.js';
+import { cleanSessionExt, launchExt } from './session-ext.js';
 
 const ACTIVE_LAUNCH = new Set(['pending', 'bound', 'uncertain']);
 const launchesInFlight = new Set();
@@ -51,7 +52,7 @@ export function queenBrief({ cell, taskName, extra = '', launch }) {
     `Use the hive-queen skill. Start with hive_context({ hive_id: "${cell.id}" }) to recover the goal, the work graph and any input from the human, then keep the work record coherent: maintain goals and readiness with the hive_* tools, delegate tracked work with hive_spawn_worker (passing its bead_id) and request reviews with hive_request_review, and reconcile what workers report. Do not call spawn_session, spawn_workflow or schedule_session; short-lived helpers use hive_spawn_worker(role: "helper") on the holder’s cell; independent advisor or investigation work has its own cell, and a successor queen is requested with hive_handoff_queen.`,
     'Follow Hive archive and handover rules: a closed PR alone does not authorize archiving; archive an ordinary worker only after its cell is closed following verified delivery (including merge and required install), with no open claims, reviews or remaining obligations, and archive a handover source only when the current launch requests it and handover requirements are met. Archived workers cannot be resumed; reconcile their claim and launch a fresh worker through Hive.',
     'If the task already has sessions or work, map it before anything else, as the hive-queen skill\'s "Map existing work" section describes: reuse any cells and bindings already there, and do not spawn workers just to represent sessions that exist.',
-    'Follow the review and merge requirements the human, the repository and your global skills give you; use Hive launch mechanisms as specified above. Follow the hive-queen skill’s "Answer once, in the same topic" rule: if any part of an answer asks the human to decide, approve or act, send the whole answer as one hive_request_input with reply_to, findings in its body and choices in options. A hive_publish never ends with a question or a “needs from you” ask; use it with reply_to only when nothing is being asked. Keep follow-up decisions in the existing request’s thread_id. Your terminal text is not shown in Hive. Also publish what the human should know even when they need not act: meaningful milestones and results, significant changes of approach, scope or timing, material blockers and how you are handling them, and completion or verification outcomes. Say in one concise message what changed, why it matters and what comes next. Leave routine bookkeeping, unchanged status and worker chatter on the cells, and post no timed status updates.',
+    'Follow the review and merge requirements the human, the repository and your global skills give you; use Hive launch mechanisms as specified above. Follow the hive-queen skill’s "Answer once, in the same topic" rule: if any part of an answer asks the human to decide, approve or act, send the whole answer as one hive_request_input with reply_to, findings in its body and choices in options. Ask one decision per question: put up to 4 independent decisions in questions, and ask a decision that depends on another’s answer in a later request. A hive_publish never ends with a question or a “needs from you” ask; use it with reply_to only when nothing is being asked. Keep follow-up decisions in the existing request’s thread_id. Your terminal text is not shown in Hive. Also publish what the human should know even when they need not act: meaningful milestones and results, significant changes of approach, scope or timing, material blockers and how you are handling them, and completion or verification outcomes. Say in one concise message what changed, why it matters and what comes next. Leave routine bookkeeping, unchanged status and worker chatter on the cells, and post no timed status updates.',
     `When the human must act in a specific session, pass its full session_id and optional session_label to hive_request_input or hive_publish for a one-click board link. For decisions or actions use Hive's input tool hive_request_input; do not also call request_human_input. Review worker/reviewer input_requests in hive_context: answer within your authority with hive_answer_request or forward the same id with hive_forward_request. Queen-stage requests stay out of human views; human step-in is not supported. Hive means the top-level task; clusters are stored as kind workstream; each cell is one work item addressed by bead_id. Prefer hive_id; cell_id remains an alias and both must agree if supplied. Stored cell_ ids and tool names are unchanged. Helpers must launch into task ${cell.taskId}; ancestry alone does not enroll them. If tools are missing, check membership and refresh the agent terminal.`,
     handoverBrief(launch),
     instructionsBlock(cell),
@@ -99,7 +100,7 @@ export async function sendActivationBrief(rt, host, { cellId }) {
   return result;
 }
 
-export async function launchQueen(rt, host, { cellId, cwd, agent, model, effort, autoCompactTokens, intent, instructions, handoff = null, handoverSourceSessionId, archiveSourceAfterHandover, allowCrossTaskSource = false }) {
+export async function launchQueen(rt, host, { cellId, cwd, agent, model, effort, autoCompactTokens, intent, instructions, ext, handoff = null, handoverSourceSessionId, archiveSourceAfterHandover, allowCrossTaskSource = false }) {
   if (rt.metadata.error) throw new HiveError(rt.metadata.error);
   let cell = rt.metadata.cell(cellId);
   if (!cell) throw new HiveError(`Unknown hive ${cellId}.`);
@@ -115,15 +116,17 @@ export async function launchQueen(rt, host, { cellId, cwd, agent, model, effort,
   const archive = Boolean(source) && archiveSourceAfterHandover !== false;
   const extra = text(intent, 'intent', 20000) || '';
   if (autoCompactTokens != null && (!Number.isInteger(autoCompactTokens) || autoCompactTokens <= 0)) throw new HiveError('Auto-compaction threshold must be a whole number of tokens.');
+  const sessionExt = cleanSessionExt(ext);
   if (instructions !== undefined) {
     setQueenInstructions(rt, { cellId, instructions });
     cell = rt.metadata.cell(cellId);
   }
   const launchId = newId('launch');
   rt.metadata.mutate((d) => {
+    if (sessionExt !== undefined) d.cells[cellId].sessionExt = sessionExt;
     d.launches[launchId] = { id: launchId, cellId, taskId: cell.taskId, handoverSourceSessionId: source, archiveSourceAfterHandover: archive, state: 'pending', sessionId: null, generation: d.cells[cellId].queenGeneration || 0, restriction: launchRestriction(agent), ...(handoff ? { handoff: { fromSessionId: handoff.fromSessionId, summary: handoff.summary.slice(0, 4000) } } : {}), createdAt: Date.now(), updatedAt: Date.now() };
   });
-  const opts = { intent: queenBrief({ cell, taskName: task.name, extra, launch: rt.metadata.read().launches[launchId] }), taskId: cell.taskId, ext: { hive: { launchId } } };
+  const opts = { intent: queenBrief({ cell, taskName: task.name, extra, launch: rt.metadata.read().launches[launchId] }), taskId: cell.taskId, ext: launchExt(rt.metadata.cell(cellId), { launchId }) };
   if (typeof cwd === 'string' && cwd.trim()) opts.cwd = cwd.trim();
   for (const [k, v] of [['agent', agent], ['model', model], ['effort', effort]]) if (typeof v === 'string' && v.trim()) opts[k] = v.trim();
   if (autoCompactTokens != null) opts.autoCompactTokens = autoCompactTokens;

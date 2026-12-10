@@ -20,6 +20,7 @@ import { actorFor, descendantIds, GROUP_KINDS, isSessionId } from './bead-model.
 import { requireNonHelper, COORDINATING_ROLES, requireBeadAccess, requireCoordinator, resolveCaller, waitForHierarchy, notePendingParticipant } from './access.js';
 import { HiveError, ensureWritable, ensureStoreWritable, waitForWritable, text, withLock, withLocks, claimBead, bindIfMissing } from './ops.js';
 import { applyLaunchPolicy, launchRestriction } from './launch-policy.js';
+import { launchExt } from './session-ext.js';
 import { ADMISSION_LOCK, capacity, checkAdmission, exportedGraph, RESERVED_LAUNCH_STATES, RETIRED_LAUNCH_STATES } from './admission.js';
 
 const runFile = promisify(execFile);
@@ -425,7 +426,7 @@ export async function spawnWorker(rt, host, actor, input, { reviewId = null, rol
     const intent = `${baseIntent}\n\nUse the hive-worker skill. Start with hive_context({ scope: "bead", bead_id: "${l.beadId}", hive_id: "${l.cellId}" }) for your bounded work context.\n\nHive task: ${l.taskId}. A Hive is the top-level task; a cluster is stored as kind workstream; a cell is one work item addressed by bead_id. Prefer hive_id for the Hive; cell_id remains an alias and both must agree if supplied. Stored cell_ ids and tool names are unchanged. When the human must act in a specific session, pass its full session_id and optional session_label to hive_request_input or hive_publish for a one-click board link. For decisions or actions use Hive's input tool hive_request_input; do not also call request_human_input. Worker/reviewer/helper requests go to this hive's queen and remain out of human views until forwarded; human step-in is not supported. Recover with hive_list_my_requests and withdraw with hive_withdraw_request when answered elsewhere. ${delegation}Launch helpers into this same resolved task; ancestry alone does not enroll them. Missing native tools require a membership check or refreshed agent terminal.${continuing}`;
     dispatched = true;
     assertCurrent(rt, host);
-    const result = await host.sessions.spawn(applyLaunchPolicy({ ...opts, intent, parentSession: actor.sessionId, taskId: l.taskId, ext: { hive: { workerLaunchId: launchId, beadId: l.beadId, ...(l.reviewId ? { reviewId: l.reviewId } : {}) } } }));
+    const result = await host.sessions.spawn(applyLaunchPolicy({ ...opts, intent, parentSession: actor.sessionId, taskId: l.taskId, ext: launchExt(rt.metadata.cell(l.cellId), { workerLaunchId: launchId, beadId: l.beadId, ...(l.reviewId ? { reviewId: l.reviewId } : {}) }) }));
     const rec = rt.metadata.read().workerLaunches[launchId];
     if (['archived', 'cancelled'].includes(rec.state) && rec.sessionId === result?.sessionId) return { launch_id: launchId, bead_id: l.beadId, session_id: result.sessionId, state: rec.state, capacity: capacity(rt) };
     if (!['claimed', 'launched'].includes(rec.state) || rec.sessionId !== result?.sessionId) throw new HiveError('Worker startup returned without a confirmed launch claim.');
