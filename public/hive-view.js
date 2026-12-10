@@ -231,7 +231,7 @@ function entryItem(entry, onPick) {
   const attrs = { role: 'menuitem', class: 'hive-wsmenu-item hive-wsmenu-entry', tabindex: '-1', 'data-focus-key': `wsmenu:${entry.key}`, dataset: { menuEntry: entry.kind } };
   const body = [h('span', { class: 'hive-wsmenu-label' }, entry.label), entry.reason || entry.note ? h('span', { class: 'hive-wsmenu-note' }, entry.reason || entry.note) : null];
   if (entry.disabled) return h('button', { type: 'button', ...attrs, 'aria-disabled': 'true' }, body);
-  if (entry.href) return h('a', { ...attrs, href: entry.href, ...(entry.kind === 'pr' ? { target: '_blank', rel: 'noopener noreferrer' } : {}), onclick: () => onPick(entry) }, body);
+  if (entry.href) return h('a', { ...attrs, href: entry.href, ...(entry.kind === 'pr' ? { target: '_blank', rel: 'noopener noreferrer' } : {}), onclick: () => onPick(entry), onkeydown: (e) => { if (e.key === ' ') { e.preventDefault(); e.target.click?.(); } } }, body);
   return h('button', { type: 'button', ...attrs, onclick: () => onPick(entry) }, body);
 }
 
@@ -307,6 +307,7 @@ function workstreamMenu({ title, at, arranging, fitLabel, confirm, entries = [],
     'aria-label': `Actions for ${title}`,
     style: { left: `max(8px, min(${Math.round(at.x)}px, calc(100% - 20em)))`, top: `max(8px, min(${Math.round(at.y)}px, calc(100% - ${confirm ? 13 : 1 + items.length * 2.4 + entries.filter((e) => e.reason || e.note).length * 1.4}em)))` },
     onkeydown: move,
+    onwheel: (e) => e.stopPropagation(),
     oncontextmenu: (e) => e.preventDefault(),
   }, confirm ? h('p', { class: 'hive-wsmenu-warning', role: 'alert' }, confirm.text) : null, items);
   watchMenu(menu, onDismiss);

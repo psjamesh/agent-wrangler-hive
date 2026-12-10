@@ -1115,3 +1115,19 @@ test('the inspector opens a session on its diff when asked', t => {
   assert.deepEqual(shows, [['w2', undefined], ['w2', { view: 'diff' }]]);
   ui.closeInspector();
 });
+
+test('cell menu keeps wheel scrolling to itself and activates links with Space', t => {
+  const f = fixture(t);
+  f.ctx.graph = { sessions: [{ sessionId: 'w1', name: 'Builder', status: 'working' }] };
+  f.beads.title.ownerSessionId = 'w1';
+  f.draw();
+  f.tile('title').fire('keydown', { key: 'ContextMenu' }); f.draw();
+  const menu = f.top.querySelector('[data-focus-key="wsmenu:session:w1"]').parentNode;
+  assert.equal(menu.fire('wheel', { deltaY: 40 }).stopped, true);
+  const link = menu.querySelector('[data-focus-key="wsmenu:session:w1"]');
+  let clicked = 0;
+  link.click = () => { clicked++; };
+  const e = link.fire('keydown', { key: ' ' });
+  assert.equal(e.defaultPrevented, true);
+  assert.equal(clicked, 1);
+});
