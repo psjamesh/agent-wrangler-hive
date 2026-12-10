@@ -2993,3 +2993,63 @@ test('Reply in the single stream still targets the bottom composer', (t) => {
   assert.ok(out.composer.textContent.includes('Replying to: Stream message'));
   assert.equal(f.send(out).replyTo, 's1');
 });
+
+for (const order of ['message-before-response', 'response-before-message']) {
+  test(`an inline reply to the last message keeps it in view when the ${order.replace(/-/g, ' ')}`, (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { f, replyButton, inline, buttons } = inlineFixture(t);
+    const css = globalThis.CSS;
+    globalThis.CSS = { escape: (x) => x };
+    globalThis.document.visibilityState = 'visible';
+    t.after(() => { globalThis.CSS = css; });
+    let top = 0, list = null;
+    const height = el => el.dataset?.id === 'h9' ? 400 : 100;
+    const root = el => ({ querySelectorAll: () => [el] });
+    f.ctx.beforeReplace = el => captureScroll(root(el));
+    const lay = (out) => {
+      list = out.list;
+      if (!list.hiveLaidOut) {
+        list.hiveLaidOut = true;
+        Object.assign(list.dataset, { scrollKey: out.scrollKey, scrollFollow: '' });
+        Object.assign(list, { isConnected: true, clientWidth: 300, clientHeight: 250, getBoundingClientRect: () => ({ top: 0, bottom: 250 }) });
+        Object.defineProperty(list, 'scrollHeight', { configurable: true, get: () => list.children.reduce((sum, el) => sum + height(el), 0) });
+        Object.defineProperty(list, 'scrollTop', { configurable: true, get: () => top, set: (n) => { top = Math.max(0, Math.min(n, list.scrollHeight - list.clientHeight)); } });
+      }
+      list.children.forEach((item) => {
+        if (item instanceof Element) item.getBoundingClientRect = () => { const at = list.children.slice(0, list.children.indexOf(item)).reduce((sum, el) => sum + height(el), 0); return { top: at - top, bottom: at + height(item) - top }; };
+      });
+      restoreScroll(root(list));
+      return out;
+    };
+    const q3Top = () => list.children.find(el => el.dataset.id === 'q3').getBoundingClientRect().top;
+    lay(f.draw());
+    assert.equal(top, list.scrollHeight - list.clientHeight, 'the topic opens following its newest message');
+    replyButton(f.draw(), 'q3').fire('click');
+    lay(f.draw());
+    const box = inline({ list })[0];
+    const input = box.querySelector('textarea');
+    input.value = 'A long reply'; input.fire('input');
+    buttons(box, 'Send reply').fire('click');
+    const kept = q3Top();
+    const arrive = () => {
+      f.cell.messages.push({ id: 'h9', author: 'human', text: 'A long reply', at: 40, n: 40, threadId: thr, replyTo: 'q3' });
+      lay(f.draw());
+      assert.ok(q3Top() >= 0 && q3Top() < 250, 'the replied-to message stays in view');
+    };
+    const respond = () => {
+      f.replies.at(-1).onReply({ ok: true, messageId: 'h9', threadId: thr });
+      lay(f.draw());
+      assert.ok(q3Top() >= 0 && q3Top() < 250, 'the replied-to message stays in view');
+    };
+    if (order === 'message-before-response') { arrive(); respond(); } else { respond(); arrive(); }
+    assert.ok(q3Top() >= kept && q3Top() < 250, 'the view never moved past the replied-to message');
+    assert.equal(inline({ list }).length, 0);
+    list.events.wheel?.forEach(fn => fn({ deltaY: 10 }));
+    top = list.scrollHeight - list.clientHeight;
+    list.fire('scroll');
+    f.cell.messages.push({ id: 'h10', author: 'human', text: 'Later', at: 50, n: 50, threadId: thr });
+    lay(f.draw());
+    assert.equal(top, list.scrollHeight - list.clientHeight, 'scrolling back to the bottom follows again');
+    t.mock.timers.runAll();
+  });
+}

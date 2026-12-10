@@ -232,9 +232,10 @@ function inlineReply({ cell, t, key, target, ui, ctx, warning }) {
   const submit = () => {
     const raw = textarea.value;
     if (!raw.trim() || guard.over() || ctx.busy('hive-send')) return;
+    ui.holdMessages?.(key);
     sendTopicMessage({
       cell, t, ui, ctx, draftKey, raw, target, readThrough: null,
-      onSent: () => ui.holdMessages?.(key),
+      onSent: () => {},
       sentNotice: frame => ({ text: 'Reply sent.', opts: { severity: 'success', actions: frame.messageId ? [{ label: 'Show reply', onClick: () => openHiveLink(globalThis.window, hiveLink(cell.id, t.id, frame.messageId)) }] : undefined } }),
     });
   };

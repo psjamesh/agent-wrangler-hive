@@ -61,6 +61,7 @@ const state = {
   revealCell: null,
   scrollMemo: new Map(),
   follow: new Map(),
+  held: new Set(),
   reveal: new Set(),
   startAt: new Map(),
   followObserver: null,
@@ -307,13 +308,16 @@ export function createUi() {
       state.linkMessage = null;
       const key = `messages:${cellId}`;
       state.startAt.delete(key);
+      state.held.delete(key);
       state.follow.set(key, true);
       state.reveal.add(key);
       for (const el of state.root?.querySelectorAll('[data-scroll-follow]') || []) if (el.dataset.scrollKey === key) stick(el);
     },
     // An inline reply keeps the reader where they are: the list stops
-    // following the newest message, so the reply arriving does not scroll.
+    // following the newest message, and stays stopped through renders and
+    // the reply arriving, until the reader scrolls it themselves.
     holdMessages(key) {
+      state.held.add(`messages:${key}`);
       state.follow.set(`messages:${key}`, false);
       state.reveal.delete(`messages:${key}`);
     },
@@ -862,7 +866,7 @@ export function captureScroll(root) {
   for (const el of [...(root.matches?.('[data-scroll-key]') ? [root] : []), ...root.querySelectorAll('[data-scroll-key]')]) {
     if (el.clientWidth > 0 && !el.hivePending) {
       state.scrollMemo.set(el.dataset.scrollKey, { left: el.scrollLeft, top: el.scrollTop, anchor: anchorOf(el) });
-      if ('scrollFollow' in el.dataset && !scrolling(el)) state.follow.set(el.dataset.scrollKey, atBottom(el));
+      if ('scrollFollow' in el.dataset && !scrolling(el) && !state.held?.has(el.dataset.scrollKey)) state.follow.set(el.dataset.scrollKey, atBottom(el));
     }
   }
 }
@@ -920,6 +924,8 @@ function showFrom(el, item) {
   panel.hiveSetTop = panel.scrollTop;
 }
 
+const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
+
 function atBottom(el) {
   return el.scrollHeight - el.clientHeight - el.scrollTop <= FOLLOW_SLACK_PX;
 }
@@ -962,11 +968,16 @@ function watchScroll(el) {
   if (!el.hiveScrollWatch) {
     el.hiveScrollWatch = true;
     const active = () => { el.hiveScrollUntil = Date.now() + 300; };
+    const release = () => state.held?.delete(el.dataset.scrollKey);
     el.addEventListener('wheel', event => {
       active();
+      release();
       if (event.deltaY < 0 && el.scrollTop > 0 && 'scrollFollow' in el.dataset) state.follow.set(el.dataset.scrollKey, false);
     }, { passive: true });
-    el.addEventListener('touchstart', () => { el.hiveTouching = true; active(); }, { passive: true });
+    el.addEventListener('touchstart', () => { el.hiveTouching = true; active(); release(); }, { passive: true });
+    el.addEventListener('keydown', event => {
+      if (SCROLL_KEYS.has(event.key) && !event.target?.closest?.('textarea, input, select, [contenteditable]')) release();
+    });
     for (const type of ['touchend', 'touchcancel']) el.addEventListener(type, () => { el.hiveTouching = false; active(); }, { passive: true });
     el.addEventListener('scroll', () => {
       if (Math.abs(el.scrollTop - (el.hiveSetTop ?? -2)) > 1) active();
@@ -982,7 +993,7 @@ function watchScroll(el) {
   if ('scrollFollow' in el.dataset && !el.hiveFollowing) {
     el.hiveFollowing = true;
     el.addEventListener('scroll', () => {
-      if (!el.isConnected || el.clientWidth <= 0) return;
+      if (!el.isConnected || el.clientWidth <= 0 || state.held?.has(el.dataset.scrollKey)) return;
       const following = atBottom(el);
       state.follow.set(el.dataset.scrollKey, following);
       if (!following) state.reveal.delete(el.dataset.scrollKey);
