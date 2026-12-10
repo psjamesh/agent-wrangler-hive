@@ -2,7 +2,7 @@ import { schedulesView } from './routine-view.js';
 import { inboxRows, needsRows, mergeRows, inboxRow, previewReferences, inboxFilters, inboxTotals, searchedInbox, searchStatus, marked, orderInboxTopics } from './global-inbox.js';
 import { searchTerms, topicMatches } from './inbox-search.js';
 import { beadReferences } from './bead-references.js';
-import { requestCard, needsHuman, requestAnswerKey } from './requests.js';
+import { requestCard, needsHuman, appendRequestAnswer } from './requests.js';
 import { beadLinkOptions } from './bead-links.js';
 import { requestDisplay, questionCount } from './request-state.js';
 import { conversationEpoch } from './view-state.js';
@@ -1026,9 +1026,7 @@ function threadView({ cell, hive, beads, graph, api, ui, ctx, t, window, epoch }
   const moveAnswer = () => {
     const raw = textarea.value;
     if (!raw.trim() || ctx.busy('hive-send')) return;
-    const answerKey = requestAnswerKey(ui, decision);
-    const existing = ui.draftFor(answerKey);
-    ui.setDraftFor(answerKey, existing ? `${existing}\n\n${raw}` : raw);
+    const answerKey = appendRequestAnswer(ui, decision, raw);
     ui.setDraftFor(key, '');
     textarea.value = '';
     guard.update();

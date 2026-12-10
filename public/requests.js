@@ -31,7 +31,7 @@ function submitRequest(ui, r, ctx, type, extra = {}) {
       form.pending = false;
       if (frame.ok) {
         if (type === 'hive-request-answer') { ui.clearDraftIf(key, draftRev); files.clear(sentFiles); }
-        if (extra.answers) for (const q of r.questions || []) ui.setDraftFor(questionKey(r, q), '');
+        if (extra.answers) { for (const q of r.questions || []) ui.setDraftFor(questionKey(r, q), ''); clearSteps(ui, r); }
         ctx.notice(type === 'hive-request-dismiss' ? 'Request dismissed.' : type === 'hive-request-retry' ? 'Delivery retried.' : 'Answer saved.', { severity: 'success' });
       } else {
         ctx.notice(frame.error || 'Could not update request. Review its current state before retrying.', { severity: 'error' });
@@ -45,19 +45,51 @@ function submitRequest(ui, r, ctx, type, extra = {}) {
 }
 const questionKey = (r, q) => `request:${r.id}:q:${q.id}`;
 const rerender = (ui, r) => ui.setForm(`request-update:${r.id}`, Date.now());
+function dict(raw, ok) {
+  const out = Object.create(null);
+  if (raw && typeof raw === 'object') for (const [k, v] of Object.entries(raw)) if (ok(v)) out[k] = v;
+  return out;
+}
+function reconcileSteps(r, form) {
+  for (const id of Object.keys(form.picks)) {
+    const q = r.questions.find(q => q.id === id);
+    if (!q?.options.some(o => o.id === form.picks[id])) delete form.picks[id];
+  }
+  for (const id of Object.keys(form.skipped)) if (!r.questions.some(q => q.id === id)) delete form.skipped[id];
+}
+function saveSteps(ui, r, form) {
+  const empty = !form.step && !Object.keys(form.picks).length && !Object.keys(form.skipped).length && form.signature === signature(r);
+  ui.setRequestSteps?.(r.id, empty ? null : { step: form.step, picks: form.picks, skipped: form.skipped, signature: form.signature });
+}
 function steps(ui, r) {
   const form = formFor(ui, r);
-  form.picks ||= {}; form.skipped ||= {};
+  if (!form.loaded) {
+    form.loaded = true;
+    const saved = ui.requestSteps?.(r.id);
+    form.step = Number.isInteger(saved?.step) ? saved.step : 0;
+    form.picks = dict(saved?.picks, v => typeof v === 'string');
+    form.skipped = dict(saved?.skipped, v => v === true);
+    if (typeof saved?.signature === 'string') form.signature = saved.signature;
+    reconcileSteps(r, form);
+  }
   form.step = Math.max(0, Math.min(Number.isInteger(form.step) ? form.step : 0, r.questions.length));
   return form;
 }
 function pruneSteps(ui, r) {
   const form = steps(ui, r);
-  for (const id of Object.keys(form.picks)) {
-    const q = r.questions?.find(q => q.id === id);
-    if (!q?.options.some(o => o.id === form.picks[id])) delete form.picks[id];
-  }
-  for (const id of Object.keys(form.skipped)) if (!r.questions?.some(q => q.id === id)) delete form.skipped[id];
+  reconcileSteps(r, form);
+  saveSteps(ui, r, form);
+}
+function clearSteps(ui, r) {
+  const form = formFor(ui, r);
+  form.loaded = false;
+  ui.setRequestSteps?.(r.id, null);
+}
+function setSkipped(ui, r, q, skipped) {
+  const form = steps(ui, r);
+  if (Boolean(form.skipped[q.id]) === skipped) return;
+  if (skipped) form.skipped[q.id] = true; else delete form.skipped[q.id];
+  saveSteps(ui, r, form);
 }
 export function questionAnswersFor(ui, r) {
   const form = steps(ui, r);
@@ -67,15 +99,23 @@ export function questionAnswersFor(ui, r) {
     return { question_id: q.id, option_id: form.picks[q.id] || null, text: text || null };
   });
 }
-export function requestAnswerKey(ui, r) {
+function requestAnswerKey(ui, r) {
   if (!r.questions?.length) return `request:${r.id}`;
   const form = steps(ui, r);
-  if (form.step >= r.questions.length) { form.step = r.questions.length - 1; rerender(ui, r); }
+  if (form.step >= r.questions.length) { form.step = r.questions.length - 1; saveSteps(ui, r, form); rerender(ui, r); }
   return questionKey(r, r.questions[form.step]);
+}
+export function appendRequestAnswer(ui, r, raw) {
+  const key = requestAnswerKey(ui, r);
+  const existing = ui.draftFor(key);
+  ui.setDraftFor(key, existing ? `${existing}\n\n${raw}` : raw);
+  if (r.questions?.length) setSkipped(ui, r, r.questions[steps(ui, r).step], false);
+  return key;
 }
 function goTo(ui, r, step) {
   const form = steps(ui, r);
   form.step = Math.max(0, Math.min(step, r.questions.length));
+  saveSteps(ui, r, form);
   rerender(ui, r);
   globalThis.requestAnimationFrame?.(() => globalThis.document?.querySelector(`[data-focus-key="${CSS.escape(`request-step:${r.id}:${form.step}`)}"]`)?.focus({ preventScroll: true }));
 }
@@ -98,7 +138,7 @@ function questionStep(r, display, { ui, ctx, busy, changed, md, inert, focusFall
   const answers = questionAnswersFor(ui, r), last = form.step === r.questions.length - 1;
   const pick = o => { form.picks[q.id] = o.id; delete form.skipped[q.id]; goTo(ui, r, form.step + 1); };
   const textarea = h('textarea', { rows: 2, maxlength: 4000, disabled: busy, 'aria-label': `Answer: ${shown.title}`, 'data-focus-key': `request-answer:${r.id}`, dataset: focusFallback, value: ui.draftFor(key),
-    oninput: e => { ui.setDraftFor(key, e.target.value); if (form.skipped[q.id]) { delete form.skipped[q.id]; } },
+    oninput: e => { ui.setDraftFor(key, e.target.value); setSkipped(ui, r, q, false); },
     onkeydown: e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); e.stopPropagation(); if (!busy && !changed) goTo(ui, r, form.step + 1); } } });
   return h('section', { class: 'hive-request-step', 'aria-label': `Question ${form.step + 1} of ${r.questions.length}` },
     progress(r, form, answers),
@@ -117,7 +157,7 @@ function questionStep(r, display, { ui, ctx, busy, changed, md, inert, focusFall
     form.skipped[q.id] ? h('p', { class: 'hive-muted' }, 'Skipped. Pick an option or write an answer to include it.') : null,
     h('div', { class: 'hive-request-actions hive-request-stepper' },
       h('button', { type: 'button', class: 'hive-btn', disabled: form.step === 0, 'data-focus-key': `request-back:${r.id}`, onclick: () => goTo(ui, r, form.step - 1) }, '‹ Back'),
-      h('button', { type: 'button', class: 'hive-quiet-btn', disabled: busy || changed, 'data-focus-key': `request-skip:${r.id}`, onclick: () => { form.skipped[q.id] = true; goTo(ui, r, form.step + 1); } }, 'Skip question'),
+      h('button', { type: 'button', class: 'hive-quiet-btn', disabled: busy || changed, 'data-focus-key': `request-skip:${r.id}`, onclick: () => { setSkipped(ui, r, q, true); goTo(ui, r, form.step + 1); } }, 'Skip question'),
       h('button', { type: 'button', class: 'hive-btn hive-btn-primary', 'data-focus-key': `request-next:${r.id}`, onclick: () => goTo(ui, r, form.step + 1) }, last ? 'Review answers ›' : 'Next ›')));
 }
 function summaryStep(r, display, { ui, ctx, busy, changed, submit, out, focusFallback }) {
@@ -155,7 +195,7 @@ export function answerRequestOption(r, optionId, { ui, ctx }) {
 export function requestCard(r, { cell, graph, api, ui, ctx, links = null }) {
   if (!r) return h('div', { class: 'hive-muted' }, 'This request is no longer available.');
   if (!visibleToHuman(r)) return null;
-  const form = formFor(ui, r), key = `request:${r.id}`, sig = signature(r);
+  const form = r.questions?.length ? steps(ui, r) : formFor(ui, r), key = `request:${r.id}`, sig = signature(r);
   const changed = sig !== form.signature;
   const busy = form.pending || ctx.busy('hive-request-answer') || ctx.busy('hive-request-dismiss') || ctx.busy('hive-request-retry');
   const author = requestAuthor(graph, r);

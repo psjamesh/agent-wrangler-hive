@@ -1727,6 +1727,86 @@ test('multi-question card requires one answer before submit and keeps valid pick
   assert.match(card.textContent, /a\?ChangeChoice: Bb\?ChangeSkipped/);
 });
 
+test('multi-question card keeps its step, picks and skips across a reload and clears them once answered', t => {
+  const f = fixture(t);
+  const q = (id, labels) => ({ id, title: `${id}?`, options: labels.map((label, i) => ({ id: `${id}-${i}`, label })) });
+  const r = { id: 'hreq_0123456789ab', title: 'Three', body: 'Three choices', state: 'open', audience: 'human', revision: 1, routeRevision: 1, contentRevision: 1, options: [], questions: [q('a', ['A (Recommended)', 'B']), q('b', ['C', 'D (Recommended)']), q('c', ['E (Recommended)', 'F'])] };
+  const ctx = { busy: () => false, send: (frame, opts) => { f.sent.push(frame); f.replies.push(opts); }, notice() {} };
+  const draw = (ui, request = r) => requestCard(request, { cell: f.cell, graph: {}, api: {}, ui, ctx });
+  const button = (card, text) => descendants(card).find(el => el.tagName === 'button' && el.textContent === text);
+  let card = draw(f.ui);
+  card.querySelectorAll('.hive-request-option')[1].fire('click'); card = draw(f.ui);
+  card.querySelector('textarea').value = 'Kept words'; card.querySelector('textarea').fire('input');
+  button(card, 'Skip question').fire('click'); card = draw(f.ui);
+  card.querySelector('textarea').value = 'Third answer'; card.querySelector('textarea').fire('input');
+  let ui = createUi();
+  card = draw(ui);
+  assert.match(card.textContent, /Question 3 of 3/);
+  assert.equal(card.querySelector('textarea').value, 'Third answer');
+  button(card, '‹ Back').fire('click'); card = draw(ui);
+  assert.match(card.textContent, /Skipped\. Pick an option/);
+  assert.equal(card.querySelector('textarea').value, 'Kept words');
+  button(card, '‹ Back').fire('click'); card = draw(ui);
+  assert.deepEqual(card.querySelectorAll('.hive-request-option').map(el => el.attributes['aria-pressed']), ['false', 'true']);
+  ui = createUi();
+  card = draw(ui);
+  assert.match(card.textContent, /Question 1 of 3/);
+  card = draw(ui, { ...r, revision: 2, contentRevision: 2 });
+  assert.match(card.textContent, /request or route changed/);
+  card = draw(ui);
+  button(card, 'Next ›').fire('click'); card = draw(ui);
+  button(card, 'Next ›').fire('click'); card = draw(ui);
+  button(card, 'Review answers ›').fire('click'); card = draw(ui);
+  assert.match(card.textContent, /a\?ChangeChoice: Bb\?ChangeSkippedc\?ChangeYour answer: Third answer/);
+  button(card, 'Submit answers').fire('click');
+  assert.deepEqual(f.sent.at(-1).answers, [{ question_id: 'a', option_id: 'a-1', text: null }, { question_id: 'b', option_id: null, text: null }, { question_id: 'c', option_id: null, text: 'Third answer' }]);
+  f.replies.at(-1).onReply({ ok: true });
+  const fresh = createUi();
+  assert.equal(fresh.requestSteps(r.id), null);
+  assert.equal(fresh.draftFor(`request:${r.id}:q:c`), '');
+});
+
+test('multi-question card answers a question whose id is an Object prototype key', t => {
+  const f = fixture(t);
+  const r = { id: 'hreq_ba9876543210', title: 'Two', body: 'Two choices', state: 'open', audience: 'human', revision: 1, routeRevision: 1, contentRevision: 1, options: [], questions: ['constructor', 'b'].map(id => ({ id, title: `${id}?`, options: [{ id: 'yes', label: 'Yes (Recommended)' }, { id: 'no', label: 'No' }] })) };
+  const ctx = { busy: () => false, send: (frame, opts) => { f.sent.push(frame); f.replies.push(opts); }, notice() {} };
+  const draw = ui => requestCard(r, { cell: f.cell, graph: {}, api: {}, ui, ctx });
+  const button = (card, text) => descendants(card).find(el => el.tagName === 'button' && el.textContent === text);
+  let card = draw(f.ui);
+  assert.doesNotMatch(card.textContent, /Skipped\. Pick an option/);
+  card.querySelectorAll('.hive-request-option')[1].fire('click'); card = draw(f.ui);
+  button(card, 'Skip question').fire('click');
+  card = draw(createUi());
+  assert.match(card.textContent, /constructor\?ChangeChoice: Nob\?ChangeSkipped/);
+  button(card, 'Submit answers').fire('click');
+  assert.deepEqual(f.sent.at(-1).answers, [{ question_id: 'constructor', option_id: 'no', text: null }, { question_id: 'b', option_id: null, text: null }]);
+});
+
+test('moving topic text into a skipped question un-skips it', t => {
+  const f = nativeFixture(t);
+  const r = f.cell.requests[f.id];
+  Object.assign(r, { options: [], contentRevision: 1, questions: ['a', 'b'].map(id => ({ id, title: `${id}?`, options: [{ id: 'yes', label: 'Yes (Recommended)' }, { id: 'no', label: 'No' }] })) });
+  const draw = () => requestCard(r, { cell: f.cell, graph: {}, api: {}, ui: f.ui, ctx: f.ctx });
+  const button = (card, text) => descendants(card).find(el => el.tagName === 'button' && el.textContent === text);
+  let card = draw();
+  card.querySelectorAll('.hive-request-option')[0].fire('click'); card = draw();
+  button(card, 'Skip question').fire('click');
+  const css = globalThis.CSS; globalThis.CSS = { escape: s => s }; t.after(() => { globalThis.CSS = css; });
+  document.querySelector = () => null;
+  f.ui.openThreadFor(f.cell.id, thr);
+  const out = f.draw();
+  out.textarea.value = 'Do something else'; out.textarea.fire('input');
+  button(out.composer, 'Answer it').fire('click');
+  assert.equal(f.ui.draftFor(`request:${r.id}:q:b`), 'Do something else');
+  card = draw();
+  assert.match(card.textContent, /Question 2 of 2/);
+  assert.doesNotMatch(card.textContent, /Skipped\. Pick an option/);
+  button(card, 'Review answers ›').fire('click'); card = draw();
+  assert.match(card.textContent, /b\?ChangeYour answer: Do something else/);
+  button(card, 'Submit answers').fire('click');
+  assert.deepEqual(f.sent.at(-1).answers, [{ question_id: 'a', option_id: 'yes', text: null }, { question_id: 'b', option_id: null, text: 'Do something else' }]);
+});
+
 test('refreshing message relations preserves message nodes and selects from current state', (t) => {
   const f = relationsFixture(t);
   f.cell.messages.unshift({ id: 'older', n: 1, threadId: 'topic', author: 'human', text: 'hive-one', at: 1 });
