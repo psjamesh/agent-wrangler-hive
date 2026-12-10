@@ -900,7 +900,7 @@ body.light .hive-root { --hive-ws-l: 0.52; }
 /* Prototype option 1: a faint pattern in the cluster colour over every tile
    of a sub-cluster, one pattern per sibling. It sits under the rim and text. */
 .hive-hex-pattern { display: none; pointer-events: none; }
-.hive-root.hive-sub-pattern .hive-hex-pattern { display: inline; fill: var(--ws); opacity: 0.3; }
+.hive-root.hive-sub-pattern .hive-hex-pattern { display: inline; fill: var(--ws); opacity: 0.16; }
 
 .hive-group-outline[class*="hive-ws-c"] { stroke: var(--ws); }
 .hive-bead.has-ws .hive-hex-shape { fill: color-mix(in srgb, var(--ws) 26%, var(--hive-tile)); }

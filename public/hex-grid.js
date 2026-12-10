@@ -994,10 +994,10 @@ function wireTile({ g, it, toWorld, snap, onClick, onActivate, onSelect, onMove,
 }
 
 const SUB_PATTERN_SHAPES = [
-  { w: 8, rotate: 45, marks: w => [h('svg:rect', { width: 2.5, height: w, fill: '#fff' })] },
-  { w: 8, rotate: -45, marks: w => [h('svg:rect', { width: 2.5, height: w, fill: '#fff' })] },
-  { w: 7, rotate: 0, marks: w => [h('svg:circle', { cx: w / 2, cy: w / 2, r: 1.6, fill: '#fff' })] },
-  { w: 9, rotate: 45, marks: w => [h('svg:rect', { width: 1.6, height: w, fill: '#fff' }), h('svg:rect', { width: w, height: 1.6, fill: '#fff' })] },
+  { w: 14, rotate: 45, marks: w => [h('svg:rect', { width: 5, height: w, fill: '#fff' })] },
+  { w: 14, rotate: -45, marks: w => [h('svg:rect', { width: 5, height: w, fill: '#fff' })] },
+  { w: 12, rotate: 0, marks: w => [h('svg:circle', { cx: w / 2, cy: w / 2, r: 3.2, fill: '#fff' })] },
+  { w: 16, rotate: 45, marks: w => [h('svg:rect', { width: 3.5, height: w, fill: '#fff' }), h('svg:rect', { width: w, height: 3.5, fill: '#fff' })] },
 ];
 
 function subPatternMasks(id, size) {
