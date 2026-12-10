@@ -58,7 +58,8 @@ function reconcileSteps(r, form) {
   for (const id of Object.keys(form.skipped)) if (!r.questions.some(q => q.id === id)) delete form.skipped[id];
 }
 function saveSteps(ui, r, form) {
-  const empty = !form.step && !Object.keys(form.picks).length && !Object.keys(form.skipped).length && form.signature === signature(r);
+  const drafted = r.questions.some(q => ui.draftFor(questionKey(r, q)).trim());
+  const empty = !form.step && !drafted && !Object.keys(form.picks).length && !Object.keys(form.skipped).length && form.signature === signature(r);
   ui.setRequestSteps?.(r.id, empty ? null : { step: form.step, picks: form.picks, skipped: form.skipped, signature: form.signature });
 }
 function steps(ui, r) {
@@ -87,7 +88,6 @@ function clearSteps(ui, r) {
 }
 function setSkipped(ui, r, q, skipped) {
   const form = steps(ui, r);
-  if (Boolean(form.skipped[q.id]) === skipped) return;
   if (skipped) form.skipped[q.id] = true; else delete form.skipped[q.id];
   saveSteps(ui, r, form);
 }

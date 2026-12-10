@@ -1766,6 +1766,23 @@ test('multi-question card keeps its step, picks and skips across a reload and cl
   assert.equal(fresh.draftFor(`request:${r.id}:q:c`), '');
 });
 
+test('a text-only first answer keeps the revision guard across a reload until the text is cleared', t => {
+  const f = fixture(t);
+  const r = { id: 'hreq_0a1b2c3d4e5f', title: 'Two', body: 'Two choices', state: 'open', audience: 'human', revision: 1, routeRevision: 1, contentRevision: 1, options: [], questions: ['a', 'b'].map(id => ({ id, title: `${id}?`, options: [{ id: 'yes', label: 'Yes (Recommended)' }, { id: 'no', label: 'No' }] })) };
+  const draw = (ui, request = r) => requestCard(request, { cell: f.cell, graph: {}, api: {}, ui, ctx: f.ctx });
+  const revised = { ...r, revision: 2, contentRevision: 2, questions: [{ ...r.questions[0], title: 'A different decision?' }, r.questions[1]] };
+  const text = draw(f.ui).querySelector('textarea');
+  text.value = 'Answer to the original'; text.fire('input');
+  let ui = createUi();
+  assert.equal(ui.draftFor(`request:${r.id}:q:a`), 'Answer to the original');
+  assert.match(draw(ui, revised).textContent, /request or route changed/);
+  const again = draw(f.ui).querySelector('textarea');
+  again.value = ''; again.fire('input');
+  ui = createUi();
+  assert.equal(ui.requestSteps(r.id), null);
+  assert.doesNotMatch(draw(ui, revised).textContent, /request or route changed/);
+});
+
 test('multi-question card answers a question whose id is an Object prototype key', t => {
   const f = fixture(t);
   const r = { id: 'hreq_ba9876543210', title: 'Two', body: 'Two choices', state: 'open', audience: 'human', revision: 1, routeRevision: 1, contentRevision: 1, options: [], questions: ['constructor', 'b'].map(id => ({ id, title: `${id}?`, options: [{ id: 'yes', label: 'Yes (Recommended)' }, { id: 'no', label: 'No' }] })) };
