@@ -251,3 +251,28 @@ test('a graph-only board update reaches an open form through the view update wit
   update({}, null, { sessions: [], accounts: { list: [] } });
   assert.equal(x.calls.updates.at(-1).graph, second, 'a disposed host gets no further updates');
 });
+
+test('a graph held back while a field has focus is applied on focus out and before validation or read', () => {
+  extScope.disposeAllExtLaunch();
+  const x = extFields();
+  const listeners = {};
+  const f = fixture();
+  f.api = { ...api, dispatchFields: { mount(el, ctx, opts) { el.addEventListener = (type, fn) => { listeners[type] = fn; }; el.contains = (n) => n === 'inside'; return x.dispatchFields.mount(el, ctx, opts); } } };
+  open(f.ui, 'new', 'open');
+  f.ui.patchForm('cell-dialog', { name: 'Hive' });
+  f.boardGraph = { accounts: { list: [{ id: 'first' }] } };
+  const tree = draw(f);
+  const second = { accounts: { list: [{ id: 'second' }] } };
+  extScope.refreshExtLaunch(second, 'inside');
+  assert.notEqual(x.calls.updates.at(-1).graph, second, 'not rebuilt while in use');
+  listeners.focusout({ relatedTarget: 'inside' });
+  assert.notEqual(x.calls.updates.at(-1).graph, second, 'focus moving within the host keeps it pending');
+  listeners.focusout({ relatedTarget: 'launch-button' });
+  assert.equal(x.calls.updates.at(-1).graph, second);
+  const third = { accounts: { list: [{ id: 'third' }] } };
+  extScope.refreshExtLaunch(third, 'inside');
+  walk(tree).find((el) => el.tag === 'form').attrs.onsubmit({ preventDefault() {} });
+  assert.equal(x.calls.updates.at(-1).graph, third, 'submit validates and reads against the newest graph');
+  assert.equal(x.calls.mounts.length, 1);
+  extScope.disposeAllExtLaunch();
+});

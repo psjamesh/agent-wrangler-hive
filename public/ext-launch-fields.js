@@ -17,8 +17,11 @@ export function extLaunchFields(api, key, { draft = {}, saved = null, graph = nu
     let handle;
     try { handle = mount(el, ctx, { saved: saved && typeof saved === 'object' ? structuredClone(saved) : null }); }
     catch { return null; }
-    host = { el, handle, sig: null, ctx, graph: null };
+    host = { el, handle, sig: null, ctx, graph: null, pending: null };
     hosts.set(key, host);
+    el.addEventListener?.('focusout', (e) => {
+      if (!el.contains?.(e.relatedTarget)) flush(host);
+    });
   }
   if (host.sig !== sig || (graph && graph !== host.graph)) {
     host.sig = sig;
@@ -30,23 +33,31 @@ export function extLaunchFields(api, key, { draft = {}, saved = null, graph = nu
 
 function update(host, graph) {
   host.graph = graph;
+  host.pending = null;
   try { host.handle.update(host.ctx, graph); } catch { }
 }
 
 // Board graph ticks reach open forms without a Hive re-render. A host the
-// human is using is left alone until focus leaves it or its draft changes, so
-// an open control is never rebuilt under them.
+// human is using keeps the newest graph pending, so an open control is never
+// rebuilt under them; it is applied when focus leaves the host and before any
+// read or validation.
 export function refreshExtLaunch(graph, active = globalThis.document?.activeElement) {
   if (!graph) return;
   for (const host of hosts.values()) {
-    if (graph === host.graph || (active && host.el.contains?.(active))) continue;
-    update(host, graph);
+    if (graph === host.graph) continue;
+    if (active && host.el.contains?.(active)) host.pending = graph;
+    else update(host, graph);
   }
+}
+
+function flush(host) {
+  if (host.pending && !host.disposed) update(host, host.pending);
 }
 
 export function readExtLaunch(key) {
   const host = hosts.get(key);
   if (!host) return undefined;
+  flush(host);
   let ext;
   try { ext = host.handle.read()?.ext; } catch { ext = null; }
   const out = {};
@@ -57,6 +68,7 @@ export function readExtLaunch(key) {
 export function validateExtLaunch(key) {
   const host = hosts.get(key);
   if (!host) return null;
+  flush(host);
   try {
     const message = host.handle.validate();
     return typeof message === 'string' && message.trim() ? message.trim() : null;
@@ -67,6 +79,7 @@ export function disposeExtLaunch(key) {
   const host = hosts.get(key);
   if (!host) return;
   hosts.delete(key);
+  host.disposed = true;
   try { host.handle.unmount(); } catch { }
   host.el.remove?.();
 }
