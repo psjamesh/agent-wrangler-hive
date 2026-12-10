@@ -1,4 +1,4 @@
-import { isHumanRequest as visibleToHuman, needsHuman, requestSubjectText, requestDisplay } from './request-state.js';
+import { isHumanRequest as visibleToHuman, needsHuman, requestSubjectText, requestDisplay, isRecommended, recommendedLabel, questionCount } from './request-state.js';
 import { h, markdown, relativeTime, sessionReference, linkBeads } from './dom.js';
 import { beadLinkOptions } from './bead-links.js';
 import { messageImages, imageComposer, imageDraft } from './attachments.js';
@@ -31,6 +31,7 @@ function submitRequest(ui, r, ctx, type, extra = {}) {
       form.pending = false;
       if (frame.ok) {
         if (type === 'hive-request-answer') { ui.clearDraftIf(key, draftRev); files.clear(sentFiles); }
+        if (extra.answers) { for (const q of r.questions || []) ui.setDraftFor(questionKey(r, q), ''); clearSteps(ui, r); }
         ctx.notice(type === 'hive-request-dismiss' ? 'Request dismissed.' : type === 'hive-request-retry' ? 'Delivery retried.' : 'Answer saved.', { severity: 'success' });
       } else {
         ctx.notice(frame.error || 'Could not update request. Review its current state before retrying.', { severity: 'error' });
@@ -42,6 +43,151 @@ function submitRequest(ui, r, ctx, type, extra = {}) {
   ui.setForm(`request-update:${r.id}`, Date.now());
   return true;
 }
+const questionKey = (r, q) => `request:${r.id}:q:${q.id}`;
+const rerender = (ui, r) => ui.setForm(`request-update:${r.id}`, Date.now());
+function dict(raw, ok) {
+  const out = Object.create(null);
+  if (raw && typeof raw === 'object') for (const [k, v] of Object.entries(raw)) if (ok(v)) out[k] = v;
+  return out;
+}
+function reconcileSteps(r, form) {
+  for (const id of Object.keys(form.picks)) {
+    const q = r.questions.find(q => q.id === id);
+    if (!q?.options.some(o => o.id === form.picks[id])) delete form.picks[id];
+  }
+  for (const id of Object.keys(form.skipped)) if (!r.questions.some(q => q.id === id)) delete form.skipped[id];
+}
+function saveSteps(ui, r, form) {
+  const drafted = r.questions.some(q => ui.draftFor(questionKey(r, q)).trim());
+  const empty = !form.step && !drafted && !Object.keys(form.picks).length && !Object.keys(form.skipped).length && form.signature === signature(r);
+  ui.setRequestSteps?.(r.id, empty ? null : { step: form.step, picks: form.picks, skipped: form.skipped, signature: form.signature });
+}
+function steps(ui, r) {
+  const form = formFor(ui, r);
+  if (!form.loaded) {
+    form.loaded = true;
+    const saved = ui.requestSteps?.(r.id);
+    form.step = Number.isInteger(saved?.step) ? saved.step : 0;
+    form.picks = dict(saved?.picks, v => typeof v === 'string');
+    form.skipped = dict(saved?.skipped, v => v === true);
+    if (typeof saved?.signature === 'string') form.signature = saved.signature;
+    reconcileSteps(r, form);
+  }
+  form.step = Math.max(0, Math.min(Number.isInteger(form.step) ? form.step : 0, r.questions.length));
+  return form;
+}
+function pruneSteps(ui, r) {
+  const form = steps(ui, r);
+  reconcileSteps(r, form);
+  saveSteps(ui, r, form);
+}
+function clearSteps(ui, r) {
+  const form = formFor(ui, r);
+  form.loaded = false;
+  ui.setRequestSteps?.(r.id, null);
+}
+function setSkipped(ui, r, q, skipped) {
+  const form = steps(ui, r);
+  if (skipped) form.skipped[q.id] = true; else delete form.skipped[q.id];
+  saveSteps(ui, r, form);
+}
+export function questionAnswersFor(ui, r) {
+  const form = steps(ui, r);
+  return r.questions.map(q => {
+    if (form.skipped[q.id]) return { question_id: q.id, option_id: null, text: null };
+    const text = ui.draftFor(questionKey(r, q)).trim();
+    return { question_id: q.id, option_id: form.picks[q.id] || null, text: text || null };
+  });
+}
+function requestAnswerKey(ui, r) {
+  if (!r.questions?.length) return `request:${r.id}`;
+  const form = steps(ui, r);
+  if (form.step >= r.questions.length) { form.step = r.questions.length - 1; saveSteps(ui, r, form); rerender(ui, r); }
+  return questionKey(r, r.questions[form.step]);
+}
+export function appendRequestAnswer(ui, r, raw) {
+  const key = requestAnswerKey(ui, r);
+  const existing = ui.draftFor(key);
+  ui.setDraftFor(key, existing ? `${existing}\n\n${raw}` : raw);
+  if (r.questions?.length) setSkipped(ui, r, r.questions[steps(ui, r).step], false);
+  return key;
+}
+function goTo(ui, r, step) {
+  const form = steps(ui, r);
+  form.step = Math.max(0, Math.min(step, r.questions.length));
+  saveSteps(ui, r, form);
+  rerender(ui, r);
+  globalThis.requestAnimationFrame?.(() => globalThis.document?.querySelector(`[data-focus-key="${CSS.escape(`request-step:${r.id}:${form.step}`)}"]`)?.focus({ preventScroll: true }));
+}
+function answerSummary(q, a, own = 'Your answer') {
+  const option = a.option_id ? q.options.find(o => o.id === a.option_id) : null;
+  if (option) return [`Choice: ${recommendedLabel(option.label)}`, a.text ? `Note: ${a.text}` : null].filter(Boolean);
+  return a.text ? [`${own}: ${a.text}`] : null;
+}
+function progress(r, form, answers) {
+  const n = r.questions.length, summary = form.step >= n;
+  return h('div', { class: 'hive-request-progress' },
+    h('span', { class: 'hive-request-progress-text' }, summary ? `Review · ${questionCount(r)}` : `Question ${form.step + 1} of ${n}`),
+    h('ol', { class: 'hive-request-dots', 'aria-hidden': 'true' }, [...r.questions.map((q, i) => {
+      const a = answers[i], state = i === form.step ? 'is-current' : (a.option_id || a.text) ? 'is-answered' : form.skipped[q.id] ? 'is-skipped' : '';
+      return h('li', { class: `hive-request-dot ${state}`.trim() });
+    }), h('li', { class: `hive-request-dot is-summary${summary ? ' is-current' : ''}` })]));
+}
+function questionStep(r, display, { ui, ctx, busy, changed, md, inert, focusFallback }) {
+  const form = steps(ui, r), q = r.questions[form.step], shown = display.questions[form.step], key = questionKey(r, q);
+  const answers = questionAnswersFor(ui, r), last = form.step === r.questions.length - 1;
+  const pick = o => { form.picks[q.id] = o.id; delete form.skipped[q.id]; goTo(ui, r, form.step + 1); };
+  const textarea = h('textarea', { rows: 2, maxlength: 4000, disabled: busy, 'aria-label': `Answer: ${shown.title}`, 'data-focus-key': `request-answer:${r.id}`, dataset: focusFallback, value: ui.draftFor(key),
+    oninput: e => { ui.setDraftFor(key, e.target.value); setSkipped(ui, r, q, false); },
+    onkeydown: e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); e.stopPropagation(); if (!busy && !changed) goTo(ui, r, form.step + 1); } } });
+  return h('section', { class: 'hive-request-step', 'aria-label': `Question ${form.step + 1} of ${r.questions.length}` },
+    progress(r, form, answers),
+    inert(h('h5', { class: 'hive-request-question', tabindex: -1, 'data-focus-key': `request-step:${r.id}:${form.step}` }, shown.title)),
+    shown.body ? md(shown.body) : null,
+    shown.rewritten ? h('details', { class: 'hive-request-original' }, h('summary', {}, 'Original question'), h('p', {}, q.title), q.body ? md(q.body) : null) : null,
+    h('div', { class: 'hive-request-options', role: 'group', 'aria-label': `Options for ${shown.title}` }, q.options.map((o, i) => {
+      const recommended = isRecommended(o.label), selected = form.picks[q.id] === o.id && !form.skipped[q.id];
+      return h('button', { type: 'button', class: `hive-request-option${recommended ? ' is-recommended' : ''}${selected ? ' is-selected' : ''}`, 'aria-pressed': selected ? 'true' : 'false', disabled: busy || changed, 'data-focus-key': `request-option:${r.id}:${q.id}:${o.id}`, dataset: focusFallback, onclick: () => pick(o) },
+        h('span', { class: 'hive-request-option-num', 'aria-hidden': 'true' }, selected ? '✓' : i + 1),
+        h('span', { class: 'hive-request-option-text' },
+          h('span', { class: 'hive-request-option-head' }, inert(h('span', { class: 'hive-request-option-label' }, recommendedLabel(o.label))), recommended ? h('span', { class: 'hive-request-badge' }, 'Recommended') : null),
+          o.description ? inert(h('span', { class: 'hive-request-option-description' }, o.description)) : null));
+    })),
+    h('label', {}, form.picks[q.id] && !form.skipped[q.id] ? 'Add a note (optional)' : 'Or answer in your own words', textarea),
+    form.skipped[q.id] ? h('p', { class: 'hive-muted' }, 'Skipped. Pick an option or write an answer to include it.') : null,
+    h('div', { class: 'hive-request-actions hive-request-stepper' },
+      h('button', { type: 'button', class: 'hive-btn', disabled: form.step === 0, 'data-focus-key': `request-back:${r.id}`, onclick: () => goTo(ui, r, form.step - 1) }, '‹ Back'),
+      h('button', { type: 'button', class: 'hive-quiet-btn', disabled: busy || changed, 'data-focus-key': `request-skip:${r.id}`, onclick: () => { setSkipped(ui, r, q, true); goTo(ui, r, form.step + 1); } }, 'Skip question'),
+      h('button', { type: 'button', class: 'hive-btn hive-btn-primary', 'data-focus-key': `request-next:${r.id}`, onclick: () => goTo(ui, r, form.step + 1) }, last ? 'Review answers ›' : 'Next ›')));
+}
+function summaryStep(r, display, { ui, ctx, busy, changed, submit, out, focusFallback }) {
+  const form = steps(ui, r), answers = questionAnswersFor(ui, r);
+  const any = answers.some(a => a.option_id || a.text);
+  const files = h('textarea', { hidden: true, 'aria-hidden': 'true', tabindex: -1, class: 'hive-request-paste-target' });
+  return h('section', { class: 'hive-request-step is-summary', 'aria-label': 'Review your answers' },
+    progress(r, form, answers),
+    h('h5', { class: 'hive-request-question', tabindex: -1, 'data-focus-key': `request-step:${r.id}:${r.questions.length}` }, 'Review your answers'),
+    h('ol', { class: 'hive-request-summary' }, r.questions.map((q, i) => {
+      const lines = answerSummary(q, answers[i]);
+      return h('li', {},
+        h('div', { class: 'hive-request-summary-head' }, h('strong', {}, display.questions[i].title), h('button', { type: 'button', class: 'hive-link-btn', disabled: busy, 'data-focus-key': `request-edit:${r.id}:${q.id}`, 'aria-label': `Change answer to ${display.questions[i].title}`, onclick: () => goTo(ui, r, i) }, 'Change')),
+        lines ? lines.map(line => h('p', {}, line)) : h('p', { class: 'hive-muted' }, 'Skipped'));
+    })),
+    files,
+    imageComposer({ ui, key: `request:${r.id}`, textarea: files, root: out, onChange() {}, disabled: busy }),
+    any ? null : h('p', { class: 'hive-warning' }, 'Answer at least one question, or dismiss the request.'),
+    h('div', { class: 'hive-request-actions' },
+      h('button', { type: 'button', class: 'hive-btn', 'data-focus-key': `request-back:${r.id}`, onclick: () => goTo(ui, r, r.questions.length - 1) }, '‹ Back'),
+      h('button', { type: 'button', class: 'hive-btn hive-btn-primary', disabled: busy || changed || !any, 'data-focus-key': `request-submit:${r.id}`, dataset: focusFallback, onclick: () => submit('hive-request-answer', { answers: questionAnswersFor(ui, r) }) }, 'Submit answers'),
+      h('button', { type: 'button', class: 'hive-quiet-btn', disabled: busy || changed, 'data-focus-key': `request-dismiss:${r.id}`, dataset: focusFallback, onclick: () => submit('hive-request-dismiss') }, 'Dismiss request')));
+}
+function answeredQuestions(r, display, linked) {
+  return h('ol', { class: 'hive-request-summary' }, r.questions.map((q, i) => {
+    const a = r.answer.answers.find(a => a.questionId === q.id) || {};
+    const lines = answerSummary(q, { option_id: a.optionId, text: a.text }, 'Answer');
+    return h('li', {}, linked(h('strong', {}, display.questions[i].title)), lines ? lines.map(line => h('p', {}, line)) : h('p', { class: 'hive-muted' }, 'Skipped'));
+  }));
+}
 export function answerRequestOption(r, optionId, { ui, ctx }) {
   if (signature(r) !== formFor(ui, r).signature) { ctx.onError?.(); return false; }
   return submitRequest(ui, r, ctx, 'hive-request-answer', { option_id: optionId, text: ui.draftFor(`request:${r.id}`).trim() });
@@ -49,7 +195,7 @@ export function answerRequestOption(r, optionId, { ui, ctx }) {
 export function requestCard(r, { cell, graph, api, ui, ctx, links = null }) {
   if (!r) return h('div', { class: 'hive-muted' }, 'This request is no longer available.');
   if (!visibleToHuman(r)) return null;
-  const form = formFor(ui, r), key = `request:${r.id}`, sig = signature(r);
+  const form = r.questions?.length ? steps(ui, r) : formFor(ui, r), key = `request:${r.id}`, sig = signature(r);
   const changed = sig !== form.signature;
   const busy = form.pending || ctx.busy('hive-request-answer') || ctx.busy('hive-request-dismiss') || ctx.busy('hive-request-retry');
   const author = requestAuthor(graph, r);
@@ -64,7 +210,7 @@ export function requestCard(r, { cell, graph, api, ui, ctx, links = null }) {
   const focusFallback = { focusFallback: `request-card:${r.id}`, focusFinal: `request-list:${cell.id}` };
   const out = h('article', { class: 'hive-request', tabindex: -1, 'data-focus-key': `request-card:${r.id}`, dataset: { requestId: r.id, focusFinal: `request-list:${cell.id}` }, 'aria-label': `Request: ${display.title}` },
     linked(h('h4', {}, display.title)),
-    h('p', { class: 'hive-muted' }, `${author} · ${relativeTime(r.createdAt)} · ${r.state === 'open' ? r.audience === 'queen' ? 'Worker request · Waiting for queen' : 'Needs you' : r.state}`),
+    h('p', { class: 'hive-muted' }, `${author} · ${relativeTime(r.createdAt)} · ${r.state === 'open' ? r.audience === 'queen' ? 'Worker request · Waiting for queen' : 'Needs you' : r.state}${display.questions ? ` · ${questionCount(r)}` : ''}`),
     r.warning ? h('p', { class: 'hive-warning' }, r.warning) : null,
     r.subjectPin ? h('p', { class: r.subjectObservation?.revision && r.subjectObservation.revision !== r.subjectPin.revision ? 'hive-warning' : 'hive-muted' }, r.subjectPin.url ? h('a', { href: r.subjectPin.url, target: '_blank', rel: 'noopener noreferrer' }, requestSubjectText(r)) : `${r.subjectPin.path} · ${requestSubjectText(r)}`) : null,
     md(display.body),
@@ -73,10 +219,14 @@ export function requestCard(r, { cell, graph, api, ui, ctx, links = null }) {
     sessionLinks.length ? h('p', { class: 'hive-session-links' }, sessionLinks.map((link, i) => [i ? ' · ' : null, sessionReference(graph, link)])) : null,
     r.forwarded?.recommendation ? h('div', { class: 'hive-quote' }, 'Queen recommendation: ', md(r.forwarded.recommendation)) : null);
   if (r.audience === 'queen' && ['failed', 'uncertain'].includes(r.queenNotification?.state)) out.append(h('p', { class: 'hive-warning' }, `Queen notification ${r.queenNotification.state}: ${r.queenNotification.error || 'Check with the queen.'}`));
-  if (r.answer) out.append(h('div', { class: 'hive-request-answer' }, h('strong', {}, r.answer.author === 'human' ? 'Human answer' : 'Queen answer'), r.answer.optionId ? linked(h('p', {}, `Choice: ${(r.options || []).find(o => o.id === r.answer.optionId)?.label || r.answer.optionId} (${r.answer.optionId})`)) : null, r.answer.text ? md(r.answer.optionId ? `Note: ${r.answer.text}` : r.answer.text) : null, r.answer.attachmentId ? messageImages({ id: r.answer.attachmentId, attachments: r.answer.attachments }, cell, ui, ctx) : null, h('p', { class: 'hive-muted' }, `Answer delivery: ${r.delivery?.state || 'pending'}`, r.delivery?.error ? ` — ${r.delivery.error}` : '')));
+  if (r.answer) out.append(h('div', { class: 'hive-request-answer' }, h('strong', {}, r.answer.author === 'human' ? 'Human answer' : 'Queen answer'), r.answer.answers && display.questions ? answeredQuestions(r, display, linked) : null, r.answer.optionId ? linked(h('p', {}, `Choice: ${(r.options || []).find(o => o.id === r.answer.optionId)?.label || r.answer.optionId} (${r.answer.optionId})`)) : null, r.answer.text ? md(r.answer.optionId ? `Note: ${r.answer.text}` : r.answer.text) : null, r.answer.attachmentId ? messageImages({ id: r.answer.attachmentId, attachments: r.answer.attachments }, cell, ui, ctx) : null, h('p', { class: 'hive-muted' }, `Answer delivery: ${r.delivery?.state || 'pending'}`, r.delivery?.error ? ` — ${r.delivery.error}` : '')));
   if (r.resolution) out.append(h('p', { class: 'hive-muted' }, `Closed: ${r.resolution.reason} by ${r.resolution.by}`));
   const submit = (type, extra = {}) => submitRequest(ui, r, ctx, type, extra);
-  if (r.state === 'open' && r.audience !== 'queen') {
+  if (r.state === 'open' && r.audience !== 'queen' && display.questions) {
+    const parts = { ui, ctx, busy, changed, md, inert, submit, out, focusFallback };
+    out.append(steps(ui, r).step >= r.questions.length ? summaryStep(r, display, parts) : questionStep(r, display, parts));
+    if (changed) out.append(h('p', { role: 'status', class: 'hive-warning' }, 'This request or route changed. Review the current questions; your answers are kept where they still apply.'), h('button', { type: 'button', class: 'hive-btn', onclick: () => { form.signature = sig; form.receipt = null; pruneSteps(ui, r); rerender(ui, r); } }, 'Review current request'));
+  } else if (r.state === 'open' && r.audience !== 'queen') {
     const options = r.options || [];
     const sendText = () => { const text = ui.draftFor(key).trim(); if (text) submit('hive-request-answer', { text }); else ctx.notice('Write an answer first.'); };
     if (options.length) out.append(h('div', { class: 'hive-request-options', role: 'group', 'aria-label': 'Options' }, options.map((o, i) => h('button', { type: 'button', class: 'hive-request-option', disabled: busy || changed, 'data-focus-key': `request-option:${r.id}:${o.id}`, dataset: focusFallback, onclick: () => submit('hive-request-answer', { option_id: o.id, text: ui.draftFor(key).trim() }) }, h('span', { class: 'hive-request-option-num', 'aria-hidden': 'true' }, i + 1), h('span', { class: 'hive-request-option-text' }, inert(h('span', { class: 'hive-request-option-label' }, o.label)), o.description ? inert(h('span', { class: 'hive-request-option-description' }, o.description)) : null)))));
@@ -150,7 +300,7 @@ export function createRequestNotifications(api, { read = () => null, write = () 
       const actions = [...options.map(o => ({ id: `option:${o.id}`, label: o.label, primary: /\(Recommended\)/i.test(o.label) })), { id: 'open', label: 'View request', primary: !options.length }];
       const display = requestDisplay(r);
       try {
-        Promise.resolve(api.ui?.notify?.({ id: `native:${episode}`, title: notificationExcerpt(r.state === 'answered' ? 'Hive answer needs delivery repair' : display.title, 80), body: notificationExcerpt(display.rewritten ? display.body : r.warning || 'Hive request needs you', 120), actions })).then(action => {
+        Promise.resolve(api.ui?.notify?.({ id: `native:${episode}`, title: notificationExcerpt(r.state === 'answered' ? 'Hive answer needs delivery repair' : display.title, 80), body: notificationExcerpt(display.questions && r.state !== 'answered' ? `${questionCount(r)}: ${display.questions.map(q => q.title).join(' · ')}` : display.rewritten ? display.body : r.warning || 'Hive request needs you', 120), actions })).then(action => {
           if (shown.get(episode) !== token || token.consumed || api.settings?.()?.requestNotifications === false) return;
           token.consumed = true;
           if (action === 'open') open(hiveLink(r.cellId, r.threadId, r.state === 'answered' ? r.messageId : null));

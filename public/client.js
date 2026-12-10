@@ -264,6 +264,11 @@ export function createUi() {
     // leaving the hive keeps it. It is cleared only by a confirmed send of
     // the same revision; any change made while sending is kept.
     draftFor: (key) => draftOf(mem, key).text,
+    requestSteps: (id) => load(`requestSteps:${id}`, null),
+    setRequestSteps(id, v) {
+      if (v) return save(`requestSteps:${id}`, v);
+      try { state.api?.storage?.remove ? state.api.storage.remove(`requestSteps:${id}`) : save(`requestSteps:${id}`, null); } catch { }
+    },
     messageMax: DRAFT_TEXT_MAX,
     setDraftFor(key, v) { editDraft(mem, key, { text: String(v) }); },
     draftRev: (key) => draftOf(mem, key).rev,

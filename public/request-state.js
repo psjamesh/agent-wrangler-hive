@@ -12,7 +12,17 @@ export function requestSubjectText(r) {
   return `${prefix} ${pin.revision}${current && current !== pin.revision ? `, now ${current}` : ''}`;
 }
 
+export const hasRewrite = f => Boolean(f?.title || f?.body || f?.questions?.length);
+export const isRecommended = label => /\(recommended\)/i.test(label || '');
+export const recommendedLabel = label => (label || '').replace(/\s*\(recommended\)\s*/i, ' ').trim();
+export const questionCount = r => r?.questions?.length ? `${r.questions.length} questions` : '';
+
 export function requestDisplay(r) {
-  const rewritten = Boolean(r.forwarded?.title || r.forwarded?.body) && r.forwarded.contentRevision === r.contentRevision;
-  return { title: rewritten ? r.forwarded.title || r.title : r.title, body: rewritten ? r.forwarded.body || r.body : r.body, rewritten };
+  const rewritten = hasRewrite(r.forwarded) && r.forwarded.contentRevision === r.contentRevision;
+  const out = { title: rewritten ? r.forwarded.title || r.title : r.title, body: rewritten ? r.forwarded.body || r.body : r.body, rewritten };
+  if (r.questions?.length) out.questions = r.questions.map(q => {
+    const w = rewritten ? r.forwarded.questions?.find(x => x.id === q.id) : null;
+    return { ...q, title: w?.title || q.title, body: w?.body || q.body, rewritten: Boolean(w) };
+  });
+  return out;
 }

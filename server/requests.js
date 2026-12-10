@@ -1,5 +1,6 @@
 import { notifyMissedInput } from './missed-input.js';
-import { needsHuman, requestSubjectText } from '../public/request-state.js';
+import { needsHuman, requestSubjectText, hasRewrite } from '../public/request-state.js';
+import { requestQuestions, questionRewrites, questionAnswers, sameAnswers, answerLines, questionLines } from './request-questions.js';
 import { isCurrent, runtimeKey } from './lifetime.js';
 import { prRepository } from './pr-labels.js';
 import { sessionReference } from './session-links.js';
@@ -23,7 +24,7 @@ const HISTORY_CAP = 500;
 const deliveries = new WeakMap();
 const subjectPasses = new WeakMap();
 const values = rt => Object.values(rt.metadata.read().requests || {});
-const needsRewrite = r => r.state === 'open' && r.audience === 'human' && Boolean(r.forwarded?.title || r.forwarded?.body) && r.forwarded.contentRevision !== r.contentRevision;
+const needsRewrite = r => r.state === 'open' && r.audience === 'human' && hasRewrite(r.forwarded) && r.forwarded.contentRevision !== r.contentRevision;
 const fail = (message, code = 'invalid') => { throw new HiveError(message, code); };
 const bounded = (v, name, max, required = false) => {
   if (v === undefined && !required) return '';
@@ -158,11 +159,14 @@ export async function createRequest(rt, host, id, args) {
   const kind = args.kind || 'question';
   if (!['question', 'decision', 'approval', 'manual-action'].includes(kind)) fail('Unknown request kind.');
   const options = requestOptions(args.options, host.schema.z);
+  const questions = requestQuestions(args.questions, host.schema.z);
+  if (questions.length && options.length) fail('Put choices inside each question; a request with questions has no top-level options.');
   if (args.allow_free_text !== undefined && typeof args.allow_free_text !== 'boolean') fail('allow_free_text must be a boolean.');
   const key = bounded(args.dedupe_key, 'dedupe_key', 120);
   const old = key && values(rt).find(r => r.cellId === actor.cell.id && r.requesterSessionId === id && r.dedupeKey === key && r.state === 'open');
   const pin = subjectPin(args.subject_pin);
   if ((pin || old?.subjectPin) && (args.kind || old?.kind || kind) !== 'approval') fail('subject_pin is only supported for approval requests.');
+  if (questions.length && (args.kind || old?.kind || kind) === 'approval') fail('Approvals ask one question. Send kind approval without questions.');
   if (old && pin && JSON.stringify(pin) !== JSON.stringify(old.subjectPin)) fail('A subject pin cannot change in a dedupe update. Use a new request.');
   const visible = audienceConversationDoc(rt.metadata.read(), actor.cell.id, actor);
   const topics = visible.threads[actor.cell.id] || {};
@@ -176,7 +180,7 @@ export async function createRequest(rt, host, id, args) {
   let topic = threadId ? topics[threadId] : null;
   if (threadId && (!topic || topic.id !== threadId || !/^thr_[0-9a-f]{12}$/.test(threadId))) fail('Unknown topic in this hive.');
   const sessionLink = sessionReference(host, args) || old?.sessionLink;
-  requireOptionsForChoices({ kind: args.kind || old?.kind || 'question', body }, options);
+  if (!questions.length) requireOptionsForChoices({ kind: args.kind || old?.kind || 'question', body }, options);
   if (old) {
     if (args.attachments !== undefined) {
       const submitted = Array.isArray(args.attachments) && args.attachments.map(a => ({ file: a?.file, alt: a?.alt ?? a?.file }));
@@ -187,10 +191,11 @@ export async function createRequest(rt, host, id, args) {
     const nextKind = args.kind || old.kind;
     const expiresAt = args.expires_at === undefined ? old.expiresAt : args.expires_at;
     if (expiresAt && (!Number.isSafeInteger(expiresAt) || expiresAt <= Date.now())) fail('expires_at must be a future timestamp in milliseconds.');
-    if (JSON.stringify(sessionLink) === JSON.stringify(old.sessionLink) && title === old.title && body === old.body && nextKind === old.kind && (args.blocking === undefined || args.blocking === old.blocking) && expiresAt === old.expiresAt && JSON.stringify(options) === JSON.stringify(old.options || [])) return present(old);
+    if (JSON.stringify(sessionLink) === JSON.stringify(old.sessionLink) && title === old.title && body === old.body && nextKind === old.kind && (args.blocking === undefined || args.blocking === old.blocking) && expiresAt === old.expiresAt && JSON.stringify(options) === JSON.stringify(old.options || []) && JSON.stringify(questions) === JSON.stringify(old.questions || [])) return present(old);
     update(rt, old.id, x => {
       if (sessionLink) x.sessionLink = sessionLink;
       x.title = title; x.body = body; x.kind = nextKind; x.expiresAt = expiresAt; x.options = options; x.allowFreeText = true;
+      if (questions.length) x.questions = questions; else delete x.questions;
       if (args.blocking !== undefined) x.blocking = args.blocking === true;
       x.contentRevision++;
       if (x.audience === 'queen' || needsRewrite(x)) x.queenNotification = { state: 'pending', attempts: [] };
@@ -228,7 +233,7 @@ export async function createRequest(rt, host, id, args) {
     r = {
       attachments: kept,
       ...(pin ? { subjectPin: pin } : {}),
-      id: rid, cellId: actor.cell.id, requesterSessionId: id, ...(sessionLink ? { sessionLink } : {}), title, body, kind, options, allowFreeText: true, blocking: args.blocking === true, dedupeKey: key || null,
+      id: rid, cellId: actor.cell.id, requesterSessionId: id, ...(sessionLink ? { sessionLink } : {}), title, body, kind, options, ...(questions.length ? { questions } : {}), allowFreeText: true, blocking: args.blocking === true, dedupeKey: key || null,
       beadId: bead?.id || topic?.beadId || target?.beadId || null, ...(replyTo ? { replyTo } : {}), threadId: tid, messageId: mid, createdAt: at, updatedAt: at, expiresAt: args.expires_at || null,
       state: 'open', audience: !q || q === id ? 'human' : 'queen', routeReason: q ? null : 'no-queen', warning: q ? null : 'No queen in this hive',
       queenSessionId: q, queenGeneration: actor.cell.queenGeneration || 0, routeRevision: 1, contentRevision: 1, revision: 1, answer: null,
@@ -300,7 +305,7 @@ export async function notifyQueen(rt, host, id) {
   if (r.state !== 'open' || (r.audience !== 'queen' && !stale) || r.queenNotification.state !== 'pending' || r.queenNotification.attempts.length) return r;
   const target = stale ? queenRoute(host, rt.metadata.cell(r.cellId)) : r.queenSessionId;
   if (!target) return r;
-  return send(rt, host, id, 'queenNotification', target, `[Hive request ${r.id}] ${stale ? 'Your rewrite describes an earlier version. The worker revised this request; refresh its plain-language title and body with hive_forward_request.\n' : ''}${r.title}\n${r.body}${(r.options || []).map(o => `\n- ${o.id}: ${o.label}${o.description ? ` — ${o.description}` : ''}`).join('')}\n${fileLines(rt, r.cellId, r.messageId, r.attachments)}${r.subjectPin ? `${requestSubjectText(r)}\nSubject: ${r.subjectPin.url || r.subjectPin.path}\n` : ''}${link(r)}\nCall hive_context. ${stale ? 'Refresh this same id with hive_forward_request and its current revisions.' : 'Answer within your authority with hive_answer_request or forward this same id with hive_forward_request; do not create a second standard request.'}`);
+  return send(rt, host, id, 'queenNotification', target, `[Hive request ${r.id}] ${stale ? 'Your rewrite describes an earlier version. The worker revised this request; refresh its plain-language title and body with hive_forward_request.\n' : ''}${r.title}\n${r.body}${(r.options || []).map(o => `\n- ${o.id}: ${o.label}${o.description ? ` — ${o.description}` : ''}`).join('')}${r.questions?.length ? `\n${r.questions.length} questions:\n${questionLines(r.questions)}` : ''}\n${fileLines(rt, r.cellId, r.messageId, r.attachments)}${r.subjectPin ? `${requestSubjectText(r)}\nSubject: ${r.subjectPin.url || r.subjectPin.path}\n` : ''}${link(r)}\nCall hive_context. ${stale ? 'Refresh this same id with hive_forward_request and its current revisions.' : `Answer within your authority with hive_answer_request${r.questions?.length ? ' (answers: one entry per question)' : ''} or forward this same id with hive_forward_request${r.questions?.length ? ', rewriting each question with questions' : ''}; do not create a second standard request.`}`);
 }
 function queenRequest(rt, host, callerId, args, allowRewriteRefresh = false) {
   caller(rt, host, callerId);
@@ -349,23 +354,39 @@ export async function forwardRequest(rt, host, id, args) {
   const body = args.body === undefined ? undefined : bounded(args.body, 'body', 20000, true);
   const asked = (args.thread_id || args.reply_to) ? { threadId: args.thread_id || null, replyTo: args.reply_to || null } : null;
   const previous = get(rt, args.request_id);
-  if (previous.state === 'open' && previous.audience === 'human' && previous.forwarded?.by === id && previous.forwarded.fromRevision === args.revision && previous.forwarded.fromRouteRevision === args.route_revision && previous.forwarded.recommendation === note && previous.forwarded.title === title && previous.forwarded.body === body && JSON.stringify(previous.forwarded.destination || null) === JSON.stringify(asked)) {
+  const rewrites = questionRewrites(args.questions, previous.questions);
+  if (previous.state === 'open' && previous.audience === 'human' && previous.forwarded?.by === id && previous.forwarded.fromRevision === args.revision && previous.forwarded.fromRouteRevision === args.route_revision && previous.forwarded.recommendation === note && previous.forwarded.title === title && previous.forwarded.body === body && JSON.stringify(previous.forwarded.questions) === JSON.stringify(rewrites) && JSON.stringify(previous.forwarded.destination || null) === JSON.stringify(asked)) {
     const actor = member(rt, host, id, previous.cellId);
     if (actor.role === 'queen' && (actor.cell.queenGeneration || 0) === previous.queenGeneration) return previous;
   }
   if (asked && (previous.audience !== 'queen' || previous.forwarded)) fail('A request keeps its destination once the human has seen it.', 'conflict');
-  const r = queenRequest(rt, host, id, args, title !== undefined || body !== undefined);
+  const r = queenRequest(rt, host, id, args, title !== undefined || body !== undefined || rewrites !== undefined);
   const destination = forwardDestination(rt, r, args);
   return update(rt, r.id, (x, d) => {
     if (destination) moveRequest(d, x, destination, id);
-    x.audience = 'human'; x.queenSessionId = id; x.queenGeneration = rt.metadata.cell(r.cellId).queenGeneration || 0; x.requesterSessionLink = { sessionId: x.requesterSessionId, label: 'Open requester session' }; x.routeRevision++; x.forwarded = { by: id, at: Date.now(), recommendation: note, contentRevision: r.contentRevision, ...(title === undefined ? {} : { title }), ...(body === undefined ? {} : { body }), ...(asked ? { destination: asked } : {}), fromRevision: r.revision, fromRouteRevision: r.routeRevision };
+    x.audience = 'human'; x.queenSessionId = id; x.queenGeneration = rt.metadata.cell(r.cellId).queenGeneration || 0; x.requesterSessionLink = { sessionId: x.requesterSessionId, label: 'Open requester session' }; x.routeRevision++; x.forwarded = { by: id, at: Date.now(), recommendation: note, contentRevision: r.contentRevision, ...(title === undefined ? {} : { title }), ...(body === undefined ? {} : { body }), ...(rewrites === undefined ? {} : { questions: rewrites }), ...(asked ? { destination: asked } : {}), fromRevision: r.revision, fromRouteRevision: r.routeRevision };
   });
 }
-async function answer(rt, host, r, args, author, sessionId = null) {
+function answerFields(r, args) {
+  if (r.questions?.length) {
+    if ((args.option_id ?? '') !== '' || (args.text ?? '') !== '') fail('This request has several questions. Answer each one in answers, not with option_id or text.');
+    return { optionId: null, text: null, answers: questionAnswers(r, args.answers) };
+  }
+  if (args.answers !== undefined) fail('answers is only for requests with several questions.');
   const optionId = args.option_id === undefined || args.option_id === null || args.option_id === '' ? null : args.option_id;
   if (optionId !== null && (typeof optionId !== 'string' || !(r.options || []).some(o => o.id === optionId))) fail('Choose one of this request’s options.');
   const text = bounded(args.text, 'answer', (r.options?.length || optionId) ? 4000 : 20000) || null;
   if (!optionId && !text) fail(r.options?.length ? 'Choose an option or write an answer.' : 'The answer needs some text.');
+  return { optionId, text };
+}
+const sameAnswer = (r, args) => {
+  if (r.questions?.length) {
+    try { return sameAnswers(r.answer?.answers, questionAnswers(r, args.answers)); } catch { return false; }
+  }
+  return (r.answer?.text || null) === (args.text?.trim() || null) && (r.answer?.optionId || null) === (args.option_id || null);
+};
+async function answer(rt, host, r, args, author, sessionId = null) {
+  const fields = answerFields(r, args);
   const files = author === 'human' && Array.isArray(args.images) ? args.images : [];
   const attachmentId = files.length ? newId('msg') : null;
   const kept = attachmentId ? await adoptAttachments(rt, r.cellId, attachmentId, files, { client: true }) : [];
@@ -374,7 +395,7 @@ async function answer(rt, host, r, args, author, sessionId = null) {
     saved = update(rt, r.id, x => {
       if (kept.length && (x.state !== 'open' || x.revision !== r.revision || x.routeRevision !== r.routeRevision)) fail('This request changed while its files were saved. Review the current request and answer again.', 'conflict');
       x.state = 'answered'; x.closedAt = Date.now(); x.receipt = args.receipt || null;
-      x.answer = { optionId, text, author, sessionId, at: Date.now(), contentRevision: x.contentRevision, inputRevision: r.revision, inputRouteRevision: r.routeRevision, ...(kept.length ? { attachmentId, attachments: kept } : {}) };
+      x.answer = { ...fields, author, sessionId, at: Date.now(), contentRevision: x.contentRevision, inputRevision: r.revision, inputRouteRevision: r.routeRevision, ...(kept.length ? { attachmentId, attachments: kept } : {}) };
       if (x.subjectPin) x.answer.subjectPin = structuredClone(x.subjectPin);
       x.delivery = { state: 'pending', attempts: [] };
     });
@@ -389,11 +410,11 @@ async function answer(rt, host, r, args, author, sessionId = null) {
 async function deliverAnswer(rt, host, r) {
   const target = session(host, r.requesterSessionId);
   if (!target || target.archived) return update(rt, r.id, x => { x.delivery.state = 'failed'; x.delivery.error = 'Requester is missing or archived. The answer remains available in Hive.'; });
-  return send(rt, host, r.id, 'delivery', r.requesterSessionId, `[Hive request ${r.id}: answered by ${r.answer.author}] ${r.title}\n${r.answer.optionId ? `Choice: ${(r.options || []).find(o => o.id === r.answer.optionId)?.label || r.answer.optionId} (${r.answer.optionId})${r.answer.text ? `\nNote: ${r.answer.text}` : ''}` : r.answer.text}\n${fileLines(rt, r.cellId, r.answer.attachmentId, r.answer.attachments)}${r.subjectPin ? `${requestSubjectText(r)}\nSubject: ${r.subjectPin.url || r.subjectPin.path}\n` : ''}${link(r)}\nThis is an attributed ${r.answer.author} answer.`);
+  return send(rt, host, r.id, 'delivery', r.requesterSessionId, `[Hive request ${r.id}: answered by ${r.answer.author}] ${r.title}\n${r.answer.answers ? answerLines(r, r.answer.answers) : r.answer.optionId ? `Choice: ${(r.options || []).find(o => o.id === r.answer.optionId)?.label || r.answer.optionId} (${r.answer.optionId})${r.answer.text ? `\nNote: ${r.answer.text}` : ''}` : r.answer.text}\n${fileLines(rt, r.cellId, r.answer.attachmentId, r.answer.attachments)}${r.subjectPin ? `${requestSubjectText(r)}\nSubject: ${r.subjectPin.url || r.subjectPin.path}\n` : ''}${link(r)}\nThis is an attributed ${r.answer.author} answer.${r.answer.answers?.some(a => !a.optionId && !a.text) ? ' Skipped questions were not answered; ask again later only if you still need them.' : ''}`);
 }
 export async function answerRequest(rt, host, id, args) {
   const previous = get(rt, args.request_id);
-  if (previous.state === 'answered' && previous.answer?.author === 'queen' && previous.answer.sessionId === id && previous.answer.inputRevision === args.revision && previous.answer.inputRouteRevision === args.route_revision && (previous.answer.text || null) === (args.text?.trim() || null) && (previous.answer.optionId || null) === (args.option_id || null)) {
+  if (previous.state === 'answered' && previous.answer?.author === 'queen' && previous.answer.sessionId === id && previous.answer.inputRevision === args.revision && previous.answer.inputRouteRevision === args.route_revision && sameAnswer(previous, args)) {
     const actor = member(rt, host, id, previous.cellId);
     if (actor.role === 'queen' && (actor.cell.queenGeneration || 0) === previous.queenGeneration) return previous;
   }
@@ -413,7 +434,7 @@ function humanRequest(rt, host, args) {
 export async function humanAnswer(rt, host, args) {
   bounded(args.receipt, 'receipt', 80, true);
   const r = humanGet(rt, host, args.request_id);
-  if (r.receipt === args.receipt && r.answer?.author === 'human' && (r.answer.text || null) === (args.text?.trim() || null) && (r.answer.optionId || null) === (args.option_id || null) && r.answer.inputRevision === args.revision && r.answer.inputRouteRevision === args.route_revision) return r;
+  if (r.receipt === args.receipt && r.answer?.author === 'human' && sameAnswer(r, args) && r.answer.inputRevision === args.revision && r.answer.inputRouteRevision === args.route_revision) return r;
   return answer(rt, host, humanRequest(rt, host, args), args, 'human');
 }
 export async function dismissRequest(rt, host, args) {
