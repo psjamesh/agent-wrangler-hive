@@ -1,4 +1,4 @@
-import { requestDisplay } from './request-state.js';
+import { requestDisplay, questionCount } from './request-state.js';
 import { compareTopics } from './topic-order.js';
 import { h, relativeTime, linkBeads } from './dom.js';
 import { beadLinkOptions } from './bead-links.js';
@@ -36,7 +36,7 @@ export function needsRows(ctx, cells) {
       rows.push({
         rewritten: display.rewritten,
         key: `request:${r.id}`, cellId: cell.id, hive: cellName(graph, cell), title: display.rewritten ? display.title : titles.get(r.threadId) || r.title, at: r.createdAt, blocking: Boolean(r.blocking),
-        author: requestAuthor(graph, r), preview: oneLine(display.body, 200), texts: [display.body, display.title].filter(Boolean), beadIds: [r.beadId].filter(Boolean), repair: r.state === 'answered' ? (['failed', 'uncertain'].includes(r.delivery?.state) ? 'Answer needs delivery repair' : 'Answer being delivered') : null,
+        author: requestAuthor(graph, r), preview: oneLine(display.questions ? `${questionCount(r)}: ${display.questions.map(q => q.title).join(' · ')}` : display.body, 200), texts: [display.body, display.title, ...(display.questions || []).flatMap(q => [q.title, q.body])].filter(Boolean), beadIds: [r.beadId].filter(Boolean), repair: r.state === 'answered' ? (['failed', 'uncertain'].includes(r.delivery?.state) ? 'Answer needs delivery repair' : 'Answer being delivered') : null,
         threadId: r.threadId, firstId: r.messageId, needsCount: 1, count: 0, sessionLinks: [r.sessionLink, r.requesterSessionLink || (r.requesterSessionId ? { sessionId: r.requesterSessionId, label: 'Open requester session' } : null)].filter(Boolean),
         link: hiveLink(cell.id, r.threadId, r.state === 'answered' ? r.messageId : null),
       });
