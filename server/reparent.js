@@ -17,6 +17,12 @@ function baseOf(beads, cell, doc = {}) {
   return layoutBase({ beads, rootId: cell.rootBeadId, saved: doc.beadLayout?.[cell.id] || {}, aspect: doc.arrangeAspect?.[cell.id] ?? null, hidden: [...hidden] });
 }
 
+function ancestry(beads, id) {
+  const chain = [];
+  for (let at = beads[id]; at && !chain.includes(at.id); at = beads[at.parentId]) chain.push(at.id);
+  return chain.join('>');
+}
+
 const currentBase = (rt, cell) => baseOf(rt.snapshots.graph.beads, cell, rt.metadata.read());
 
 function requireMovable(beads, rootId, id, dest) {
@@ -50,11 +56,16 @@ export async function reparentBead(rt, host, { cellId, beadId, parentId, expecte
   const doc = rt.metadata.read();
   if (typeof base !== 'string' || base !== baseOf(beads, cell, doc)) throw new HiveError('The hive changed while you were moving. Nothing was moved; try again.', 'stale');
   const planned = baseOf({ ...beads, [id]: { ...bead, parentId: dest } }, cell, doc);
+  const seen = { from: ancestry(beads, bead.parentId), to: ancestry(beads, dest) };
+  const preflight = (graph) => {
+    const current = requireMovable(graph.beads, cell.rootBeadId, id, dest);
+    if (ancestry(graph.beads, current.parentId) !== seen.from || ancestry(graph.beads, dest) !== seen.to) throw new HiveError('The clusters changed while you were moving. Nothing was moved; try again.', 'stale');
+  };
   const from = beads[bead.parentId];
   const actor = { sessionId: null, role: 'human', cell, cells: [{ cell, role: 'human' }] };
   let out;
   try {
-    out = await updateBead(rt, actor, { bead_id: id, parent_id: dest, expected_updated_at: expectedUpdatedAt }, { preflight: (graph) => requireMovable(graph.beads, cell.rootBeadId, id, dest) });
+    out = await updateBead(rt, actor, { bead_id: id, parent_id: dest, expected_updated_at: expectedUpdatedAt }, { preflight });
   } catch (err) {
     if (err?.code === 'conflict') throw new HiveError('That cell changed while you were moving it. Nothing was moved; try again.', 'stale');
     throw err;

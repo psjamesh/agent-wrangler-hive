@@ -234,3 +234,15 @@ test('a cell edited during the move is refused without agent instructions', asyn
   assert.match(reply.error, /changed while you were moving it/);
   assert.doesNotMatch(reply.error, /hive_context/);
 });
+
+test('a cluster moved elsewhere during the move is refused before the cell moves', async () => {
+  for (const [dest, moved, under] of [['sub', 'sub', 'other'], ['other', 'ws', 'other']]) {
+    const f = serverFixture();
+    during(f, () => { f.live[moved].dependencies = [{ issue_id: moved, depends_on_id: under, type: 'parent-child' }]; f.bump(moved); });
+    const reply = await f.send({ parentId: dest, positions: {} });
+    assert.equal(reply.ok, false, `${moved} under ${under}`);
+    assert.match(reply.error, /clusters changed while you were moving/);
+    assert.equal(f.live.a.dependencies[0].depends_on_id, 'ws');
+    assert.equal(f.delivered.length, 0);
+  }
+});
