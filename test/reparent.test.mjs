@@ -1,0 +1,184 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { layoutCell } from '../public/cell-layout.js';
+import { planReparent, reparentTarget, createDragPlanner, HELD } from '../public/cell-move.js';
+import { key, neighbour } from '../public/hex-layout.js';
+
+const p = (q, r) => ({ q, r });
+
+function hive(spec, saved) {
+  const beads = { root: { id: 'root', kind: 'goal', status: 'open' } };
+  const kids = new Map();
+  for (const [id, parentId, kind = 'work', extra = {}] of spec) {
+    const b = { id, parentId, kind, status: 'open', title: id.toUpperCase(), ...extra };
+    beads[id] = b;
+    if (!kids.has(parentId)) kids.set(parentId, []);
+    kids.get(parentId).push(b);
+  }
+  const layout = layoutCell({ kids, rootId: 'root', saved });
+  return { beads, kids, saved, layout, args: (id, target, extra = {}) => ({ layout, kids, beads, rootId: 'root', saved, id, target, ...extra }) };
+}
+
+const twoClusters = (extra = {}) => hive([
+  ['a', 'root', 'workstream'], ['x', 'a', 'work', extra.x], ['y', 'a'],
+  ['n', 'a', 'workstream'], ['z', 'n'],
+  ['b', 'root', 'workstream', extra.b], ['w', 'b'],
+], { a: p(0, 0), x: p(1, 0), y: p(2, 0), n: p(0, 1), z: p(1, 1), b: p(6, 0), w: p(7, 0) });
+
+const adjacent = (h, spot, region) => h.layout.order.some((o) => h.layout.parentHead[o] === region && [0, 1, 2, 3, 4, 5].some((d) => key(neighbour(h.layout.positions[o], d)) === key(spot)));
+
+test('dropping a cell on a sub-cluster in the same cluster moves it there without confirmation', () => {
+  const h = twoClusters();
+  const plan = planReparent(h.args('y', p(1, 1)));
+  assert.equal(plan.ok, true, plan.reason);
+  assert.equal(plan.destId, 'n');
+  assert.equal(plan.cross, false);
+  assert.equal(plan.topId, 'a');
+  const spot = plan.moves.y;
+  assert.ok(adjacent(h, spot, 'n'), 'lands beside the destination');
+  assert.ok(!h.layout.order.some((o) => o !== 'y' && key(h.layout.positions[o]) === key(spot)), 'lands on a free hex');
+  const after = new Map([...h.kids].map(([k, v]) => [k, v.filter((c) => c.id !== 'y')]));
+  after.get('n').push({ ...h.beads.y, parentId: 'n' });
+  const next = layoutCell({ kids: after, rootId: 'root', saved: { ...h.saved, ...plan.positions } });
+  for (const o of h.layout.order) if (o !== 'y') assert.deepEqual(next.positions[o], h.layout.positions[o], `${o} stays put`);
+  assert.deepEqual(next.positions.y, spot);
+  assert.equal(next.parentHead.y, 'n');
+});
+
+test('dropping on a sub-cluster heading or back on the parent cluster both reparent', () => {
+  const h = twoClusters();
+  assert.equal(planReparent(h.args('y', p(0, 1))).destId, 'n');
+  assert.equal(planReparent(h.args('z', p(2, 0))).destId, 'a');
+});
+
+test('dropping on another top-level cluster needs confirmation and names it', () => {
+  const h = twoClusters();
+  const plan = planReparent(h.args('y', p(7, 0)));
+  assert.equal(plan.ok, true, plan.reason);
+  assert.equal(plan.cross, true);
+  assert.equal(plan.destId, 'b');
+  assert.equal(plan.topId, 'b');
+  assert.ok(adjacent(h, plan.moves.y, 'b'));
+  assert.equal(planReparent(h.args('z', p(6, 0))).cross, true);
+});
+
+test('a drop on a free hex or on a cell of its own cluster is an ordinary rearrangement', () => {
+  const h = twoClusters();
+  assert.equal(reparentTarget({ layout: h.layout, beads: h.beads, id: 'y', target: p(3, 0) }), null);
+  assert.equal(reparentTarget({ layout: h.layout, beads: h.beads, id: 'y', target: p(1, 0) }), null);
+  assert.equal(reparentTarget({ layout: h.layout, beads: h.beads, id: 'y', target: p(0, 0) }), null);
+});
+
+test('cluster headings keep the group drag', () => {
+  const h = twoClusters();
+  assert.equal(planReparent(h.args('n', p(7, 0))), null);
+  const planner = createDragPlanner({ ...h.args('n'), aspect: undefined }, { budgetMs: Infinity });
+  assert.equal(typeof planner(p(5, 5)).ok, 'boolean');
+});
+
+test('a held cell, a closed cluster and a cell leaving a split behind are refused', () => {
+  const held = twoClusters({ x: { assignee: 'aw:worker' } });
+  assert.deepEqual([planReparent(held.args('x', p(7, 0))).ok, planReparent(held.args('x', p(7, 0))).reason], [false, HELD]);
+  const closed = twoClusters({ b: { status: 'closed' } });
+  assert.match(planReparent(closed.args('y', p(7, 0))).reason, /closed/);
+  const line = twoClusters();
+  assert.match(planReparent(line.args('x', p(7, 0))).reason, /split its cluster/);
+});
+
+test('a cell a child cluster hangs on stays put with a reason', () => {
+  const h = hive([['a', 'root', 'workstream'], ['x', 'a'], ['n', 'a', 'workstream'], ['z', 'n'], ['b', 'root', 'workstream'], ['w', 'b']],
+    { a: p(0, 0), x: p(1, 0), n: p(2, 0), z: p(3, 0), b: p(6, 0), w: p(7, 0) });
+  assert.match(planReparent(h.args('x', p(7, 0))).reason, /detach a child cluster/);
+});
+
+test('the preview finds the same landing without planning the save', () => {
+  const h = twoClusters();
+  const quick = planReparent(h.args('y', p(7, 0), { full: false }));
+  const full = planReparent(h.args('y', p(7, 0)));
+  assert.deepEqual(quick.moves, full.moves);
+  assert.equal(quick.positions, undefined);
+});
+
+import { pickupFixture } from './helpers/pickup.mjs';
+import { configHandlers } from '../server/handlers.js';
+import { layoutBase } from '../public/layout-base.js';
+
+function serverFixture() {
+  const f = pickupFixture();
+  const raw = (id, parent, kind) => ({ ...structuredClone(f.live.a), id, title: id.toUpperCase(), metadata: { hive_kind: kind }, ...(kind === 'workstream' ? { issue_type: 'epic' } : {}), dependencies: [{ issue_id: id, depends_on_id: parent, type: 'parent-child' }] });
+  f.live.other = raw('other', 'root', 'workstream');
+  f.live.sub = raw('sub', 'ws', 'workstream');
+  f.live.o1 = raw('o1', 'other', 'work');
+  const update = f.rt.beads.update;
+  f.writes = [];
+  f.rt.beads.update = async (id, patch, who, check) => {
+    f.writes.push({ id, patch, who });
+    const out = await update(id, patch, who, check);
+    if (patch.parentId) f.live[id].dependencies = [{ issue_id: id, depends_on_id: patch.parentId, type: 'parent-child' }];
+    return out;
+  };
+  f.rt.snapshots.graph = f.graph();
+  f.doc().beadLayout = { cell: {} };
+  f.doc().arrangeAspect = {};
+  f.doc().archived = {};
+  f.base = () => layoutBase({ beads: f.rt.snapshots.graph.beads, rootId: 'root', saved: f.doc().beadLayout.cell, aspect: null, hidden: [] });
+  f.send = async (values) => {
+    let reply;
+    await configHandlers.find((h) => h.type === 'hive-bead-reparent').handler({ cellId: 'cell', beadId: 'a', expectedUpdatedAt: f.live.a.updated_at, base: f.base(), ...values }, f.host, (r) => { reply = r; });
+    return reply;
+  };
+  return f;
+}
+
+test('the human moves a cell into another cluster through the recorded update and the queen is told', async () => {
+  const f = serverFixture();
+  const reply = await f.send({ parentId: 'other', positions: { a: { q: 4, r: 0 } } });
+  assert.equal(reply.ok, true, reply.error);
+  assert.equal(f.rt.snapshots.graph.beads.a.parentId, 'other');
+  assert.deepEqual(f.doc().beadLayout.cell.a, { q: 4, r: 0 });
+  const ops = Object.values(f.doc().operations).filter((o) => o.kind === 'update-bead');
+  assert.deepEqual(ops.map((o) => [o.actor, o.state, o.intent.fields]), [['aw:human', 'applied', ['parentId']]]);
+  assert.equal(f.writes[0].who, 'aw:human');
+  assert.equal(f.delivered.length, 1);
+  assert.equal(f.delivered[0].id, 'queen');
+  assert.match(f.delivered[0].message, /^\[Hive\] The human moved a "a" on the map from ws "ws" to other "OTHER", in another cluster\. It now uses that cluster's worker profile\./);
+});
+
+test('a move into a sub-cluster of the same cluster is not called a cluster change', async () => {
+  const f = serverFixture();
+  const reply = await f.send({ parentId: 'sub', positions: {} });
+  assert.equal(reply.ok, true, reply.error);
+  assert.equal(f.rt.snapshots.graph.beads.a.parentId, 'sub');
+  assert.doesNotMatch(f.delivered[0].message, /another cluster/);
+});
+
+test('a held, stale, closed-destination or non-cluster move is refused and nothing changes', async () => {
+  for (const [setup, values, pattern] of [
+    [(f) => { f.live.a.assignee = 'aw:worker'; }, {}, /worker is holding/],
+    [() => {}, { expectedUpdatedAt: 'v0' }, /changed since/],
+    [() => {}, { base: 'old' }, /hive changed/],
+    [(f) => { f.live.other.status = 'closed'; }, {}, /closed/],
+    [() => {}, { parentId: 'o1' }, /only into a cluster/],
+    [() => {}, { beadId: 'sub', parentId: 'other' }, /Only single cells/],
+    [(f) => { f.doc().cells.cell.enabled = false; }, {}, /off/],
+  ]) {
+    const f = serverFixture();
+    setup(f);
+    f.rt.snapshots.graph = f.graph();
+    const reply = await f.send({ parentId: 'other', positions: {}, ...values });
+    assert.equal(reply.ok, false, String(pattern));
+    assert.match(reply.error, pattern);
+    assert.equal(f.rt.snapshots.graph.beads.a.parentId, 'ws');
+    assert.equal(f.delivered.length, 0);
+  }
+});
+
+test('a cell placed where it no longer fits is moved anyway and placed automatically', async () => {
+  const f = serverFixture();
+  f.doc().beadLayout.cell = { b: { q: 4, r: 0 } };
+  const reply = await f.send({ parentId: 'other', positions: { a: { q: 4, r: 0 } } });
+  assert.equal(reply.ok, true, reply.error);
+  assert.match(reply.warning, /placed it beside its new cluster/);
+  assert.equal(f.rt.snapshots.graph.beads.a.parentId, 'other');
+  assert.equal(f.doc().beadLayout.cell.a, undefined);
+});

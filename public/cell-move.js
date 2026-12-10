@@ -557,3 +557,70 @@ export function planHide({ layout, kids, saved = {}, hidden }) {
   const stack = layout.order.filter((id) => hidden.has(id) && claimed.has(key(positions[id] || saved[id])));
   return { ok: true, same: !Object.keys(positions).length, positions, stack, detachedPinned: layout.detachedPinned };
 }
+
+export const HELD = 'A worker is holding this cell, so it can\'t move to another cluster until its claim is released.';
+const LEAVE_SPLIT = 'Moving this cell out would split its cluster into separate pieces. Move it from the edge of its cluster.';
+const LEAVE_DETACH = 'Moving this cell out would detach a child cluster. Move it from where no child cluster depends on it.';
+
+function topCluster(layout, head) {
+  while (head && layout.regionParents?.[head]) head = layout.regionParents[head];
+  return head;
+}
+
+// Dropping a cell on a tile of another region moves it into that region's
+// cluster. Null when the drop is an ordinary rearrangement.
+export function reparentTarget({ layout, beads, id, target, hidden = new Set() }) {
+  if (layout.groupHeads.includes(id) || !layout.positions[id] || hidden.has(id)) return null;
+  const occupant = layout.order.find((o) => o !== id && !hidden.has(o) && key(layout.positions[o]) === key(target));
+  if (!occupant) return null;
+  const from = layout.parentHead[id] || null;
+  const to = layout.parentHead[occupant] || null;
+  if (to === from) return null;
+  const refuse = (reason) => fail(reason, { [id]: target });
+  if (!to || beads[to]?.kind !== 'workstream') return refuse('Cells move only into a cluster. Drop it on a cell or heading of that cluster.');
+  if (beads[to].status === 'closed') return refuse('That cluster is closed. Reopen it before moving work into it.');
+  if (beads[id]?.assignee) return refuse(HELD);
+  return { ok: true, beadId: id, destId: to, sourceId: from, topId: topCluster(layout, to), cross: topCluster(layout, from) !== topCluster(layout, to) };
+}
+
+// Pure. Where a cell dropped on another cluster lands: the free hex beside
+// that cluster nearest the drop, with every other cell kept where it is.
+// Without `full` only the landing is found, for the drag preview.
+export function planReparent({ layout, kids, beads, rootId, saved = {}, aspect, id, target, hidden = new Set(), yieldIds = new Set(), full = true }) {
+  const dest = reparentTarget({ layout, beads, id, target, hidden });
+  if (!dest?.ok) return dest;
+  const vis = visible(layout, hidden);
+  const at = (o) => vis.positions[o];
+  if (dest.sourceId) {
+    const source = vis.order.filter((o) => vis.parentHead[o] === dest.sourceId);
+    if (pieces(source.filter((o) => o !== id).map(at)) > pieces(source.map(at))) return fail(LEAVE_SPLIT, { [id]: target });
+  }
+  if (!preservesAttachments(layout, kids, layout.positions, new Set([...hidden, id]), null, hidden)) return fail(LEAVE_DETACH, { [id]: target });
+  const taken = new Set(vis.order.filter((o) => o !== id).map((o) => key(at(o))));
+  const seen = new Set();
+  const spots = [];
+  for (const o of vis.order) {
+    if (vis.parentHead[o] !== dest.destId) continue;
+    for (let d = 0; d < 6; d += 1) {
+      const nb = neighbour(at(o), d);
+      if (seen.has(key(nb)) || taken.has(key(nb)) || !valid(nb)) continue;
+      seen.add(key(nb));
+      spots.push(nb);
+    }
+  }
+  spots.sort((a, b) => dist2(a, target) - dist2(b, target) || a.r - b.r || a.q - b.q);
+  if (!spots.length) return fail('That cluster is walled in by other work, so there\'s no free hex beside it. Move some work away first.', { [id]: target });
+  if (!full) return { ...dest, target, moves: { [id]: spots[0] } };
+  const moved = { ...beads[id], parentId: dest.destId };
+  const next = new Map([...kids].map(([parent, list]) => [parent, list.filter((c) => c.id !== id)]));
+  next.set(dest.destId, [...(next.get(dest.destId) || []), moved]);
+  for (const spot of spots.slice(0, 8)) {
+    const moves = { [id]: spot };
+    const pinned = pinBatch({ layout, kids: next, rootId, saved, aspect, moves, yieldIds, hidden });
+    if (!pinned) continue;
+    const after = layoutCell({ kids: next, rootId, saved: { ...saved, ...pinned.batch }, aspect, yieldIds, hidden, detachedPinned: layout.detachedPinned, snapshotComplete: layout.snapshotComplete, fallback: layout.fallback });
+    if (after.detachedHeads.some((h) => !layout.detachedHeads?.includes(h))) return fail(LEAVE_DETACH, { [id]: target });
+    return { ...dest, target, moves, positions: pinned.batch, stack: pinned.stack };
+  }
+  return fail('Hive could not keep the other cells where they are, so nothing was moved. Arrange repacks the hive.', { [id]: target });
+}
