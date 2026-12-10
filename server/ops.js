@@ -1068,7 +1068,7 @@ function requireClusteredNodes(rt, cell, nodes, refs, steward, beads = rt.snapsh
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
 
-export async function updateBead(rt, actor, input) {
+export async function updateBead(rt, actor, input, { preflight } = {}) {
   actor = await waitForWritable(rt, actor);
   const id = beadIdArg(input.bead_id, 'bead_id');
   const { bead, cell } = requireBeadAccess(rt, actor, id);
@@ -1170,6 +1170,7 @@ export async function updateBead(rt, actor, input) {
         const current = graph.beads[id];
         if (!current) throw new HiveError(`Cell ${id} no longer exists.`, 'conflict');
         pickupBefore = current;
+        preflight?.(graph, current);
         if (expectedUpdatedAt && current.updatedAt !== expectedUpdatedAt) throw new HiveError(`Cell ${id} changed since ${expectedUpdatedAt} (now ${current.updatedAt}); nothing was applied. Re-read it with hive_context and resend against the current version.`, 'conflict');
         if (validatesWait) requireStructuredWait(graph, { ...current, ...patch });
         if (reshaped) requireClusteredMove(rt, targetCell, graph.beads, id, { ...current, ...patch }, { steward: stewardIn(rt, actor, targetCell.id), moved: patch.parentId !== undefined });

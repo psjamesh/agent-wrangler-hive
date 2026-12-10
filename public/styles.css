@@ -1765,6 +1765,7 @@ dialog.hive-confirm:not([open]) { display: none; }
   backdrop-filter: blur(2px);
 }
 .hive-confirm textarea { min-height: 90px; width: 100%; box-sizing: border-box; }
+.hive-confirm .hive-check { align-self: flex-start; font-size: 12.5px; }
 .hive-request-options { display: grid; gap: 8px; margin: 14px 0; }
 .hive-request-option { display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 12px; text-align: left; color: var(--fg); background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; cursor: pointer; font: inherit; }
 .hive-request-option:hover:not(:disabled) { border-color: var(--hive-honey); background: var(--hive-wax); }

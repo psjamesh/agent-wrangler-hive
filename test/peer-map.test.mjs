@@ -42,7 +42,7 @@ function mapFixture({contact=false,enclosed=false,hiveHidingStart=true,related=n
   const cell = { id: 'cell', rootBeadId: 'root', beadLayout: saved, enabled: true };
   const form = { cellId: 'cell', headId: contact?'parent':'child', at: { x: 0, y: 0 } };
   if (cached) for (const k of Object.keys(form)) delete form[k];
-  const sent = [], callbacks=[], located=[];
+  const sent = [], callbacks=[], located=[], asked=[];
   let detached = new Set(), hiveHiding = hiveHidingStart;
   const ctx = {
     hive: { beads, cells: { cell }, edges: [] }, busy: () => false, notice: () => {},
@@ -70,7 +70,7 @@ function mapFixture({contact=false,enclosed=false,hiveHidingStart=true,related=n
     },
     bindMapSearch() {}, searchReveals: () => false,
     ctx, cell, related, BEAD_SIZE: 60, layoutCell, groupOutlines, workstreamClasses,
-    archiveHidden, activeKids, membersOf, subtreeMembers, previewMove, planMove, planReveal, createDragPlanner, planHide, planHiveReveal,
+    archiveHidden, activeKids, membersOf, subtreeMembers, previewMove, planMove, planReveal, createDragPlanner, planHide, planHiveReveal, planReparent: movePlanners.planReparent,
     layoutBase, stackable, hiddenWork, toPixel, pixelBounds, key, normalAspect,
     beadTile: (ctx, bead, tile) => ({ id: bead.id, ...tile }), relationsFor, describeRelations,
     h: (...args) => Object.assign(args, { querySelector: () => element }), renderHexMap: (o) => {
@@ -87,13 +87,14 @@ function mapFixture({contact=false,enclosed=false,hiveHidingStart=true,related=n
     canRenameBead: () => false, startBeadRename() {},
     closedButton: () => null, workstreamMenu: (o) => { menu = o; return []; }, groupClosed: () => false,
     focusTile(id) { located.push(id); }, revealWarning: () => 'Move this region?',
+    confirmHive: async (message, opts) => { asked.push({ message, opts }); return asked.answer ?? true; },
     document: { querySelector: () => null },
   };
   const renderCode = source.slice(source.indexOf('export function renderHive('), source.indexOf('\nexport function disposeHiveView')).replace('export ', '');
   const call = cached ? 'renderHive(ctx);' : 'cellMap(ctx, cell, related);';
   vm.runInNewContext(`${code}\n${renderCode}\n${call}`, sandbox);
   const hiveToggle = () => options.viewControls.flat(Infinity).find((item) => item?.['data-focus-key'] === 'hide-done:cell');
-  return { element, hiveToggle, saved, beads, cell, ctx, located, tileNodes: () => tileNodes, mapRenders: () => mapRenders, detached: () => detached, options: () => options, menu: () => menu, form, sent, callbacks, render: () => vm.runInNewContext(call, sandbox) };
+  return { element, hiveToggle, saved, beads, cell, ctx, located, tileNodes: () => tileNodes, mapRenders: () => mapRenders, detached: () => detached, options: () => options, menu: () => menu, form, sent, callbacks, asked, render: () => vm.runInNewContext(call, sandbox) };
 }
 
 test('map relations ignore hidden done prerequisites and dependents and restore them on Show done', () => {
@@ -176,6 +177,62 @@ test('hive hiding a contact saves the smallest child translation before toggling
   assert.equal(f.ctx.ui.hideDoneForHive('cell'),true);
 });
 
+
+test('dropping a cell on another cluster sends one reparent, confirming only across clusters', async () => {
+  const f = mapFixture({ contact: true });
+  Object.assign(f.beads, { other: { id: 'other', parentId: 'root', kind: 'workstream', status: 'open', title: 'Other' }, o1: { id: 'o1', parentId: 'other', kind: 'work', status: 'open', title: 'O1' }, c1: { id: 'c1', parentId: 'parent', kind: 'work', status: 'open', title: 'C1', updatedAt: 'v1' } });
+  Object.assign(f.saved, { other: { q: 10, r: 0 }, o1: { q: 11, r: 0 }, c1: { q: -1, r: 0 } });
+  f.render();
+  const at = (id) => f.options().items.find((i) => i.id === id).local;
+  f.options().onDrop('c1', at('b'));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(f.asked.length, 0, 'a move inside the same cluster needs no confirmation');
+  assert.equal(f.sent.length, 1);
+  assert.equal(f.sent[0].type, 'hive-bead-reparent');
+  assert.equal(f.sent[0].parentId, 'child');
+  assert.equal(f.sent[0].expectedUpdatedAt, 'v1');
+  f.asked.answer = false;
+  f.options().onDrop('c1', at('o1'));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(f.asked.length, 1);
+  assert.equal(f.asked[0].message, 'Move “C1” to the Other cluster? It takes that cluster’s colour. That cluster has no worker profile.');
+  assert.equal(typeof f.asked[0].opts.skipToday, 'string');
+  assert.equal(f.sent.length, 1, 'cancelling sends nothing');
+  f.asked.answer = true;
+  f.options().onDrop('c1', at('o1'));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(f.sent.length, 2);
+  assert.equal(f.sent[1].parentId, 'other');
+  assert.equal(f.options().movePreview('c1', at('o1')).ok, true);
+  f.beads.c1.assignee = 'aw:worker';
+  f.beads.other.hasWorkerProfile = true;
+  f.render();
+  assert.equal(f.options().movePreview('c1', at('o1')).ok, true);
+  f.options().onDrop('c1', at('o1'));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(f.asked.at(-1).message, 'Move “C1” to the Other cluster? It takes that cluster’s colour. Workers launched on it from now on use that cluster’s worker profile. The worker holding it carries on and is told about the move.');
+  f.beads.c1.hasWorkerProfile = true;
+  f.render();
+  f.options().onDrop('c1', at('o1'));
+  await new Promise((r) => setImmediate(r));
+  assert.match(f.asked.at(-1).message, /colour\. It keeps its own worker profile\. The worker/);
+});
+
+test('a reparent drop sends the cell’s current revision and profile even when the map is reused', async () => {
+  const f = mapFixture({ contact: true, cached: true });
+  Object.assign(f.beads, { other: { id: 'other', parentId: 'root', kind: 'workstream', status: 'open', title: 'Other' }, o1: { id: 'o1', parentId: 'other', kind: 'work', status: 'open', title: 'O1' }, c1: { id: 'c1', parentId: 'parent', kind: 'work', status: 'open', title: 'C1', updatedAt: 'v1' } });
+  Object.assign(f.saved, { other: { q: 10, r: 0 }, o1: { q: 11, r: 0 }, c1: { q: -1, r: 0 } });
+  f.render();
+  const renders = f.mapRenders();
+  f.ctx.hive = { ...f.ctx.hive, beads: { ...f.ctx.hive.beads, c1: { ...f.beads.c1, updatedAt: 'v2' }, other: { ...f.beads.other, hasWorkerProfile: true } } };
+  f.render();
+  assert.equal(f.mapRenders(), renders, 'the map is reused');
+  const at = (id) => f.options().items.find((i) => i.id === id).local;
+  f.options().onDrop('c1', at('o1'));
+  await new Promise((r) => setImmediate(r));
+  assert.match(f.asked.at(-1).message, /use that cluster’s worker profile/);
+  assert.equal(f.sent.at(-1).expectedUpdatedAt, 'v2');
+});
 
 test('map rerenders retain a no-fit detached child after unrelated space is freed', () => {
   const f = mapFixture({ enclosed: true });

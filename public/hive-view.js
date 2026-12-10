@@ -13,7 +13,7 @@ import { renderHexMap } from './hex-grid.js';
 import { toPixel, pixelBounds, key } from './hex-layout.js';
 import { layoutCell, groupOutlines, workstreamClasses } from './cell-layout.js';
 import { normalAspect } from './hex-layout.js';
-import { previewMove, planMove, planReveal, membersOf, createDragPlanner, planHide, planHiveReveal } from './cell-move.js';
+import { previewMove, planMove, planReveal, membersOf, createDragPlanner, planHide, planHiveReveal, planReparent } from './cell-move.js';
 import { layoutBase, stackable } from './layout-base.js';
 import { archiveHidden, activeKids } from './archive-layout.js';
 import { groupClosed, archiveReply, closedButton } from './workstream-view.js';
@@ -388,9 +388,10 @@ function cellMap(ctx, cell, related = null, previous = null) {
     draggedId = id;
     dragPlanner = createDragPlanner({ layout, kids, rootId: cell.rootBeadId, saved, aspect: cell.arrangeAspect, id, hidden, yieldIds: closed }, { previewOnly: true });
   };
+  const reparentPlan = (id, target, full = true) => readOnly || !writable ? null : planReparent({ layout, kids, beads: hive.beads, rootId: cell.rootBeadId, saved, aspect: cell.arrangeAspect, id, target, hidden, yieldIds: closed, full });
   const dragPreview = (id, target) => {
     if (draggedId !== id) startDrag(id);
-    return dragPlanner(target);
+    return reparentPlan(id, target, false) || dragPlanner(target);
   };
   const drawn = { ...layout, positions: Object.fromEntries(Object.entries(layout.positions).filter(([id]) => !hidden.has(id))) };
   const positions = Object.values(drawn.positions);
@@ -430,6 +431,37 @@ function cellMap(ctx, cell, related = null, previous = null) {
     redraw: () => { if (!ui.form('wsMenu')) ui.setForm('wsMenu', null); },
   };
   const readOnly = Boolean(cell.retired);
+  const writable = cell.enabled && !cell.snapshot;
+  const homeTile = (id) => {
+    const it = items.find((i) => i.id === id);
+    const g = it && map.el.querySelector?.(`[data-tile-id="${CSS.escape(id)}"]`);
+    g?.setAttribute('transform', `translate(${it.x.toFixed(1)} ${it.y.toFixed(1)})`);
+  };
+  const liveBeads = () => ctx.current?.hive?.beads || hive.beads;
+  const profileNote = (beads, plan) => {
+    if (beads[plan.beadId]?.hasWorkerProfile) return 'It keeps its own worker profile.';
+    for (let at = beads[plan.destId]; at; at = beads[at.parentId]) if (at.kind === 'workstream' && at.hasWorkerProfile) return 'Workers launched on it from now on use that cluster’s worker profile.';
+    return 'That cluster has no worker profile.';
+  };
+  const reparent = async (id, plan) => {
+    homeTile(id);
+    if (!plan.ok) { ctx.notice(plan.reason); return; }
+    const beads = liveBeads();
+    const bead = beads[plan.beadId];
+    const dest = beads[plan.destId];
+    const top = beads[plan.topId] || dest;
+    const into = plan.destId === plan.topId ? '' : `, into ${dest.title || plan.destId}`;
+    if (plan.cross && !await confirmHive(`Move “${bead.title || plan.beadId}” to the ${top.title || plan.topId} cluster${into}? It takes that cluster’s colour. ${profileNote(beads, plan)}${bead.assignee ? ' The worker holding it carries on and is told about the move.' : ''}`, { title: 'Move to another cluster', accept: 'Move', skipToday: 'hive:skip-cross-cluster-move' })) return;
+    ui.sendPlacement(
+      { type: 'hive-bead-reparent', cellId: cell.id, beadId: plan.beadId, parentId: plan.destId, expectedUpdatedAt: liveBeads()[plan.beadId]?.updatedAt ?? bead.updatedAt, positions: plan.positions, base, ...(plan.stack?.length ? { stack: plan.stack } : {}) },
+      { kind: 'beads', cellId: cell.id, positions: plan.positions },
+      { onReply: (reply) => {
+        if (!reply.ok) return;
+        if (reply.warning) ctx.notice(reply.warning, { severity: 'info' });
+        if (['failed', 'uncertain'].includes(reply.delivery?.state)) ctx.notice('Moved. Telling the queen needs attention.', { severity: 'error' });
+      } },
+    );
+  };
   const save = (plan, onSaved) => readOnly ? ctx.notice('This hive is retired. Reopen it to rearrange its work.') : ui.sendPlacement(
     { type: 'hive-bead-move', cellId: cell.id, positions: plan.positions, base, ...(plan.stack?.length ? { stack: plan.stack } : {}) },
     { kind: 'beads', cellId: cell.id, positions: plan.positions },
@@ -471,7 +503,6 @@ function cellMap(ctx, cell, related = null, previous = null) {
     else save(plan, () => setHiveHiding(false, plan));
     document.querySelector(`[data-focus-key="hide-done:${cell.id}"]`)?.focus();
   };
-  const writable = cell.enabled && !cell.snapshot;
   const menuOpen = menuHead && hive.beads[menuHead]?.status !== 'closed';
   const menuClosed = menuHead && !menuOpen && hive.beads[menuHead]?.parentId === cell.rootBeadId && groupClosed(hive, menuHead);
   const canRequestClose = writable && !readOnly && menuOpen;
@@ -571,6 +602,8 @@ function cellMap(ctx, cell, related = null, previous = null) {
     movePreview: dragPreview,
     onDrop: (id, target) => {
       if (readOnly) return;
+      const moving = reparentPlan(id, target);
+      if (moving) { reparent(id, moving); return; }
       if (draggedId !== id) startDrag(id);
       const plan = dragPlanner.drop(target);
       if (!plan.ok) { ctx.notice(plan.reason); return; }
@@ -582,6 +615,8 @@ function cellMap(ctx, cell, related = null, previous = null) {
     onContextMenu: openMenu,
     onMove: (id, pos) => {
       if (readOnly) return;
+      const moving = reparentPlan(id, pos);
+      if (moving) { reparent(id, moving); return; }
       const check = preview(id, pos);
       if (!check.ok) {
         ctx.notice(check.reason);
@@ -706,10 +741,11 @@ export function renderHive(ctx) {
     let cached = hiveViews.get(ui);
     if (!cached || cached.cellId !== cell.id) {
       disposeMap(cached?.map);
-      cached = { cellId: cell.id, beadReference: {} };
+      cached = { cellId: cell.id, beadReference: {}, current: {} };
       hiveViews.set(ui, cached);
     }
-    const cellCtx = { ...ctx, beadReference: cached.beadReference };
+    cached.current.hive = hive;
+    const cellCtx = { ...ctx, beadReference: cached.beadReference, current: cached.current };
     const panels = cellPanels(cellCtx, cell);
     if (!cached.top) cached.top = h('div', { class: 'hive-cellview', onkeydown: panels.onKeyDown });
     const root = cell.rootBeadId ? hive.beads[cell.rootBeadId] : null;

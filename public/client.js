@@ -708,12 +708,13 @@ export function send(frame, { onReply, quiet = false } = {}) {
 // versions of the epoch it was planned in. A refused, unanswered or
 // other-epoch save is dropped at once and the map shows the saved layout.
 // `onSaved` runs once the server has saved it.
-function sendPlacement(frame, placement, { onSaved = null } = {}) {
+function sendPlacement(frame, placement, { onSaved = null, onReply = null } = {}) {
   const entry = { ...placement, epoch: state.graph?.hive?.metaEpoch, until: null };
   state.placements = [...state.placements, entry];
   const drop = () => { state.placements = state.placements.filter((p) => p !== entry); };
   return send(frame, {
     onReply: (reply) => {
+      onReply?.(reply);
       if (reply.ok && typeof entry.epoch === 'string' && reply.metaEpoch === entry.epoch && Number.isInteger(reply.metaVersion)) {
         entry.until = reply.metaVersion;
         settlePlacements();
