@@ -195,7 +195,8 @@ test('dropping a cell on another cluster sends one reparent, confirming only acr
   f.options().onDrop('c1', at('o1'));
   await new Promise((r) => setImmediate(r));
   assert.equal(f.asked.length, 1);
-  assert.match(f.asked[0].message, /^Move “C1” to the Other cluster\? It takes that cluster’s colour, and its next worker uses that cluster’s worker profile\.$/);
+  assert.equal(f.asked[0].message, 'Move “C1” to the Other cluster? It takes that cluster’s colour. That cluster has no worker profile.');
+  assert.equal(typeof f.asked[0].opts.skipToday, 'string');
   assert.equal(f.sent.length, 1, 'cancelling sends nothing');
   f.asked.answer = true;
   f.options().onDrop('c1', at('o1'));
@@ -204,8 +205,17 @@ test('dropping a cell on another cluster sends one reparent, confirming only acr
   assert.equal(f.sent[1].parentId, 'other');
   assert.equal(f.options().movePreview('c1', at('o1')).ok, true);
   f.beads.c1.assignee = 'aw:worker';
+  f.beads.other.hasWorkerProfile = true;
   f.render();
-  assert.equal(f.options().movePreview('c1', at('o1')).ok, false);
+  assert.equal(f.options().movePreview('c1', at('o1')).ok, true);
+  f.options().onDrop('c1', at('o1'));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(f.asked.at(-1).message, 'Move “C1” to the Other cluster? It takes that cluster’s colour. Workers launched on it from now on use that cluster’s worker profile. The worker holding it carries on and is told about the move.');
+  f.beads.c1.hasWorkerProfile = true;
+  f.render();
+  f.options().onDrop('c1', at('o1'));
+  await new Promise((r) => setImmediate(r));
+  assert.match(f.asked.at(-1).message, /colour\. It keeps its own worker profile\. The worker/);
 });
 
 test('map rerenders retain a no-fit detached child after unrelated space is freed', () => {

@@ -1,10 +1,13 @@
 import { HiveError, beadIdArg, ensureWritable, refuseSnapshot, updateBead, moveBeads, CATCHING_UP } from './ops.js';
 import { descendantIds } from './bead-model.js';
 import { notifyQueen } from './reviews.js';
+import { safeDeliver } from './sessions.js';
+import { inheritedWorkerProfile } from './pickup.js';
+import { RESERVED_LAUNCH_STATES } from './admission.js';
 import { layoutBase } from '../public/layout-base.js';
 import { archiveHidden } from '../public/archive-layout.js';
 
-const HELD = 'A worker is holding this cell, so it can\'t move to another cluster until its claim is released.';
+const STARTING = 'A worker is about to start on this cell with its current cluster\'s worker profile. Move it once that worker has started, or take the cell off automatic pickup first.';
 
 function topCluster(beads, rootId, id) {
   let at = beads[id];
@@ -33,8 +36,31 @@ function requireMovable(beads, rootId, id, dest) {
   if (beads[dest].kind !== 'workstream') throw new HiveError('Cells move only into a cluster.', 'refused');
   if (beads[dest].status === 'closed') throw new HiveError('That cluster is closed. Reopen it before moving work into it.', 'refused');
   if (bead.kind === 'workstream' || Object.values(beads).some((b) => b.parentId === id)) throw new HiveError('Only single cells move between clusters. Drag a cluster by its heading to rearrange it.', 'refused');
-  if (bead.assignee) throw new HiveError(HELD, 'refused');
   return bead;
+}
+
+function profileOf(beads, bead) {
+  const { profile, template } = inheritedWorkerProfile({ beads }, bead);
+  return JSON.stringify([profile, template]);
+}
+
+function requireNotStarting(doc, beads, bead, dest) {
+  if (profileOf(beads, bead) === profileOf(beads, { ...bead, parentId: dest })) return;
+  const reserved = Object.values(doc.workerLaunches || {}).some((l) => l.beadId === bead.id && RESERVED_LAUNCH_STATES.has(l.state));
+  if (bead.pickup?.armed || reserved) throw new HiveError(STARTING, 'refused');
+}
+
+function profileWords(beads, bead) {
+  if (bead.pickup?.workerProfile) return 'It keeps its own worker profile.';
+  return inheritedWorkerProfile({ beads }, bead).profile ? 'Workers launched on it from now on use that cluster\'s worker profile.' : 'That cluster has no worker profile.';
+}
+
+function holders(doc, cell, bead) {
+  const ids = new Set();
+  if (bead.assignee?.startsWith('aw:')) ids.add(bead.assignee.slice(3));
+  for (const b of doc.bindings?.[cell.id] || []) if (b.active && b.beadId === bead.id && b.sessionId) ids.add(b.sessionId);
+  ids.delete(cell.queenSessionId);
+  return [...ids];
 }
 
 // The human dragged a cell onto another cluster on the map: reparent it as
@@ -54,12 +80,14 @@ export async function reparentBead(rt, host, { cellId, beadId, parentId, expecte
   const bead = requireMovable(beads, cell.rootBeadId, id, dest);
   if (bead.parentId === dest) return { beadId: id, parentId: dest, moved: false };
   const doc = rt.metadata.read();
+  requireNotStarting(doc, beads, bead, dest);
   if (typeof base !== 'string' || base !== baseOf(beads, cell, doc)) throw new HiveError('The hive changed while you were moving. Nothing was moved; try again.', 'stale');
   const planned = baseOf({ ...beads, [id]: { ...bead, parentId: dest } }, cell, doc);
   const seen = { from: ancestry(beads, bead.parentId), to: ancestry(beads, dest) };
   const preflight = (graph) => {
     const current = requireMovable(graph.beads, cell.rootBeadId, id, dest);
     if (ancestry(graph.beads, current.parentId) !== seen.from || ancestry(graph.beads, dest) !== seen.to) throw new HiveError('The clusters changed while you were moving. Nothing was moved; try again.', 'stale');
+    requireNotStarting(rt.metadata.read(), graph.beads, current, dest);
   };
   const from = beads[bead.parentId];
   const actor = { sessionId: null, role: 'human', cell, cells: [{ cell, role: 'human' }] };
@@ -85,7 +113,15 @@ export async function reparentBead(rt, host, { cellId, beadId, parentId, expecte
   const top = topCluster(graph, cell.rootBeadId, dest);
   const across = topCluster(beads, cell.rootBeadId, bead.parentId)?.id !== top?.id;
   const name = (b, fallback) => b ? `${b.id} "${b.title}"` : fallback;
-  const note = `[Hive] The human moved ${name(bead)} on the map from ${name(from, 'the hive goal')} to ${name(graph[dest] || beads[dest])}${across ? `, in another cluster${top && top.id !== dest ? ` (${name(top)})` : ''}. It now uses that cluster's worker profile` : ''}. No action needed unless this changes its plan.`;
+  const moved = graph[id] || { ...bead, parentId: dest };
+  const where = `${name(graph[dest] || beads[dest])}${top && top.id !== dest ? `, in the ${name(top)} cluster` : ''}`;
+  const told = holders(rt.metadata.read(), cell, moved);
+  const profile = profileOf(beads, bead) !== profileOf(graph, moved) ? ` ${profileWords(graph, moved)}` : '';
+  const note = `[Hive] The human moved ${name(bead)} on the map from ${name(from, 'the hive goal')} to ${name(graph[dest] || beads[dest])}${across ? `, in another cluster${top && top.id !== dest ? ` (${name(top)})` : ''}` : ''}.${profile}${told.length ? ` Its ${told.length === 1 ? 'session was' : `${told.length} sessions were`} told.` : ''} No action needed unless this changes its plan.`;
   try { result.delivery = await notifyQueen(rt, host, cell, actor, note); } catch (err) { result.delivery = { state: 'failed', error: err.message }; }
+  const mail = `[Hive] The human moved your cell ${name(bead)} on the map to ${where}. Keep going; nothing changes for this session.${profile}`;
+  for (const sessionId of told) {
+    try { await safeDeliver(host, sessionId, mail, rt); } catch (err) { rt.log?.(`hive: telling ${sessionId} that ${id} moved failed: ${err.message}`); }
+  }
   return result;
 }

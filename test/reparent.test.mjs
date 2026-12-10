@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { layoutCell } from '../public/cell-layout.js';
-import { planReparent, reparentTarget, createDragPlanner, HELD } from '../public/cell-move.js';
+import { planReparent, reparentTarget, createDragPlanner } from '../public/cell-move.js';
 import { key, neighbour } from '../public/hex-layout.js';
 
 const p = (q, r) => ({ q, r });
@@ -76,9 +76,11 @@ test('cluster headings keep the group drag', () => {
   assert.equal(typeof planner(p(5, 5)).ok, 'boolean');
 });
 
-test('a held cell, a closed cluster and a cell leaving a split behind are refused', () => {
+test('a held cell moves; a closed cluster and a cell leaving a split behind are refused', () => {
   const held = twoClusters({ x: { assignee: 'aw:worker' } });
-  assert.deepEqual([planReparent(held.args('x', p(7, 0))).ok, planReparent(held.args('x', p(7, 0))).reason], [false, HELD]);
+  assert.equal(planReparent(held.args('y', p(7, 0))).ok, true);
+  held.beads.y.assignee = 'aw:worker';
+  assert.equal(planReparent(held.args('y', p(7, 0))).destId, 'b');
   const closed = twoClusters({ b: { status: 'closed' } });
   assert.match(planReparent(closed.args('y', p(7, 0))).reason, /closed/);
   const line = twoClusters();
@@ -102,6 +104,7 @@ test('the preview finds the same landing without planning the save', () => {
 import { pickupFixture } from './helpers/pickup.mjs';
 import { configHandlers } from '../server/handlers.js';
 import { layoutBase } from '../public/layout-base.js';
+import { slimBead } from '../server/bead-detail.js';
 
 function serverFixture() {
   const f = pickupFixture();
@@ -143,7 +146,7 @@ test('the human moves a cell into another cluster through the recorded update an
   assert.equal(f.writes[0].who, 'aw:human');
   assert.equal(f.delivered.length, 1);
   assert.equal(f.delivered[0].id, 'queen');
-  assert.match(f.delivered[0].message, /^\[Hive\] The human moved a "a" on the map from ws "ws" to other "OTHER", in another cluster\. It now uses that cluster's worker profile\./);
+  assert.match(f.delivered[0].message, /^\[Hive\] The human moved a "a" on the map from ws "ws" to other "OTHER", in another cluster\. No action needed/);
 });
 
 test('a move into a sub-cluster of the same cluster is not called a cluster change', async () => {
@@ -154,9 +157,8 @@ test('a move into a sub-cluster of the same cluster is not called a cluster chan
   assert.doesNotMatch(f.delivered[0].message, /another cluster/);
 });
 
-test('a held, stale, closed-destination or non-cluster move is refused and nothing changes', async () => {
+test('a stale, closed-destination or non-cluster move is refused and nothing changes', async () => {
   for (const [setup, values, pattern] of [
-    [(f) => { f.live.a.assignee = 'aw:worker'; }, {}, /worker is holding/],
     [() => {}, { expectedUpdatedAt: 'v0' }, /changed while you were moving it/],
     [() => {}, { base: 'old' }, /hive changed/],
     [(f) => { f.live.other.status = 'closed'; }, {}, /closed/],
@@ -217,12 +219,58 @@ test('a destination closed or turned into ordinary work during the move is refus
   }
 });
 
-test('a claim that lands during the move is refused in words for the human', async () => {
+test('a held cell moves and its holder and bound sessions are told, naming the new cluster', async () => {
   const f = serverFixture();
-  during(f, () => { f.live.a.assignee = 'aw:worker'; f.bump('a'); });
+  f.live.a.assignee = 'aw:worker-1';
+  f.live.other.metadata.hive_pickup = { workerProfile: f.profile };
+  f.doc().bindings.cell = [{ sessionId: 'helper-1', beadId: 'a', role: 'helper', active: true }, { sessionId: 'old', beadId: 'a', role: 'review', active: false }, { sessionId: 'queen', beadId: 'a', role: 'worker', active: true }];
+  f.rt.snapshots.graph = f.graph();
+  const reply = await f.send({ parentId: 'other', positions: {} });
+  assert.equal(reply.ok, true, reply.error);
+  assert.equal(f.rt.snapshots.graph.beads.a.parentId, 'other');
+  assert.equal(f.rt.snapshots.graph.beads.a.assignee, 'aw:worker-1');
+  assert.deepEqual(f.delivered.map((d) => d.id), ['queen', 'worker-1', 'helper-1']);
+  assert.match(f.delivered[0].message, /in another cluster\. Workers launched on it from now on use that cluster's worker profile\. Its 2 sessions were told\./);
+  for (const d of f.delivered.slice(1)) assert.equal(d.message, '[Hive] The human moved your cell a "a" on the map to other "OTHER". Keep going; nothing changes for this session. Workers launched on it from now on use that cluster\'s worker profile.');
+});
+
+test('a move into a sub-cluster names its top-level cluster to the holder', async () => {
+  const f = serverFixture();
+  f.live.sub.dependencies = [{ issue_id: 'sub', depends_on_id: 'other', type: 'parent-child' }];
+  f.live.a.assignee = 'aw:worker-1';
+  f.rt.snapshots.graph = f.graph();
+  const reply = await f.send({ parentId: 'sub', positions: {} });
+  assert.equal(reply.ok, true, reply.error);
+  assert.match(f.delivered.find((d) => d.id === 'worker-1').message, /to sub "SUB", in the other "OTHER" cluster\. Keep going/);
+});
+
+test('a cell about to start a worker is refused only when its worker profile would change', async () => {
+  const armed = (f) => { f.live.a.metadata.hive_pickup = { armed: true, armToken: 'arm1' }; };
+  const reserved = (f) => { f.doc().workerLaunches.l1 = { id: 'l1', beadId: 'a', cellId: 'cell', state: 'reserved' }; };
+  for (const start of [armed, reserved]) {
+    const f = serverFixture();
+    start(f);
+    f.live.other.metadata.hive_pickup = { workerProfile: f.profile };
+    f.rt.snapshots.graph = f.graph();
+    const reply = await f.send({ parentId: 'other', positions: {} });
+    assert.equal(reply.ok, false);
+    assert.match(reply.error, /about to start on this cell/);
+    assert.equal(f.live.a.dependencies[0].depends_on_id, 'ws');
+    const same = serverFixture();
+    start(same);
+    same.rt.snapshots.graph = same.graph();
+    assert.equal((await same.send({ parentId: 'other', positions: {} })).ok, true);
+  }
+});
+
+test('a launch reserved during the move is refused at the write', async () => {
+  const f = serverFixture();
+  f.live.other.metadata.hive_pickup = { workerProfile: f.profile };
+  f.rt.snapshots.graph = f.graph();
+  during(f, () => f.rt.metadata.mutate((d) => { d.workerLaunches.l1 = { id: 'l1', beadId: 'a', cellId: 'cell', state: 'binding' }; }));
   const reply = await f.send({ parentId: 'other', positions: {} });
   assert.equal(reply.ok, false);
-  assert.match(reply.error, /worker is holding/);
+  assert.match(reply.error, /about to start on this cell/);
   assert.equal(f.live.a.dependencies[0].depends_on_id, 'ws');
 });
 
@@ -246,3 +294,13 @@ test('a cluster moved elsewhere during the move is refused before the cell moves
     assert.equal(f.delivered.length, 0);
   }
 });
+
+test('the map learns which clusters and cells carry their own worker profile', () => {
+  const f = serverFixture();
+  f.live.other.metadata.hive_pickup = { workerProfile: f.profile };
+  f.rt.snapshots.graph = f.graph();
+  assert.equal(slimBead(f.rt, f.rt.snapshots.graph, 'other').hasWorkerProfile, true);
+  assert.equal('hasWorkerProfile' in slimBead(f.rt, f.rt.snapshots.graph, 'ws'), false);
+  assert.equal('profile' in (slimBead(f.rt, f.rt.snapshots.graph, 'other').pickup || {}), false);
+});
+

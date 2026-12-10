@@ -558,7 +558,6 @@ export function planHide({ layout, kids, saved = {}, hidden }) {
   return { ok: true, same: !Object.keys(positions).length, positions, stack, detachedPinned: layout.detachedPinned };
 }
 
-export const HELD = 'A worker is holding this cell, so it can\'t move to another cluster until its claim is released.';
 const LEAVE_SPLIT = 'Moving this cell out would split its cluster into separate pieces. Move it from the edge of its cluster.';
 const LEAVE_DETACH = 'Moving this cell out would detach a child cluster. Move it from where no child cluster depends on it.';
 
@@ -579,7 +578,6 @@ export function reparentTarget({ layout, beads, id, target, hidden = new Set() }
   const refuse = (reason) => fail(reason, { [id]: target });
   if (!to || beads[to]?.kind !== 'workstream') return refuse('Cells move only into a cluster. Drop it on a cell or heading of that cluster.');
   if (beads[to].status === 'closed') return refuse('That cluster is closed. Reopen it before moving work into it.');
-  if (beads[id]?.assignee) return refuse(HELD);
   return { ok: true, beadId: id, destId: to, sourceId: from, topId: topCluster(layout, to), cross: topCluster(layout, from) !== topCluster(layout, to) };
 }
 
