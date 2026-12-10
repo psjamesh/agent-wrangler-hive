@@ -84,10 +84,11 @@ function notificationSetting({ ui, api }) {
     form.error ? h('p', { role: 'alert' }, form.error) : null);
 }
 
-function toggleSetting({ ui, api }, { key, setting, label, help, disabled = false, focusKey, savedText }) {
+function toggleSetting({ ui, api }, { key, setting, label, help, disabled = false, focusKey, savedText, fallback = true }) {
   let form = ui.form(key);
   if (!form?.saving) {
-    const value = api?.settings?.()?.[setting] !== false;
+    const saved = api?.settings?.()?.[setting];
+    const value = saved == null ? fallback : saved !== false;
     form = { ...form, value, saved: form?.value === value && form?.saved };
     ui.patchForm(key, form);
   }
@@ -137,6 +138,14 @@ export function keepAwakeSetting(ctx) {
       status.holding ? `Now: keeping the Mac awake (caffeinate pid ${status.pid ?? 'unknown'}).` : `Now: not keeping the Mac awake. ${status.detail || ''}`.trim()) : null);
 }
 
+export function subClusterPatternSetting(ctx) {
+  return h('div', { class: 'hive-sub-pattern-setting' }, ...toggleSetting(ctx, {
+    key: 'global-sub-patterns', setting: 'subClusterPatterns', label: 'Patterns on sub-clusters', focusKey: 'settings-sub-patterns', fallback: false,
+    help: 'Draws a faint pattern over the cells of each sub-cluster. When off, sub-clusters are told apart by a subtle shift from their parent cluster’s colour.',
+    savedText: 'Pattern preference saved.',
+  }));
+}
+
 const sections = { hive: ['general', 'agents', 'lifecycle', 'advanced'], all: ['general', 'advanced'] };
 const sectionKey = tab => `hive:settings-section:${tab}`;
 
@@ -182,7 +191,7 @@ export function settingsModal(ctx, cell = null, thisHive = () => null) {
         : ids[(ids.indexOf(id) + (event.key === 'ArrowLeft' ? ids.length - 1 : 1)) % ids.length]);
     },
   }, id[0].toUpperCase() + id.slice(1));
-  const keys = ['global-capacity', 'global-bd', 'global-notifications', 'global-keep-awake', 'global-keep-awake-ac',
+  const keys = ['global-capacity', 'global-bd', 'global-notifications', 'global-keep-awake', 'global-keep-awake-ac', 'global-sub-patterns',
     ...(cell ? [`settings-rename:${cell.id}`, `goal:${cell.id}`, `instructions:${cell.id}`, `watchdog:${cell.id}`, `codex-approvals:${cell.id}`, `review-policy:${cell.id}`, `worker-profile:${cell.id}`] : [])];
   const saving = () => keys.some(key => ui.form(key)?.saving || ui.form(key)?.pending) || ctx.bees.saving?.() || Object.values(ctx.hive?.beads || {}).some(b => ui.form(`worker-profile:${cell?.id}:${b.id}`)?.saving);
   const close = (restore = true) => {
@@ -193,6 +202,7 @@ export function settingsModal(ctx, cell = null, thisHive = () => null) {
     ui.setForm('global-notifications', null);
     ui.setForm('global-keep-awake', null);
     ui.setForm('global-keep-awake-ac', null);
+    ui.setForm('global-sub-patterns', null);
     if (cell) { ui.setForm(`settings-rename:${cell.id}`, null); ui.setForm(`goal:${cell.id}`, null); }
     if (restore) requestAnimationFrame(() => (document.querySelector(`[data-focus-key="${form.returnKey || 'open-settings'}"]`) || document.querySelector('[data-focus-key="open-settings"]'))?.focus());
     return true;
@@ -229,6 +239,6 @@ export function settingsModal(ctx, cell = null, thisHive = () => null) {
           h('button', { type: 'button', class: 'hive-quiet-btn', disabled: ui.form('global-bd')?.saving,
             onclick: () => ui.setForm('global-bd', { ...ui.form('global-bd'), value: '', saved: false, error: null }) }, 'Reset to defaults'),
           h('p', { class: 'hive-muted' }, 'Reset clears the draft path. Save path to apply it.'))
-          : [capacityEditor(ctx), notificationSetting(ctx), keepAwakeSetting(ctx), ctx.bees.slider('all'),
+          : [capacityEditor(ctx), notificationSetting(ctx), keepAwakeSetting(ctx), subClusterPatternSetting(ctx), ctx.bees.slider('all'),
             h('p', { class: 'hive-muted' }, 'Bees are decoration and mean nothing about the work. Reduced-motion settings stop them.')]))));
 }

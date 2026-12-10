@@ -357,3 +357,16 @@ test('All hives settings toggle keep-awake and its AC-only sub-option and show w
   await new Promise(resolve => setImmediate(resolve)); f.draw(null);
   assert.deepEqual(f.writes.at(-1), ['keepAwakeAcOnly', false]);
 });
+
+test('All hives settings offer sub-cluster patterns, off by default', async t => {
+  const f = fixture(t);
+  f.open(null);
+  assert.match(f.dialog().textContent, /Patterns on sub-clusters/);
+  assert.equal(f.key('settings-sub-patterns').getAttribute('checked'), null);
+  f.key('settings-sub-patterns').checked = true;
+  fire(f.key('settings-sub-patterns'), 'change');
+  await new Promise(resolve => setImmediate(resolve)); f.draw(null);
+  assert.deepEqual(f.writes, [['subClusterPatterns', true]]);
+  assert.notEqual(f.key('settings-sub-patterns').getAttribute('checked'), null);
+  assert.match(f.dialog().textContent, /Pattern preference saved/);
+});

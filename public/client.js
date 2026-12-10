@@ -1138,7 +1138,7 @@ export function rerender() {
     return;
   }
   state.hiveShown = true;
-  applyClusterPalette(root);
+  applyClusterPalette(root, state.api?.settings?.()?.subClusterPatterns === true);
   const sig = signature(hive, state.graph);
   if (sig === state.lastSig) return;
   state.lastSig = sig;

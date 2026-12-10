@@ -90,6 +90,12 @@ export function createManifest({ dir }) {
       label: 'Only on AC power',
       help: 'Keeps the Mac awake only while it is on AC power. Default on.',
     }, {
+      key: 'subClusterPatterns',
+      hidden: true,
+      type: 'toggle',
+      label: 'Patterns on sub-clusters',
+      help: 'Draws a faint pattern over sub-cluster cells. Default off: sub-clusters are told apart by a subtle colour shift.',
+    }, {
       key: 'beeLevel',
       type: 'number',
       label: 'Number of bees',
