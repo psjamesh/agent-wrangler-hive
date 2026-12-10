@@ -376,7 +376,8 @@ export function renderHexMap({
   const svg = h('svg:svg', { class: `hive-hexmap${className ? ` ${className}` : ''}`, role: 'group', 'aria-label': ariaLabel });
   const defs = h('svg:defs', {},
     h('svg:path', { id: `${id}-slot`, d: shape }),
-    form.faces ? h('svg:clipPath', { id: `${id}-faces` }, h('svg:path', { d: shape })) : null);
+    form.faces ? h('svg:clipPath', { id: `${id}-faces` }, h('svg:path', { d: shape })) : null,
+    ...subPatternMasks(id, size));
   svg.append(defs);
   const world = h('svg:g', { class: 'hive-world' });
   svg.append(world);
@@ -556,6 +557,7 @@ export function renderHexMap({
     },
     it.title === false ? null : h('svg:title', {}, it.title || it.ariaLabel || ''),
     h('svg:path', { d: shape, class: 'hive-hex-shape' }),
+    it.pattern != null ? h('svg:path', { d: shape, class: 'hive-hex-pattern', mask: `url(#${id}-pat-${it.pattern})`, 'aria-hidden': 'true' }) : null,
     form.faces ? h('svg:g', { class: 'hive-faces', 'aria-hidden': 'true', 'clip-path': `url(#${id}-faces)` }, form.faces.map((f) => h('svg:path', { d: f.d, class: f.className }))) : null,
     h('svg:path', { d: shape, class: 'hive-hex-rim' }),
     h('svg:path', { d: shape, class: 'hive-conversation-ring', 'aria-hidden': 'true' }),
@@ -989,4 +991,23 @@ function wireTile({ g, it, toWorld, snap, onClick, onActivate, onSelect, onMove,
       onMove(it.id, neighbour(it.local, DIRECTIONS[evt.key]));
     }
   });
+}
+
+const stroke = (d, width) => h('svg:path', { d, fill: 'none', stroke: '#fff', 'stroke-width': width, 'stroke-linejoin': 'round' });
+const bar = (width, height) => h('svg:rect', { width, height, fill: '#fff' });
+const SUB_PATTERN_SHAPES = [
+  { name: 'diagonal stripes', w: 28, h: 28, rotate: 45, marks: () => [bar(10, 28)] },
+  { name: 'opposite diagonal stripes', w: 28, h: 28, rotate: -45, marks: () => [bar(10, 28)] },
+  { name: 'polka dots', w: 24, h: 24, rotate: 0, marks: () => [h('svg:circle', { cx: 12, cy: 12, r: 6.4, fill: '#fff' })] },
+  { name: 'vertical stripes', w: 28, h: 28, rotate: 0, marks: () => [bar(10, 28)] },
+  { name: 'zigzag', w: 32, h: 28, rotate: 0, marks: () => [stroke('M-8 20 L8 6 L24 20 L40 6', 7)] },
+  { name: 'staggered dots', w: 32, h: 32, rotate: 0, marks: () => [h('svg:circle', { cx: 8, cy: 8, r: 6.4, fill: '#fff' }), h('svg:circle', { cx: 24, cy: 24, r: 6.4, fill: '#fff' })] },
+];
+
+function subPatternMasks(id, size) {
+  const box = { x: -2 * size, y: -2 * size, width: 4 * size, height: 4 * size };
+  return SUB_PATTERN_SHAPES.flatMap((p, i) => [
+    h('svg:pattern', { id: `${id}-pp-${i}`, patternUnits: 'userSpaceOnUse', width: p.w, height: p.h, patternTransform: `rotate(${p.rotate})` }, ...p.marks()),
+    h('svg:mask', { id: `${id}-pat-${i}`, maskUnits: 'userSpaceOnUse', ...box }, h('svg:rect', { ...box, fill: `url(#${id}-pp-${i})` })),
+  ]);
 }

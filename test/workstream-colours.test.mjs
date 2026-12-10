@@ -54,12 +54,12 @@ test('new top-level workstreams use a free slot and reparented children follow t
   const doc = { cells: { cell: { id: 'cell', rootBeadId: 'root' } }, workstreamColours: { cell: { a: 4 } } };
   const metadata = { read: () => doc, mutate: fn => fn(doc) };
   reconcileColours(metadata, beads);
-  assert.equal(doc.workstreamColours.cell.b, 0);
+  assert.equal(doc.workstreamColours.cell.b, 9);
   assert.equal(doc.workstreamColours.cell.child, 4);
   reconcileColours(metadata, { ...beads, child: { ...beads.child, parentId: 'b' } });
   assert.equal(doc.workstreamColours.cell.a, 4);
-  assert.equal(doc.workstreamColours.cell.child, 0);
-  assert.equal(doc.workstreamColours.cell.grandchild, 0);
+  assert.equal(doc.workstreamColours.cell.child, 9);
+  assert.equal(doc.workstreamColours.cell.grandchild, 9);
 });
 
 test('stored shades survive new earlier siblings, removal and JSON reload', () => {
@@ -112,4 +112,30 @@ test('shade metadata persists on disk, reaches the graph and invalidates the ret
   const ctx = { hive, graph: { sessions: [] }, ui, busy: () => false };
   const before = mapInputs(ctx, cell);
   assert.notEqual(mapInputs(ctx, { ...cell, workstreamShades: { ...cell.workstreamShades, child: (cell.workstreamShades.child + 1) % 5 } }), before);
+});
+
+test('new clusters take the hue furthest from those already on the map', async () => {
+  const { spreadSlot } = await import('../public/workstream-colours.js');
+  const counts = Array(10).fill(0);
+  const order = [];
+  for (let i = 0; i < 4; i++) { const s = spreadSlot(counts); order.push(s); counts[s] += 1; }
+  assert.deepEqual(order, [0, 5, 2, 7]);
+  assert.equal(spreadSlot([1, 1, 1, 1, 1, 1, 1, 1, 0, 1]), 8);
+});
+
+test('sibling sub-clusters get different patterns', async () => {
+  const { subPattern } = await import('../public/workstream-colours.js');
+  const family = { top: null, a: 'top', b: 'top', c: 'top', d: 'top', e: 'top', f: 'top', g: 'top', h: 'top', i: 'top', j: 'top' };
+  assert.equal(subPattern('top', family), null);
+  assert.deepEqual(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'].map(id => subPattern(id, family)), [0, 1, 2, 3, 4, 5, 0, 1, 2, 3]);
+});
+
+test('the palette keeps its last two hues beside the background', async () => {
+  const { oklchOf, paletteAnchor } = await import('../public/cluster-palette.js');
+  const night = oklchOf([8, 14, 62]);
+  const anchor = paletteAnchor(night);
+  const gap = h => Math.min(Math.abs(h - night.h) % 360, 360 - (Math.abs(h - night.h) % 360));
+  assert.ok(Math.abs(gap((anchor + 8 * 36) % 360) - 18) < 0.01);
+  assert.ok(Math.abs(gap((anchor + 9 * 36) % 360) - 18) < 0.01);
+  assert.equal(paletteAnchor(oklchOf([13, 17, 23])), 304);
 });

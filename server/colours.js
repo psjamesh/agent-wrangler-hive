@@ -1,7 +1,7 @@
-import { assignShades, workstreamColour } from '../public/workstream-colours.js';
+import { assignShades, spreadSlot, workstreamColour, WORKSTREAM_COLOURS } from '../public/workstream-colours.js';
 
 // Palette slots are persisted per region; nested regions inherit their ancestor slot.
-export const WORKSTREAM_SLOTS = 6;
+export const WORKSTREAM_SLOTS = WORKSTREAM_COLOURS;
 
 // Every workstream or parent beneath the root owns a region.
 export function topWorkstreams(beads, rootId) {
@@ -32,7 +32,7 @@ function inheritedSlots(prev, heads, beads, rootId, parents) {
   for (const id of roots) if (valid(prev[id])) counts[prev[id]] += 1;
   for (const id of roots) {
     if (valid(prev[id])) continue;
-    const slot = counts.indexOf(Math.min(...counts));
+    const slot = spreadSlot(counts);
     next[id] = slot;
     counts[slot] += 1;
   }

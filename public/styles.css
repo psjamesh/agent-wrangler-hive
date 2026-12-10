@@ -849,17 +849,26 @@ body.light .hive-root { --hive-unread-bg: #edf3fc; }
   stroke-linejoin: round;
 }
 
-/* Workstream colours: restrained, distinct from the mark colours and
-   the red of errors. The same colour draws the group's solid outline and
-   tints its heading hexagon; the WORKSTREAM label carries the meaning. */
+/* Cluster colours: ten evenly spaced OKLCH hues at one lightness and chroma,
+   so no two slots wash into the same pastel. The client sets
+   --hive-ws-anchor from the theme background's hue so the two slots nearest
+   the background are the last ones handed out. */
 .hive-root {
-  --hive-ws-0: color-mix(in srgb, var(--blue, #5b8def) 80%, var(--fg));
-  --hive-ws-1: color-mix(in srgb, var(--green, #3fae6a) 80%, var(--fg));
-  --hive-ws-2: color-mix(in srgb, var(--purple, #9a6ee0) 80%, var(--fg));
-  --hive-ws-3: color-mix(in srgb, var(--cyan, #2fb3c4) 80%, var(--fg));
-  --hive-ws-4: color-mix(in srgb, color-mix(in srgb, var(--red, #e5534b) 55%, var(--purple, #9a6ee0)) 80%, var(--fg));
-  --hive-ws-5: color-mix(in srgb, color-mix(in srgb, var(--green, #3fae6a) 50%, var(--cyan, #2fb3c4)) 60%, var(--fg-muted, var(--fg)));
+  --hive-ws-l: 0.75;
+  --hive-ws-c: 0.13;
+  --hive-ws-anchor: 304deg;
+  --hive-ws-0: oklch(var(--hive-ws-l) var(--hive-ws-c) calc(var(--hive-ws-anchor) + 0deg));
+  --hive-ws-1: oklch(var(--hive-ws-l) var(--hive-ws-c) calc(var(--hive-ws-anchor) + 36deg));
+  --hive-ws-2: oklch(var(--hive-ws-l) var(--hive-ws-c) calc(var(--hive-ws-anchor) + 72deg));
+  --hive-ws-3: oklch(var(--hive-ws-l) var(--hive-ws-c) calc(var(--hive-ws-anchor) + 108deg));
+  --hive-ws-4: oklch(var(--hive-ws-l) var(--hive-ws-c) calc(var(--hive-ws-anchor) + 144deg));
+  --hive-ws-5: oklch(var(--hive-ws-l) var(--hive-ws-c) calc(var(--hive-ws-anchor) + 180deg));
+  --hive-ws-6: oklch(var(--hive-ws-l) var(--hive-ws-c) calc(var(--hive-ws-anchor) + 216deg));
+  --hive-ws-7: oklch(var(--hive-ws-l) var(--hive-ws-c) calc(var(--hive-ws-anchor) + 252deg));
+  --hive-ws-8: oklch(var(--hive-ws-l) var(--hive-ws-c) calc(var(--hive-ws-anchor) + 288deg));
+  --hive-ws-9: oklch(var(--hive-ws-l) var(--hive-ws-c) calc(var(--hive-ws-anchor) + 324deg));
 }
+body.light .hive-root { --hive-ws-l: 0.52; }
 
 .hive-ws-c0 { --ws-base: var(--hive-ws-0); --ws: var(--ws-base); }
 .hive-ws-c1 { --ws-base: var(--hive-ws-1); --ws: var(--ws-base); }
@@ -867,12 +876,28 @@ body.light .hive-root { --hive-unread-bg: #edf3fc; }
 .hive-ws-c3 { --ws-base: var(--hive-ws-3); --ws: var(--ws-base); }
 .hive-ws-c4 { --ws-base: var(--hive-ws-4); --ws: var(--ws-base); }
 .hive-ws-c5 { --ws-base: var(--hive-ws-5); --ws: var(--ws-base); }
+.hive-ws-c6 { --ws-base: var(--hive-ws-6); --ws: var(--ws-base); }
+.hive-ws-c7 { --ws-base: var(--hive-ws-7); --ws: var(--ws-base); }
+.hive-ws-c8 { --ws-base: var(--hive-ws-8); --ws: var(--ws-base); }
+.hive-ws-c9 { --ws-base: var(--hive-ws-9); --ws: var(--ws-base); }
 
-.hive-ws-shade0 { --ws: oklch(from var(--ws-base) calc(l + -0.04) c h); }
-.hive-ws-shade1 { --ws: oklch(from var(--ws-base) calc(l + -0.02) c h); }
-.hive-ws-shade2 { --ws: oklch(from var(--ws-base) calc(l + 0) c h); }
-.hive-ws-shade3 { --ws: oklch(from var(--ws-base) calc(l + 0.02) c h); }
-.hive-ws-shade4 { --ws: oklch(from var(--ws-base) calc(l + 0.04) c h); }
+/* Siblings move at most ±0.05 lightness and ±6° hue, well inside the 18°
+   half-gap to the next cluster's hue, so a sub-cluster never reads as another
+   cluster. */
+.hive-ws-shade0 { --ws: oklch(from var(--ws-base) calc(l - 0.05) c calc(h - 6)); }
+.hive-ws-shade1 { --ws: oklch(from var(--ws-base) calc(l + 0.05) c calc(h + 6)); }
+.hive-ws-shade2 { --ws: oklch(from var(--ws-base) calc(l + 0.05) c calc(h - 6)); }
+.hive-ws-shade3 { --ws: oklch(from var(--ws-base) calc(l - 0.05) c calc(h + 6)); }
+.hive-ws-shade4 { --ws: oklch(from var(--ws-base) calc(l + 0.05) c h); }
+
+/* With the global pattern setting on, a faint pattern in the cluster colour
+   covers every tile of a sub-cluster, one pattern per sibling, under the rim
+   and text. Headings already carry a tint, so theirs is fainter to keep the
+   subtitle above 4.5:1; closed work stays plainly grey. */
+.hive-hex-pattern { display: none; pointer-events: none; }
+.hive-root.hive-sub-pattern .hive-hex-pattern { display: inline; fill: var(--ws); opacity: 0.16; }
+.hive-root.hive-sub-pattern .hive-bead.is-head .hive-hex-pattern { opacity: 0.1; }
+.hive-root.hive-sub-pattern .hive-bead.hive-status-closed .hive-hex-pattern { display: none; }
 
 .hive-group-outline[class*="hive-ws-c"] { stroke: var(--ws); }
 .hive-bead.has-ws .hive-hex-shape { fill: color-mix(in srgb, var(--ws) 26%, var(--hive-tile)); }
