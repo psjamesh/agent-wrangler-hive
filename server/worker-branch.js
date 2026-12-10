@@ -5,7 +5,7 @@ function words(value) {
 }
 
 export function workerBranchName(beadId, title, max = MAX_BRANCH) {
-  const id = words(beadId).join('-').slice(0, max).replace(/-+$/, '') || 'hive-work';
+  const id = words(String(beadId || '').replace(/^hive-/i, '')).join('-').slice(0, max).replace(/-+$/, '') || 'work';
   let branch = id;
   for (const word of words(title)) {
     if (branch.length + 1 + word.length > max) break;
