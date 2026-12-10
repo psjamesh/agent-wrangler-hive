@@ -144,7 +144,7 @@ export function ackControls(m, cell, ui, ctx) {
     s?.kind === 'reply' ? h('span', { class: 'hive-badge' }, 'Answered by your reply') : null);
 }
 
-function messageItem({ m, cell, hive, beads, graph, api, ui, ctx, target, replyKey, inline = null }) {
+function messageItem({ m, cell, hive, beads, graph, api, ui, ctx, target, replyKey, inline = null, jump = null }) {
   const links = beadLinkOptions({ hive: hive || ctx.hive || graph?.hive, graph, cell, ui, ctx });
   const controls = [
     cell.enabled && !cell.snapshot ? h('button', {
@@ -181,7 +181,11 @@ function messageItem({ m, cell, hive, beads, graph, api, ui, ctx, target, replyK
       h('strong', {}, authorName(graph, cell, m)),
       h('span', { class: 'hive-muted' }, relativeTime(m.at)),
       m.beadId ? h('button', { type: 'button', class: 'hive-chip', onclick: () => ui.selectBead(m.beadId) }, beads[m.beadId]?.title || m.beadId) : null),
-    target && !reaction ? h('div', { class: 'hive-quote' }, `↪ ${target.text.slice(0, 160)}`) : null,
+    m.replyTo && !reaction && jump ? h('button', {
+      type: 'button', class: 'hive-quote hive-quote-jump', 'data-focus-key': `quote:${cell.id}:${m.id}`,
+      title: 'Show the message this replies to', onclick: e => { e.stopPropagation?.(); jump(m.replyTo); },
+    }, `↪ ${target ? target.text.slice(0, 160) : 'An earlier message'}`)
+      : target && !reaction ? h('div', { class: 'hive-quote' }, `↪ ${target.text.slice(0, 160)}`) : null,
     m.requestId ? requestCard(cell.requests?.[m.requestId], { cell, graph, api, ui, ctx, links }) : reaction ? h('a', { class: 'hive-reaction-reply', href: hiveLink(cell.id, m.threadId, m.replyTo), 'aria-label': `${reactionLabel} — view source message`, title: target?.text || 'View source message' }, reactionGlyph(reaction), reactionLabel) : markdown(api, m.text, {
       sessions: graph?.sessions || [],
       ...links,
@@ -938,6 +942,27 @@ function threadView({ cell, hive, beads, graph, api, ui, ctx, t, window, epoch }
     if (reveal) el?.closest?.('li')?.scrollIntoView?.({ block: 'nearest' });
   });
   const inlineOpen = ui.replyFor(inlineReplyKey(key));
+  // A reply's quote leads to the message it answers: in place when it is
+  // loaded, otherwise from the server, saying so when it is gone.
+  const jumpTo = (messageId) => {
+    if (byId.has(messageId)) {
+      if (!visibleIds.has(messageId)) ui.setSearchQuery('');
+      ui.jumpToMessage(cell.id, t.id, messageId);
+      return;
+    }
+    ui.holdMessages?.(key);
+    ctx.send({ type: 'hive-deep-link', cellId: cell.id, threadId: t.id, messageId }, {
+      quiet: true,
+      onReply: frame => {
+        if (ui.openThread(cell.id) !== t.id) return;
+        if (!frame.ok || frame.messageId !== messageId || frame.thread?.id !== t.id) {
+          ctx.notice('The message this replies to is no longer available. It may have been removed.', { severity: 'info' });
+          return;
+        }
+        ui.openDeepLink(frame, hive.metaEpoch);
+      },
+    });
+  };
   const decisions = Object.values(cell.requests || {})
     .filter(r => r.threadId === t.id && r.state === 'open' && needsHuman(r))
     .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
@@ -1045,7 +1070,7 @@ function threadView({ cell, hive, beads, graph, api, ui, ctx, t, window, epoch }
         if (!open) focusLater(`inline-reply:${key}`, true);
       },
     } : null;
-    list.append(messageItem({ m, cell, hive, beads, graph, api, ui, ctx, target, replyKey: key, inline }));
+    list.append(messageItem({ m, cell, hive, beads, graph, api, ui, ctx, target, replyKey: key, inline, jump: jumpTo }));
     if (open && inline) list.append(inlineReply({ cell, t, key, target: m, ui, ctx, warning }));
   }
   if (!loading && searching && !visible.length) list.append(h('li', { class: 'hive-muted' }, `No messages match “${ui.searchQuery().trim()}”.`));

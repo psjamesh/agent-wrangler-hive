@@ -1111,6 +1111,8 @@ span.hive-bead-reference { text-decoration: underline dotted; text-underline-off
 .hive-message-human { border-left: 3px solid var(--hive-comb); padding-left: 10px; }
 .hive-message-head { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
 .hive-quote { color: var(--fg-muted, var(--fg)); font-size: 12.5px; border-left: 3px solid var(--border); padding-left: 8px; margin: 2px 0; overflow-wrap: anywhere; }
+.hive-quote-jump { display: block; width: 100%; text-align: left; font: inherit; font-size: 12.5px; background: none; border-top: 0; border-right: 0; border-bottom: 0; border-radius: 0; padding: 0 0 0 8px; cursor: pointer; }
+.hive-quote-jump:hover, .hive-quote-jump:focus-visible { color: var(--fg); border-left-color: var(--hive-comb); text-decoration: underline; }
 .hive-delivery { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12.5px; }
 .hive-message-foot { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; margin-top: 2px; font-size: 12.5px; }
 .hive-inline-reply { display: flex; flex-direction: column; gap: 6px; padding: 8px 0 10px 12px; margin-left: 4px; border-left: 3px solid var(--hive-comb); border-bottom: 1px solid var(--border-muted, var(--border)); }

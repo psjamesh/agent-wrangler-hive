@@ -321,6 +321,14 @@ export function createUi() {
       state.follow.set(`messages:${key}`, false);
       state.reveal.delete(`messages:${key}`);
     },
+    // Brings a message already in the open topic into view and marks it
+    // briefly, as a link to it does, without reloading the topic.
+    jumpToMessage(cellId, threadId, messageId) {
+      cancelMessageReveal(state.root);
+      this.holdMessages(`${cellId}:${threadId}`);
+      state.linkMessage = { cellId, threadId, messageId, pending: true };
+      bump();
+    },
     // Opening a topic starts at its earliest message still awaiting the
     // human's acknowledgement, or at the newest when none is. Until that
     // place is found the list neither follows the newest message nor reads

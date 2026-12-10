@@ -41,6 +41,7 @@ test('createUi exposes the same public methods', () => {
   'holdMessages',
   'historyFor',
   'inboxPages',
+  'jumpToMessage',
   'inboxThreads',
   'inboxView',
   'inspect',

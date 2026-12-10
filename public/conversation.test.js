@@ -3054,3 +3054,63 @@ for (const order of ['message-before-response', 'response-before-message']) {
     t.mock.timers.runAll();
   });
 }
+
+function chainFixture(t) {
+  const x = inlineFixture(t);
+  x.f.cell.messages.push(
+    { id: 'h1', author: 'human', text: 'First reply', at: 32, n: 32, threadId: thr, replyTo: 'q1' },
+    { id: 'h2', author: 'human', text: 'Reply to the reply', at: 34, n: 34, threadId: thr, replyTo: 'h1' },
+  );
+  x.f.cell.threads[0].count = x.f.cell.threads[0].retained = 5;
+  const quote = (out, id) => x.rows(out).find(el => el.dataset.id === id).querySelector('.hive-quote-jump');
+  return { ...x, quote };
+}
+
+test('a reply quote jumps up the chain to each loaded original and highlights it', (t) => {
+  const { f, key, calls, quote, rows } = chainFixture(t);
+  let out = f.draw();
+  assert.match(quote(out, 'h2').textContent, /↪ First reply/);
+  quote(out, 'h2').fire('click', { stopPropagation() {} });
+  assert.equal(f.ui.linkedMessage(f.cell.id, thr).messageId, 'h1');
+  assert.deepEqual(calls.hold, [key]);
+  assert.equal(f.sent.filter(m => m.type === 'hive-deep-link').length, 0);
+  out = f.draw();
+  assert.match(rows(out).find(el => el.dataset.id === 'h1').attributes.class, /is-link-target/);
+  quote(out, 'h1').fire('click', { stopPropagation() {} });
+  assert.equal(f.ui.linkedMessage(f.cell.id, thr).messageId, 'q1');
+  assert.match(rows(f.draw()).find(el => el.dataset.id === 'q1').attributes.class, /is-link-target/);
+});
+
+test('a reply quote to a message that is not loaded fetches it around the original', (t) => {
+  const { f, quote, rows } = chainFixture(t);
+  f.cell.messages.push({ id: 'h3', author: 'human', text: 'Reply to history', at: 36, n: 36, threadId: thr, replyTo: 'old' });
+  const out = f.draw();
+  assert.match(quote(out, 'h3').textContent, /An earlier message/);
+  quote(out, 'h3').fire('click', { stopPropagation() {} });
+  const ask = f.sent.at(-1);
+  assert.deepEqual(ask, { type: 'hive-deep-link', cellId: f.cell.id, threadId: thr, messageId: 'old' });
+  const old = { id: 'old', author: 'session', text: 'From history', at: 1, n: 1, threadId: thr };
+  f.replies.at(-1).onReply({ ok: true, cellId: f.cell.id, thread: f.cell.threads[0], messageId: 'old', messages: [old, ...f.cell.messages], more: false, anchorN: 37 });
+  assert.equal(f.ui.openThread(f.cell.id), thr);
+  assert.equal(f.ui.linkedMessage(f.cell.id, thr).messageId, 'old');
+  assert.match(rows(f.draw()).find(el => el.dataset.id === 'old').attributes.class, /is-link-target/);
+});
+
+test('a reply quote to a removed message says so and keeps the topic open', (t) => {
+  const { f, notices, quote } = chainFixture(t);
+  f.cell.messages.push({ id: 'h3', author: 'human', text: 'Reply to removed', at: 36, n: 36, threadId: thr, replyTo: 'gone' });
+  quote(f.draw(), 'h3').fire('click', { stopPropagation() {} });
+  f.replies.at(-1).onReply({ ok: true, cellId: f.cell.id, notice: 'That topic or message is unavailable. Showing the hive.' });
+  assert.equal(f.ui.openThread(f.cell.id), thr);
+  assert.equal(f.ui.linkedMessage(f.cell.id, thr), null);
+  assert.match(notices.at(-1).text, /no longer available/);
+});
+
+test('a reply quote in the single stream stays plain text', (t) => {
+  const f = fixture(t);
+  f.cell.threads = undefined;
+  f.cell.messages = [{ id: 's1', author: 'session', text: 'Original', at: 10 }, { id: 's2', author: 'human', text: 'Answer', at: 20, replyTo: 's1' }];
+  const out = f.draw();
+  assert.equal(out.list.querySelector('.hive-quote-jump'), null);
+  assert.match(out.list.querySelector('.hive-quote').textContent, /↪ Original/);
+});
