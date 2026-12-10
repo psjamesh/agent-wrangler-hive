@@ -3022,6 +3022,7 @@ for (const order of ['message-before-response', 'response-before-message']) {
       return out;
     };
     const q3Top = () => list.children.find(el => el.dataset.id === 'q3').getBoundingClientRect().top;
+    f.ui.followMessages(`${f.cell.id}:${thr}`);
     lay(f.draw());
     assert.equal(top, list.scrollHeight - list.clientHeight, 'the topic opens following its newest message');
     replyButton(f.draw(), 'q3').fire('click');
