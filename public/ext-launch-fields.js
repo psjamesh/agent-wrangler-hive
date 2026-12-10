@@ -17,14 +17,31 @@ export function extLaunchFields(api, key, { draft = {}, saved = null, graph = nu
     let handle;
     try { handle = mount(el, ctx, { saved: saved && typeof saved === 'object' ? structuredClone(saved) : null }); }
     catch { return null; }
-    host = { el, handle, sig: null };
+    host = { el, handle, sig: null, ctx, graph: null };
     hosts.set(key, host);
   }
-  if (host.sig !== sig) {
+  if (host.sig !== sig || (graph && graph !== host.graph)) {
     host.sig = sig;
-    try { host.handle.update(ctx, graph); } catch { }
+    host.ctx = ctx;
+    update(host, graph || host.graph);
   }
   return host.el;
+}
+
+function update(host, graph) {
+  host.graph = graph;
+  try { host.handle.update(host.ctx, graph); } catch { }
+}
+
+// Board graph ticks reach open forms without a Hive re-render. A host the
+// human is using is left alone until focus leaves it or its draft changes, so
+// an open control is never rebuilt under them.
+export function refreshExtLaunch(graph, active = globalThis.document?.activeElement) {
+  if (!graph) return;
+  for (const host of hosts.values()) {
+    if (graph === host.graph || (active && host.el.contains?.(active))) continue;
+    update(host, graph);
+  }
 }
 
 export function readExtLaunch(key) {

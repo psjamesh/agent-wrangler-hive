@@ -19,7 +19,7 @@ import { disposeConversation } from './conversation.js';
 import { disposePanels } from './cell-view.js';
 import { disposeImages } from './attachments.js';
 import { h, clear, syncChildren, visibleBand, HIVE_ICON, setSessionLinkGuard, setSessionLinkAvailability } from './dom.js';
-import { disposeAllExtLaunch, sweepExtLaunch } from './ext-launch-fields.js';
+import { disposeAllExtLaunch, refreshExtLaunch, sweepExtLaunch } from './ext-launch-fields.js';
 import { sessionLinkProblem } from './session-links.js';
 import { renderSetup, setupNeeded } from './setup.js';
 import { renderHive, disposeHiveView, menuRenderStart, menuRenderEnd, disposeMenuWatch } from './hive-view.js';
@@ -1348,6 +1348,7 @@ const overview = {
   update(el, session, graph) {
     if (graph) {
       state.boardGraph = graph;
+      refreshExtLaunch(graph);
       state.graph = { sessions: graph.sessions, tasks: graph.tasks, hive: state.api.state()?.hive };
       if ('history' in graph) state.history = graph.history || [];
       state.requestNotifications?.(state.graph.hive);

@@ -23,7 +23,7 @@ const handoverCode = fs.readFileSync(new URL('../public/handover-fields.js', imp
 vm.runInNewContext(handoverCode + '\nthis.handoverFields = handoverFields; this.handoverError = handoverError;', Object.assign(widgetScope, { eligibleHandoverSources: widgetScope.sources }));
 const extCode = fs.readFileSync(new URL('../public/ext-launch-fields.js', import.meta.url), 'utf8').replace(/^import .*;\n/gm, '').replace(/export /g, '');
 const extScope = { h, structuredClone };
-vm.runInNewContext(extCode + '\nObject.assign(this, { extLaunchFields, readExtLaunch, validateExtLaunch, disposeExtLaunch, disposeAllExtLaunch });', extScope);
+vm.runInNewContext(extCode + '\nObject.assign(this, { extLaunchFields, readExtLaunch, validateExtLaunch, disposeExtLaunch, disposeAllExtLaunch, refreshExtLaunch });', extScope);
 const dialogScope = { ...widgetScope, h, launchFields: scope.fields, launchSummary: scope.summary, launchDraft: scope.draft, instructionsField: scope.instructions, sessionsInTask: () => [{ sessionId: 'existing' }], sessionLabel: () => 'Existing', extLaunchFields: extScope.extLaunchFields, readExtLaunch: extScope.readExtLaunch, validateExtLaunch: extScope.validateExtLaunch, disposeExtLaunch: extScope.disposeExtLaunch };
 const dialogCode = fs.readFileSync(new URL('../public/cell-dialog.js', import.meta.url), 'utf8').replace(/^import .*;\n/gm, '').replace(/export /g, '');
 const { open, draw } = vm.runInNewContext(dialogCode + '\n({ open: openCellDialog, draw: cellDialog })', dialogScope);
@@ -197,4 +197,57 @@ test('a queen relaunch offers the hive\'s saved settings and sends the dialog\'s
   walk(tree).find((el) => el.tag === 'form').attrs.onsubmit({ preventDefault() {} });
   assert.deepEqual(plainOf(f.sent.at(-1).ext), { accounts: { profile: null } });
   extScope.disposeAllExtLaunch();
+});
+
+test('open launch forms get board graph updates without remounting, except while the human is using them', () => {
+  extScope.disposeAllExtLaunch();
+  const x = extFields();
+  const f = fixture(); f.api = { ...api, dispatchFields: x.dispatchFields };
+  open(f.ui, 'new', 'open');
+  f.ui.patchForm('cell-dialog', { name: 'Hive' });
+  f.boardGraph = { accounts: { list: [] } };
+  draw(f);
+  const host = x.calls.mounts[0].el;
+  const next = { accounts: { list: [{ id: 'second' }] } };
+  extScope.refreshExtLaunch(next, null);
+  assert.equal(x.calls.updates.at(-1).graph, next);
+  assert.equal(x.calls.updates.at(-1).ctx.draft.agent, 'a');
+  const count = x.calls.updates.length;
+  extScope.refreshExtLaunch(next, null);
+  assert.equal(x.calls.updates.length, count);
+  host.contains = (el) => el === 'inside';
+  extScope.refreshExtLaunch({ accounts: { list: [] } }, 'inside');
+  assert.equal(x.calls.updates.length, count);
+  const later = { accounts: { list: [{ id: 'third' }] } };
+  f.boardGraph = later;
+  draw(f);
+  assert.equal(x.calls.updates.at(-1).graph, later);
+  assert.equal(x.calls.mounts.length, 1);
+  extScope.disposeAllExtLaunch();
+});
+
+test('a graph-only board update reaches an open form through the view update without a render or remount', () => {
+  extScope.disposeAllExtLaunch();
+  const x = extFields();
+  const f = fixture(); f.api = { ...api, dispatchFields: x.dispatchFields };
+  open(f.ui, 'new', 'open');
+  f.ui.patchForm('cell-dialog', { name: 'Hive' });
+  f.boardGraph = { accounts: { list: [{ id: 'first' }] } };
+  draw(f);
+  const client = fs.readFileSync(new URL('../public/client.js', import.meta.url), 'utf8');
+  const start = client.indexOf('  update(el, session, graph) {');
+  const updateCode = client.slice(start, client.indexOf('  unmount(el)', start));
+  let renders = 0;
+  const state = { api: { state: () => null }, history: [], ui: { retryRelations: () => false } };
+  const update = vm.runInNewContext(`({${updateCode}}).update`, { state, settlePlacements() {}, rerender: () => renders++, refreshExtLaunch: extScope.refreshExtLaunch });
+  const second = { sessions: [], accounts: { list: [{ id: 'second' }] } };
+  update({}, null, second);
+  assert.equal(x.calls.updates.at(-1).graph, second);
+  assert.equal(plainOf(x.calls.updates.at(-1).ctx.draft).agent, 'a');
+  assert.equal(x.calls.mounts.length, 1);
+  assert.equal(x.calls.unmounts, 0);
+  extScope.disposeAllExtLaunch();
+  assert.equal(x.calls.unmounts, 1);
+  update({}, null, { sessions: [], accounts: { list: [] } });
+  assert.equal(x.calls.updates.at(-1).graph, second, 'a disposed host gets no further updates');
 });
