@@ -12,11 +12,23 @@ function topCluster(beads, rootId, id) {
   return at || null;
 }
 
-function currentBase(rt, cell) {
-  const doc = rt.metadata.read();
-  const beads = rt.snapshots.graph.beads;
+function baseOf(beads, cell, doc = {}) {
   const hidden = archiveHidden({ beads, rootId: cell.rootBeadId, archived: doc.archived });
   return layoutBase({ beads, rootId: cell.rootBeadId, saved: doc.beadLayout?.[cell.id] || {}, aspect: doc.arrangeAspect?.[cell.id] ?? null, hidden: [...hidden] });
+}
+
+const currentBase = (rt, cell) => baseOf(rt.snapshots.graph.beads, cell, rt.metadata.read());
+
+function requireMovable(beads, rootId, id, dest) {
+  const inHive = descendantIds(beads, rootId);
+  const bead = beads[id];
+  if (!bead || id === rootId || !inHive.has(id)) throw new HiveError(`${id} is not a cell in this hive any more. Nothing was moved.`, 'stale');
+  if (!beads[dest] || !inHive.has(dest)) throw new HiveError('That cluster is not in this hive any more. Nothing was moved.', 'stale');
+  if (beads[dest].kind !== 'workstream') throw new HiveError('Cells move only into a cluster.', 'refused');
+  if (beads[dest].status === 'closed') throw new HiveError('That cluster is closed. Reopen it before moving work into it.', 'refused');
+  if (bead.kind === 'workstream' || Object.values(beads).some((b) => b.parentId === id)) throw new HiveError('Only single cells move between clusters. Drag a cluster by its heading to rearrange it.', 'refused');
+  if (bead.assignee) throw new HiveError(HELD, 'refused');
+  return bead;
 }
 
 // The human dragged a cell onto another cluster on the map: reparent it as
@@ -33,23 +45,26 @@ export async function reparentBead(rt, host, { cellId, beadId, parentId, expecte
   if (typeof expectedUpdatedAt !== 'string' || !expectedUpdatedAt) throw new HiveError('The cell\'s revision is missing. Reload Hive and move it again.', 'stale');
   if (!rt.snapshots.hierarchyCurrent) throw new HiveError(CATCHING_UP, 'stale');
   const beads = rt.snapshots.graph.beads;
-  const inHive = descendantIds(beads, cell.rootBeadId);
-  const bead = beads[id];
-  if (!bead || id === cell.rootBeadId || !inHive.has(id)) throw new HiveError(`${id} is not a cell in this hive any more. Nothing was moved.`, 'stale');
-  if (!beads[dest] || !inHive.has(dest)) throw new HiveError('That cluster is not in this hive any more. Nothing was moved.', 'stale');
-  if (beads[dest].kind !== 'workstream') throw new HiveError('Cells move only into a cluster.', 'refused');
-  if (beads[dest].status === 'closed') throw new HiveError('That cluster is closed. Reopen it before moving work into it.', 'refused');
-  if (bead.kind === 'workstream' || Object.values(beads).some((b) => b.parentId === id)) throw new HiveError('Only single cells move between clusters. Drag a cluster by its heading to rearrange it.', 'refused');
-  if (bead.assignee) throw new HiveError(HELD, 'refused');
+  const bead = requireMovable(beads, cell.rootBeadId, id, dest);
   if (bead.parentId === dest) return { beadId: id, parentId: dest, moved: false };
-  if (typeof base !== 'string' || base !== currentBase(rt, cell)) throw new HiveError('The hive changed while you were moving. Nothing was moved; try again.', 'stale');
+  const doc = rt.metadata.read();
+  if (typeof base !== 'string' || base !== baseOf(beads, cell, doc)) throw new HiveError('The hive changed while you were moving. Nothing was moved; try again.', 'stale');
+  const planned = baseOf({ ...beads, [id]: { ...bead, parentId: dest } }, cell, doc);
   const from = beads[bead.parentId];
   const actor = { sessionId: null, role: 'human', cell, cells: [{ cell, role: 'human' }] };
-  const out = await updateBead(rt, actor, { bead_id: id, parent_id: dest, expected_updated_at: expectedUpdatedAt });
+  let out;
+  try {
+    out = await updateBead(rt, actor, { bead_id: id, parent_id: dest, expected_updated_at: expectedUpdatedAt }, { preflight: (graph) => requireMovable(graph.beads, cell.rootBeadId, id, dest) });
+  } catch (err) {
+    if (err?.code === 'conflict') throw new HiveError('That cell changed while you were moving it. Nothing was moved; try again.', 'stale');
+    throw err;
+  }
   await rt.snapshots.refresh?.();
   const result = { beadId: id, parentId: dest, moved: true, op_id: out.op_id };
   try {
-    Object.assign(result, moveBeads(rt, { cellId: cell.id, positions: positions || {}, base: currentBase(rt, cell), stack }));
+    if (currentBase(rt, cell) !== planned) throw new Error('the layout changed during the move');
+    const saved = moveBeads(rt, { cellId: cell.id, positions: positions || {}, base: planned, stack });
+    Object.assign(result, { metaEpoch: saved.metaEpoch, metaVersion: saved.metaVersion });
   } catch (err) {
     rt.log?.(`hive: placing ${id} after moving it to ${dest} failed: ${err.message}`);
     try { moveBeads(rt, { cellId: cell.id, positions: { [id]: null } }); } catch { }

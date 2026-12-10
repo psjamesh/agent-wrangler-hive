@@ -134,6 +134,8 @@ test('the human moves a cell into another cluster through the recorded update an
   const f = serverFixture();
   const reply = await f.send({ parentId: 'other', positions: { a: { q: 4, r: 0 } } });
   assert.equal(reply.ok, true, reply.error);
+  assert.equal(reply.moved, true);
+  assert.equal(reply.warning, undefined);
   assert.equal(f.rt.snapshots.graph.beads.a.parentId, 'other');
   assert.deepEqual(f.doc().beadLayout.cell.a, { q: 4, r: 0 });
   const ops = Object.values(f.doc().operations).filter((o) => o.kind === 'update-bead');
@@ -155,7 +157,7 @@ test('a move into a sub-cluster of the same cluster is not called a cluster chan
 test('a held, stale, closed-destination or non-cluster move is refused and nothing changes', async () => {
   for (const [setup, values, pattern] of [
     [(f) => { f.live.a.assignee = 'aw:worker'; }, {}, /worker is holding/],
-    [() => {}, { expectedUpdatedAt: 'v0' }, /changed since/],
+    [() => {}, { expectedUpdatedAt: 'v0' }, /changed while you were moving it/],
     [() => {}, { base: 'old' }, /hive changed/],
     [(f) => { f.live.other.status = 'closed'; }, {}, /closed/],
     [() => {}, { parentId: 'o1' }, /only into a cluster/],
@@ -181,4 +183,54 @@ test('a cell placed where it no longer fits is moved anyway and placed automatic
   assert.match(reply.warning, /placed it beside its new cluster/);
   assert.equal(f.rt.snapshots.graph.beads.a.parentId, 'other');
   assert.equal(f.doc().beadLayout.cell.a, undefined);
+});
+
+const during = (f, change) => {
+  const update = f.rt.beads.update;
+  f.rt.beads.update = async (...args) => { change(); return update(...args); };
+};
+
+test('an arrangement saved while the cell moves is kept and the moved cell is placed automatically', async () => {
+  const f = serverFixture();
+  f.doc().beadLayout.cell = { a: { q: 1, r: 0 }, b: { q: 2, r: 0 } };
+  during(f, () => f.rt.metadata.mutate((d) => { d.beadLayout.cell.b = { q: 20, r: 20 }; }));
+  const reply = await f.send({ parentId: 'other', positions: { a: { q: 4, r: 0 }, b: { q: 2, r: 0 } } });
+  assert.equal(reply.ok, true, reply.error);
+  assert.equal(f.rt.snapshots.graph.beads.a.parentId, 'other');
+  assert.match(reply.warning, /placed it beside its new cluster/);
+  assert.deepEqual(f.doc().beadLayout.cell.b, { q: 20, r: 20 });
+  assert.equal(f.doc().beadLayout.cell.a, undefined);
+});
+
+test('a destination closed or turned into ordinary work during the move is refused at the write', async () => {
+  for (const [dest, change, pattern] of [
+    ['other', (f) => { f.live.other.status = 'closed'; f.bump('other'); }, /closed/],
+    ['sub', (f) => { f.live.sub.metadata.hive_kind = 'work'; delete f.live.sub.issue_type; f.bump('sub'); }, /only into a cluster/],
+  ]) {
+    const f = serverFixture();
+    during(f, () => change(f));
+    const reply = await f.send({ parentId: dest, positions: {} });
+    assert.equal(reply.ok, false, dest);
+    assert.match(reply.error, pattern);
+    assert.equal(f.live.a.dependencies[0].depends_on_id, 'ws');
+    assert.equal(f.delivered.length, 0);
+  }
+});
+
+test('a claim that lands during the move is refused in words for the human', async () => {
+  const f = serverFixture();
+  during(f, () => { f.live.a.assignee = 'aw:worker'; f.bump('a'); });
+  const reply = await f.send({ parentId: 'other', positions: {} });
+  assert.equal(reply.ok, false);
+  assert.match(reply.error, /worker is holding/);
+  assert.equal(f.live.a.dependencies[0].depends_on_id, 'ws');
+});
+
+test('a cell edited during the move is refused without agent instructions', async () => {
+  const f = serverFixture();
+  during(f, () => { f.live.a.title = 'Renamed'; f.bump('a'); });
+  const reply = await f.send({ parentId: 'other', positions: {} });
+  assert.equal(reply.ok, false);
+  assert.match(reply.error, /changed while you were moving it/);
+  assert.doesNotMatch(reply.error, /hive_context/);
 });
