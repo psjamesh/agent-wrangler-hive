@@ -3096,6 +3096,28 @@ test('a reply quote to a message that is not loaded fetches it around the origin
   assert.match(rows(f.draw()).find(el => el.dataset.id === 'old').attributes.class, /is-link-target/);
 });
 
+test('a fetched original hidden by the search clears the search so it shows', (t) => {
+  const { f, quote, rows } = chainFixture(t);
+  f.cell.messages.push({ id: 'h3', author: 'human', text: 'Reply to history', at: 36, n: 36, threadId: thr, replyTo: 'old' });
+  f.ui.setSearchQuery('Reply to history');
+  quote(f.draw(), 'h3').fire('click', { stopPropagation() {} });
+  const old = { id: 'old', author: 'session', text: 'From history', at: 1, n: 1, threadId: thr };
+  f.replies.at(-1).onReply({ ok: true, cellId: f.cell.id, thread: f.cell.threads[0], messageId: 'old', messages: [old, ...f.cell.messages], more: false, anchorN: 37 });
+  assert.equal(f.ui.searchQuery(), '');
+  assert.match(rows(f.draw()).find(el => el.dataset.id === 'old').attributes.class, /is-link-target/);
+});
+
+test('a fetched original that matches the search keeps the search', (t) => {
+  const { f, quote, rows } = chainFixture(t);
+  f.cell.messages.push({ id: 'h3', author: 'human', text: 'history reply', at: 36, n: 36, threadId: thr, replyTo: 'old' });
+  f.ui.setSearchQuery('history');
+  quote(f.draw(), 'h3').fire('click', { stopPropagation() {} });
+  const old = { id: 'old', author: 'session', text: 'From history', at: 1, n: 1, threadId: thr };
+  f.replies.at(-1).onReply({ ok: true, cellId: f.cell.id, thread: f.cell.threads[0], messageId: 'old', messages: [old, ...f.cell.messages], more: false, anchorN: 37 });
+  assert.equal(f.ui.searchQuery(), 'history');
+  assert.match(rows(f.draw()).find(el => el.dataset.id === 'old').attributes.class, /is-link-target/);
+});
+
 test('a reply quote to a removed message says so and keeps the topic open', (t) => {
   const { f, notices, quote } = chainFixture(t);
   f.cell.messages.push({ id: 'h3', author: 'human', text: 'Reply to removed', at: 36, n: 36, threadId: thr, replyTo: 'gone' });

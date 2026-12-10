@@ -959,6 +959,9 @@ function threadView({ cell, hive, beads, graph, api, ui, ctx, t, window, epoch }
           ctx.notice('The message this replies to is no longer available. It may have been removed.', { severity: 'info' });
           return;
         }
+        const original = frame.messages?.find(m => m.id === messageId);
+        const now = ui.searchQuery?.() || '';
+        if (original && searchTerms(now).length && !topicMatches({ title: t.title, texts: [original.text], beadIds: [...beadIds, ...messageBeads(original)] }, now)) ui.setSearchQuery('');
         ui.openDeepLink(frame, hive.metaEpoch);
       },
     });
