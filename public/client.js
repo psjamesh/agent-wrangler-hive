@@ -2,6 +2,7 @@ import { actionMetadata, errorRedactor } from './action-diagnostics.js';
 import { capturePanelState, restorePanelState } from './panel-state.js';
 import { cellMetrics } from './cell-metrics.js';
 import { overviewCells } from './model.js';
+import { applyClusterPalette } from './cluster-palette.js';
 import { createWatchdogNotifications } from './watchdog-notifications.js';
 import { createDrafts, DRAFT_PREFIX, DRAFT_TEXT_MAX } from './ui-drafts.js';
 import { capacityLimit } from './capacity-control.js';
@@ -1137,6 +1138,7 @@ export function rerender() {
     return;
   }
   state.hiveShown = true;
+  applyClusterPalette(root);
   const sig = signature(hive, state.graph);
   if (sig === state.lastSig) return;
   state.lastSig = sig;

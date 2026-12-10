@@ -22,6 +22,7 @@ import {
 } from './model.js';
 import { renderConversation } from './conversation.js';
 import { workstreamClasses } from './cell-layout.js';
+import { subPattern } from './workstream-colours.js';
 import { retireDrawer, openRetire, openReopen } from './retire-view.js';
 import { isRetired } from './retired.js';
 import { closedButton, workstreamDrawer } from './workstream-view.js';
@@ -115,6 +116,7 @@ export function beadTile(ctx, bead, tile, kids) {
   let countText = '';
   const patchHead = layout.halo[bead.id] != null ? layout.patchHeads?.[layout.halo[bead.id]] : null;
   const colour = patchHead ? workstreamClasses(patchHead, cell?.workstreamColours, layout.regionParents, cell?.workstreamShades) : null;
+  const pattern = patchHead ? subPattern(patchHead, layout.regionParents) : null;
   if (isHead) {
     const counts = workCounts(hive, kids, bead.id);
     countText = counts.total ? countsSentence(counts) : 'no work items yet';
@@ -169,9 +171,10 @@ export function beadTile(ctx, bead, tile, kids) {
     lineHeight: 11,
     mark: kind ? { kind, count: markItems.length, title: `${attention || (kind === 'waiting' && designWait ? 'Waiting on design' : markWords(kind, bead))}. ${detail}` } : null,
     marks,
+    pattern,
     onMark: waiting.length ? anchor => openWaitingMenu(ctx, waiting, anchor, { cellId: cell.id, beadId: bead.id, actionsOnly: true }) : null,
     menu,
-    classes: `hive-bead hive-status-${displayStatus(bead)}${isDone(bead) ? ' hive-done' : ''}${isHead ? ' is-head' : ''}${isHead && colour != null ? ` has-ws ${colour}${bead.parentId === layout.rootId ? ' is-top' : ''}` : ''} hive-kind-${bead.kind}`,
+    classes: `hive-bead hive-status-${displayStatus(bead)}${isDone(bead) ? ' hive-done' : ''}${isHead ? ' is-head' : ''}${isHead && colour != null ? ` has-ws ${colour}${bead.parentId === layout.rootId ? ' is-top' : ''}` : ''}${!isHead && pattern != null ? ` in-sub ${colour}` : ''} hive-kind-${bead.kind}`,
     ariaLabel: `${isHead ? 'Cluster ' : bead.kind === 'external' ? 'External prerequisite ' : ''}${bead.title}. ${groupName ? `In ${groupName}. ` : ''}${kind ? `${attention || (kind === 'waiting' && designWait ? 'Waiting on design' : markWords(kind, bead))}. ` : ''}${prWaiting.length && kind !== 'pr' ? 'PR needs review or merge. ' : ''}${detail}${prs ? ` ${prs}.` : ''}${owner ? ` Claimed by ${sessionLabel(graph, owner)}.` : ''} Enter ${waiting.length ? 'opens the waiting-for-you dialog' : 'shows its details'}; Shift and an arrow key moves ${isHead ? 'this cluster and its descendants' : 'it'}.${menu ? ' Shift+F10 shows its actions.' : ''}`,
     title: `${bead.title}${externalWait ? '\nWaiting on something outside this hive' : ''}${groupName ? `\nIn ${groupName}` : ''}${marks.length ? `\n${marks.map(m => m.title).join('\n')}` : ''}\n${isHead ? `Cluster: ${countText}; ${own}` : `${bead.kind === 'external' ? 'External prerequisite' : kindLabel(bead.kind)}, ${own}`}\n${agentText}${prs ? `\n${prs}` : ''}${waitReasons.length ? `\nWaiting: ${waitReasons.join('; ')}` : ''}\n${bead.id}`,
   };

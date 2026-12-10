@@ -1,4 +1,25 @@
-export const WORKSTREAM_COLOURS = 6;
+export const WORKSTREAM_COLOURS = 10;
+export const SUB_PATTERNS = 4;
+
+const slotGap = (a, b) => {
+  const d = Math.abs(a - b) % WORKSTREAM_COLOURS;
+  return Math.min(d, WORKSTREAM_COLOURS - d);
+};
+
+// The slots are evenly spaced hues, so slot distance is hue distance. A new
+// cluster takes the least-used slot furthest from every slot in more use.
+export function spreadSlot(counts) {
+  const min = Math.min(...counts);
+  const busy = counts.flatMap((c, i) => (c > min ? [i] : []));
+  let best = 0;
+  let bestGap = -1;
+  counts.forEach((c, i) => {
+    if (c > min) return;
+    const gap = busy.length ? Math.min(...busy.map(j => slotGap(i, j))) : 0;
+    if (gap > bestGap) { best = i; bestGap = gap; }
+  });
+  return best;
+}
 
 function colourRoot(id, parents) {
   const seen = new Set([id]);
@@ -41,6 +62,13 @@ export function assignShades(prev = {}, parents = {}) {
     used[shade] += 1;
   }
   return next;
+}
+
+export function subPattern(id, parents = {}) {
+  const parent = parents?.[id];
+  if (!parent) return null;
+  const siblings = Object.keys(parents).filter(k => parents[k] === parent);
+  return siblings.indexOf(id) % SUB_PATTERNS;
 }
 
 export function workstreamClasses(id, assigned = null, parents = null, shades = {}) {
