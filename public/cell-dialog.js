@@ -1,6 +1,7 @@
 import { h } from './dom.js';
 import { handoverFields, handoverError } from './handover-fields.js';
-import { launchFields, launchSummary, instructionsField } from './widgets.js';
+import { launchDraft, launchFields, launchSummary, instructionsField } from './widgets.js';
+import { disposeExtLaunch, extLaunchFields, readExtLaunch, validateExtLaunch } from './ext-launch-fields.js';
 
 const FORM = 'cell-dialog';
 const FOCUSABLE = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [href], [tabindex]:not([tabindex="-1"])';
@@ -18,6 +19,7 @@ export function openCellDialog(ui, mode, opener) {
 function closeDialog(ui) {
   const opener = ui.form(FORM)?.opener;
   ui.setForm(FORM, null);
+  disposeExtLaunch(FORM);
   if (opener) requestAnimationFrame(() => document.querySelector(`[data-focus-key="${CSS.escape(opener)}"]`)?.focus());
 }
 
@@ -72,7 +74,9 @@ export function cellDialog(ctx) {
     const instructions = mode === 'new' ? typed : (typed || undefined);
     const sourceError = handoverError(hive, cur, mode === 'new' ? null : taskId);
     if (sourceError) return fail(sourceError);
-    const queen = { handoverSourceSessionId: cur.handoverSourceSessionId || '', archiveSourceAfterHandover: cur.archiveSourceAfterHandover !== false, agent: cur.agent, model: cur.model, effort: cur.effort, autoCompactTokens: cur.autoCompactTokens, cwd: cur.cwd };
+    const extError = validateExtLaunch(FORM);
+    if (extError) return fail(extError);
+    const queen = { handoverSourceSessionId: cur.handoverSourceSessionId || '', archiveSourceAfterHandover: cur.archiveSourceAfterHandover !== false, agent: cur.agent || launchDraft(api, cur).agent, model: cur.model, effort: cur.effort, autoCompactTokens: cur.autoCompactTokens, cwd: cur.cwd, ext: readExtLaunch(FORM) };
     let msg;
     if (mode === 'new') {
       if (!cur.name?.trim()) return fail('Give the hive a name.');
@@ -106,6 +110,7 @@ export function cellDialog(ctx) {
           return;
         }
         ui.setForm(FORM, null);
+        disposeExtLaunch(FORM);
         if (frame.rootError) ctx.notice(`The hive was added, but its goal was not created: ${frame.rootError}`, { severity: 'error' });
         if (frame.launchError) ctx.notice(`The hive was added, but its queen did not launch: ${frame.launchError}. Launch it again from the hive; the task is kept.`, { severity: 'error' });
         if (mode === 'new') ui.openCell(frame.cellId);
@@ -124,6 +129,7 @@ export function cellDialog(ctx) {
       h('span', {}, `Launches a new session: ${launchSummary(api, v)}`),
       h('button', { type: 'button', class: 'hive-link-btn', onclick: () => set({ more: true }) }, 'Change'))
     : null;
+  const extFields = launching ? extLaunchFields(api, FORM, { draft: launchDraft(api, v), graph: ctx.boardGraph }) : null;
 
   const how = disclosure({
     id: 'hive-dialog-how',
@@ -153,6 +159,7 @@ export function cellDialog(ctx) {
       field('Name', h('input', { type: 'text', required: true, maxlength: '200', value: v.name || '', oninput: (e) => patch({ name: e.target.value }), 'data-focus-key': 'dialog-name', 'data-autofocus': '' })),
       field('Goal', h('textarea', { rows: '2', value: v.goal || '', placeholder: 'Optional. The outcome you want; you can refine it with the queen.', oninput: (e) => patch({ goal: e.target.value }), 'data-focus-key': 'dialog-goal' })),
       queenRow,
+      extFields,
       handoverFields(hive, v, set),
       how,
       more,
@@ -165,6 +172,7 @@ export function cellDialog(ctx) {
         taskGone ? 'The task you chose is no longer available. Choose a task and its queen again.' : null)
         : h('p', { class: 'hive-muted', 'data-autofocus': '', tabindex: '-1' }, 'Every task on the board is already a hive.'),
       queenRow,
+      extFields,
       taskId ? handoverFields(hive, v, set, taskId) : null,
       tasks.length ? how : null,
       tasks.length ? more : null,

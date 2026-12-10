@@ -45,7 +45,7 @@ for (const failure of [{ ok: false }, { ok: false, timeout: true }, { ok: true, 
     assert.equal(renders, before, 'failure must not trigger a render-driven retry');
     state.ui = ui;
     state.lastSig = 'unchanged';
-    const update = vm.runInNewContext(`({${updateCode}}).update`, { state, settlePlacements() {}, rerender() {} });
+    const update = vm.runInNewContext(`({${updateCode}}).update`, { state, settlePlacements() {}, rerender() {}, refreshExtLaunch() {} });
     update(state.root, null, { hive: {} });
     assert.equal(state.lastSig, 'unchanged', 'graph updates inside the cooldown do not force a retry');
     now = 1000;

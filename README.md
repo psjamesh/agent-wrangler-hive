@@ -80,6 +80,14 @@ The setting applies to Codex queens, workers and reviewers at launch, resume and
 
 An explicit hive choice takes precedence over `codex_approval` on `hive_spawn_worker` (or its review alias), as core gives extension policy answers precedence over stored launch settings. With **Use my Codex config**, an explicit `codex_approval` controls that launch and is stored by core for resume and fork; omitting it leaves core/user defaults untouched. Returning to **Use my Codex config** restores that stored policy, including an approval choice saved by an earlier launch. The hook answers the whole policy rather than merging with core's stored sandbox choice: **Ask me** and **Never ask** use core's default workspace-write sandbox, and **Approve for me** implies workspace-write. Agent Wrangler's host API requirement `^2.0.0` supports both the policy hook and per-launch approval option.
 
+### Other extensions' launch settings
+
+The **New hive**, **Add existing task** and **Launch a new queen…** forms show the fields that other installed extensions add to Agent Wrangler's own launch dialog, such as an extension that chooses the account a session runs under. Hive hosts them through the host's `api.dispatchFields` and does not interpret them. Their validation messages block the launch, just as in the board's dialog.
+
+Hive saves each extension's settings with the hive when you launch a queen from one of these forms. It then passes them to that queen and to every worker, reviewer, helper and automatic pickup it launches in the hive. They are also passed to a successor queen from `hive_handoff_queen`. Hive's own launch data always wins over a saved `hive` entry. A later queen launched from a form replaces the saved settings with that form's values. A retained reviewer resumes with its own settings, and sessions launched before a change keep theirs.
+
+Hive does not change agent, model or reviewer choices to suit an extension's settings. If those settings only work with one agent, choose that agent for the queen, the cluster worker profiles and both reviewer slots under **Settings → This hive → Reviewers**. The default reviewer policy picks a different provider from the builder, so it may pick an agent the settings cannot run.
+
 ### Topic destinations
 
 Every `hive_publish` and `hive_request_input` names where it goes: `reply_to`, `thread_id` or `new_topic {title, reason}`. Hive refuses a post or request without one and lists candidate topics; it never picks a topic for the caller.

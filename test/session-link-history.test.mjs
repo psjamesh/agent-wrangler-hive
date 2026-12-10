@@ -10,7 +10,7 @@ const updateCode = source.slice(start, source.indexOf('  unmount(el)', start));
 
 test('archived history survives frames that omit it and follows ones that carry it', () => {
   const state = { api: { state: () => null }, history: [], ui: { retryRelations: () => false }, requestNotifications() {} };
-  const update = vm.runInNewContext(`({${updateCode}}).update`, { state, settlePlacements() {}, rerender() {} });
+  const update = vm.runInNewContext(`({${updateCode}}).update`, { state, settlePlacements() {}, rerender() {}, refreshExtLaunch() {} });
   update({}, null, { sessions: [], history: [{ sessionId: 'old' }] });
   update({}, null, { sessions: [] });
   assert.match(sessionLinkProblem(state.graph.sessions, state.history, 'old'), /archived/);

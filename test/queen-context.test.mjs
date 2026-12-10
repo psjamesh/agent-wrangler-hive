@@ -8,7 +8,7 @@ const walk = (el) => el && typeof el === 'object' ? [el, ...el.children.flatMap(
 const widgets = fs.readFileSync(new URL('../public/widgets.js', import.meta.url), 'utf8').replace(/^import .*;\n/gm, '').replace(/export /g, '');
 const scope = { h };
 vm.createContext(scope);
-vm.runInContext(widgets + '\nthis.fields = launchFields; this.summary = launchSummary; this.instructions = instructionsField;', scope);
+vm.runInContext(widgets + '\nthis.fields = launchFields; this.summary = launchSummary; this.instructions = instructionsField; this.draft = launchDraft;', scope);
 const api = { agents: () => [{ id: 'a', controls: { autoCompact: { presets: [100000, 500000] } } }, { id: 'b', controls: { autoCompact: { presets: [50000, 1000000] } } }] };
 function fixture() {
   const forms = new Map();
@@ -21,7 +21,10 @@ const model = fs.readFileSync(new URL('../public/model.js', import.meta.url), 'u
 vm.runInNewContext(model + '\nthis.sources = eligibleHandoverSources;', widgetScope);
 const handoverCode = fs.readFileSync(new URL('../public/handover-fields.js', import.meta.url), 'utf8').replace(/^import .*;\n/gm, '').replace(/export /g, '');
 vm.runInNewContext(handoverCode + '\nthis.handoverFields = handoverFields; this.handoverError = handoverError;', Object.assign(widgetScope, { eligibleHandoverSources: widgetScope.sources }));
-const dialogScope = { ...widgetScope, h, launchFields: scope.fields, launchSummary: scope.summary, instructionsField: scope.instructions, sessionsInTask: () => [{ sessionId: 'existing' }], sessionLabel: () => 'Existing' };
+const extCode = fs.readFileSync(new URL('../public/ext-launch-fields.js', import.meta.url), 'utf8').replace(/^import .*;\n/gm, '').replace(/export /g, '');
+const extScope = { h, structuredClone };
+vm.runInNewContext(extCode + '\nObject.assign(this, { extLaunchFields, readExtLaunch, validateExtLaunch, disposeExtLaunch, disposeAllExtLaunch, refreshExtLaunch });', extScope);
+const dialogScope = { ...widgetScope, h, launchFields: scope.fields, launchSummary: scope.summary, launchDraft: scope.draft, instructionsField: scope.instructions, sessionsInTask: () => [{ sessionId: 'existing' }], sessionLabel: () => 'Existing', extLaunchFields: extScope.extLaunchFields, readExtLaunch: extScope.readExtLaunch, validateExtLaunch: extScope.validateExtLaunch, disposeExtLaunch: extScope.disposeExtLaunch };
 const dialogCode = fs.readFileSync(new URL('../public/cell-dialog.js', import.meta.url), 'utf8').replace(/^import .*;\n/gm, '').replace(/export /g, '');
 const { open, draw } = vm.runInNewContext(dialogCode + '\n({ open: openCellDialog, draw: cellDialog })', dialogScope);
 const control = (tree, key) => walk(tree).find((el) => el.attrs?.['data-focus-key'] === key);
@@ -113,4 +116,163 @@ test('replacement preselects current queen and clearing source archives nobody',
   assert(walk(tree).some(el => el.children.some(c => typeof c === 'string' && c.includes('archives nobody'))));
   walk(tree).find(el => el.tag === 'form').attrs.onsubmit({ preventDefault() {} });
   assert.equal(f.sent.at(-1).handoverSourceSessionId, '');
+});
+
+const plainOf = (v) => JSON.parse(JSON.stringify(v));
+function extFields(ext = { accounts: { profile: 'second' } }) {
+  const calls = { mounts: [], updates: [], unmounts: 0 };
+  let message = null;
+  const dispatchFields = {
+    mount(el, ctx, opts) {
+      calls.mounts.push({ el, ctx, opts });
+      return {
+        read: () => ({ model: 'ignored', ext: { ...ext, hive: { launchId: 'forged' } } }),
+        validate: () => message,
+        update: (ctx, graph) => calls.updates.push({ ctx, graph }),
+        unmount: () => { calls.unmounts += 1; },
+      };
+    },
+  };
+  return { calls, dispatchFields, block: (m) => { message = m; } };
+}
+
+test('new hive hosts other extensions\' launch fields once and sends only their ext slices', () => {
+  extScope.disposeAllExtLaunch();
+  const x = extFields();
+  const f = fixture(); f.api = { ...api, dispatchFields: x.dispatchFields };
+  f.boardGraph = { accounts: { list: [{ id: 'second' }] } };
+  open(f.ui, 'new', 'open');
+  f.ui.patchForm('cell-dialog', { name: 'Hive' });
+  let tree = draw(f);
+  const host = x.calls.mounts[0].el;
+  assert(walk(tree).includes(host));
+  assert.equal(x.calls.mounts[0].ctx.draft.agent, 'a');
+  assert.equal(x.calls.mounts[0].opts.saved, null);
+  assert.deepEqual(plainOf(x.calls.updates.at(-1).graph), { accounts: { list: [{ id: 'second' }] } });
+  tree = draw(f);
+  assert.equal(x.calls.mounts.length, 1);
+  assert.equal(x.calls.updates.length, 1);
+  f.ui.patchForm('cell-dialog', { agent: 'b' });
+  tree = draw(f);
+  assert(walk(tree).includes(host));
+  assert.equal(x.calls.updates.at(-1).ctx.draft.agent, 'b');
+  x.block('Account "Second" cannot run Claude');
+  walk(tree).find((el) => el.tag === 'form').attrs.onsubmit({ preventDefault() {} });
+  assert.equal(f.sent.length, 0);
+  assert.match(f.ui.form('cell-dialog').error, /cannot run Claude/);
+  x.block(null);
+  tree = draw(f);
+  walk(tree).find((el) => el.tag === 'form').attrs.onsubmit({ preventDefault() {} });
+  assert.deepEqual(plainOf(f.sent[0].queen.ext), { accounts: { profile: 'second' } });
+  assert.equal(f.sent[0].queen.model, undefined);
+  assert.equal(f.sent[0].queen.agent, 'b');
+  extScope.disposeExtLaunch('cell-dialog');
+  assert.equal(x.calls.unmounts, 1);
+});
+
+test('without the host dispatch field API the launch sends no ext and the stored settings stay', () => {
+  extScope.disposeAllExtLaunch();
+  const f = fixture(); open(f.ui, 'new', 'open');
+  f.ui.patchForm('cell-dialog', { name: 'Hive' });
+  const tree = draw(f);
+  walk(tree).find((el) => el.tag === 'form').attrs.onsubmit({ preventDefault() {} });
+  assert.equal(f.sent[0].queen.ext, undefined);
+  assert.equal(f.sent[0].queen.agent, 'a', 'the launch uses the agent the form shows');
+});
+
+test('a queen relaunch offers the hive\'s saved settings and sends the dialog\'s ext slices', () => {
+  extScope.disposeAllExtLaunch();
+  const x = extFields({ accounts: { profile: null } });
+  const source = fs.readFileSync(new URL('../public/cell-view.js', import.meta.url), 'utf8');
+  const code = source.slice(source.indexOf('function queenBar('), source.indexOf('\nconst LAUNCH_TEXT'));
+  const queenBar = vm.runInNewContext(code + '\nqueenBar', { ...dialogScope, launchState: () => null, sessionButton: () => h('span', {}, 'Current') });
+  const f = fixture(); f.api = { ...api, dispatchFields: x.dispatchFields };
+  const cell = { id: 'cell', taskId: 'task', sessionExt: { accounts: { profile: 'second' } } };
+  let tree = queenBar(f, cell);
+  walk(tree).find((el) => el.tag === 'button').attrs.onclick();
+  tree = queenBar(f, cell);
+  assert.deepEqual(plainOf(x.calls.mounts[0].opts.saved), { accounts: { profile: 'second' } });
+  assert.equal(x.calls.mounts[0].ctx.mode, 'hive-queen');
+  assert(walk(tree).some((el) => el.children.some((c) => typeof c === 'string' && c.includes('replaces them'))));
+  walk(tree).find((el) => el.tag === 'form').attrs.onsubmit({ preventDefault() {} });
+  assert.deepEqual(plainOf(f.sent.at(-1).ext), { accounts: { profile: null } });
+  extScope.disposeAllExtLaunch();
+});
+
+test('open launch forms get board graph updates without remounting, except while the human is using them', () => {
+  extScope.disposeAllExtLaunch();
+  const x = extFields();
+  const f = fixture(); f.api = { ...api, dispatchFields: x.dispatchFields };
+  open(f.ui, 'new', 'open');
+  f.ui.patchForm('cell-dialog', { name: 'Hive' });
+  f.boardGraph = { accounts: { list: [] } };
+  draw(f);
+  const host = x.calls.mounts[0].el;
+  const next = { accounts: { list: [{ id: 'second' }] } };
+  extScope.refreshExtLaunch(next, null);
+  assert.equal(x.calls.updates.at(-1).graph, next);
+  assert.equal(x.calls.updates.at(-1).ctx.draft.agent, 'a');
+  const count = x.calls.updates.length;
+  extScope.refreshExtLaunch(next, null);
+  assert.equal(x.calls.updates.length, count);
+  host.contains = (el) => el === 'inside';
+  extScope.refreshExtLaunch({ accounts: { list: [] } }, 'inside');
+  assert.equal(x.calls.updates.length, count);
+  const later = { accounts: { list: [{ id: 'third' }] } };
+  f.boardGraph = later;
+  draw(f);
+  assert.equal(x.calls.updates.at(-1).graph, later);
+  assert.equal(x.calls.mounts.length, 1);
+  extScope.disposeAllExtLaunch();
+});
+
+test('a graph-only board update reaches an open form through the view update without a render or remount', () => {
+  extScope.disposeAllExtLaunch();
+  const x = extFields();
+  const f = fixture(); f.api = { ...api, dispatchFields: x.dispatchFields };
+  open(f.ui, 'new', 'open');
+  f.ui.patchForm('cell-dialog', { name: 'Hive' });
+  f.boardGraph = { accounts: { list: [{ id: 'first' }] } };
+  draw(f);
+  const client = fs.readFileSync(new URL('../public/client.js', import.meta.url), 'utf8');
+  const start = client.indexOf('  update(el, session, graph) {');
+  const updateCode = client.slice(start, client.indexOf('  unmount(el)', start));
+  let renders = 0;
+  const state = { api: { state: () => null }, history: [], ui: { retryRelations: () => false } };
+  const update = vm.runInNewContext(`({${updateCode}}).update`, { state, settlePlacements() {}, rerender: () => renders++, refreshExtLaunch: extScope.refreshExtLaunch });
+  const second = { sessions: [], accounts: { list: [{ id: 'second' }] } };
+  update({}, null, second);
+  assert.equal(x.calls.updates.at(-1).graph, second);
+  assert.equal(plainOf(x.calls.updates.at(-1).ctx.draft).agent, 'a');
+  assert.equal(x.calls.mounts.length, 1);
+  assert.equal(x.calls.unmounts, 0);
+  extScope.disposeAllExtLaunch();
+  assert.equal(x.calls.unmounts, 1);
+  update({}, null, { sessions: [], accounts: { list: [] } });
+  assert.equal(x.calls.updates.at(-1).graph, second, 'a disposed host gets no further updates');
+});
+
+test('a graph held back while a field has focus is applied on focus out and before validation or read', () => {
+  extScope.disposeAllExtLaunch();
+  const x = extFields();
+  const listeners = {};
+  const f = fixture();
+  f.api = { ...api, dispatchFields: { mount(el, ctx, opts) { el.addEventListener = (type, fn) => { listeners[type] = fn; }; el.contains = (n) => n === 'inside'; return x.dispatchFields.mount(el, ctx, opts); } } };
+  open(f.ui, 'new', 'open');
+  f.ui.patchForm('cell-dialog', { name: 'Hive' });
+  f.boardGraph = { accounts: { list: [{ id: 'first' }] } };
+  const tree = draw(f);
+  const second = { accounts: { list: [{ id: 'second' }] } };
+  extScope.refreshExtLaunch(second, 'inside');
+  assert.notEqual(x.calls.updates.at(-1).graph, second, 'not rebuilt while in use');
+  listeners.focusout({ relatedTarget: 'inside' });
+  assert.notEqual(x.calls.updates.at(-1).graph, second, 'focus moving within the host keeps it pending');
+  listeners.focusout({ relatedTarget: 'launch-button' });
+  assert.equal(x.calls.updates.at(-1).graph, second);
+  const third = { accounts: { list: [{ id: 'third' }] } };
+  extScope.refreshExtLaunch(third, 'inside');
+  walk(tree).find((el) => el.tag === 'form').attrs.onsubmit({ preventDefault() {} });
+  assert.equal(x.calls.updates.at(-1).graph, third, 'submit validates and reads against the newest graph');
+  assert.equal(x.calls.mounts.length, 1);
+  extScope.disposeAllExtLaunch();
 });
