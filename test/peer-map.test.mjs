@@ -85,7 +85,7 @@ function mapFixture({contact=false,enclosed=false,hiveHidingStart=true,related=n
       return { el: element };
     },
     canRenameBead: () => false, startBeadRename() {},
-    closedButton: () => null, workstreamMenu: (o) => { menu = o; return []; }, groupClosed: () => false,
+    closedButton: () => null, workstreamMenu: (o) => { menu = o; return []; }, groupClosed: () => false, menuEntriesFor: (ctx, cell, bead) => [{ key: `stub:${bead.id}`, kind: 'stub' }],
     focusTile(id) { located.push(id); }, revealWarning: () => 'Move this region?',
     confirmHive: async (message, opts) => { asked.push({ message, opts }); return asked.answer ?? true; },
     document: { querySelector: () => null },

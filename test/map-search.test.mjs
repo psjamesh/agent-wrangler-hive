@@ -1052,3 +1052,66 @@ test('map menu offers no rename for closed work or a retired hive', t => {
   f.tile('title').fire('keydown', { key: 'F10', shiftKey: true }); f.draw();
   assert.equal(f.top.querySelector('[data-focus-key="wsmenu:rename"]'), null);
 });
+
+test('cell menu opens bound sessions, the worker diff and the PR, disabling what does not apply', t => {
+  const f = fixture(t);
+  const cell = f.ctx.hive.cells.cell;
+  f.ctx.graph = { sessions: [{ sessionId: 'w1', name: 'Builder', status: 'working' }, { sessionId: 'r1', name: 'Checker', status: 'idle', archived: true }] };
+  f.beads.title.ownerSessionId = 'w1';
+  cell.bindings = [{ beadId: 'title', sessionId: 'w1', role: 'worker' }, { beadId: 'title', sessionId: 'r1', role: 'review' }];
+  cell.pullRequests = [{ url: 'https://github.com/o/r/pull/12', number: 12, state: 'OPEN', beadIds: ['title'], cellId: 'cell' }];
+  f.draw();
+  f.tile('title').fire('contextmenu', { button: 2, clientX: 40, clientY: 40 }); f.draw();
+  const menu = f.top.querySelector('.hive-wsmenu');
+  const worker = menu.querySelector('[data-focus-key="wsmenu:session:w1"]');
+  assert.equal(worker.tagName, 'a');
+  assert.equal(worker.getAttribute('href'), '#session=w1');
+  assert.match(worker.textContent, /Open worker: Builder/);
+  const reviewer = menu.querySelector('[data-focus-key="wsmenu:session:r1"]');
+  assert.equal(reviewer.getAttribute('aria-disabled'), 'true');
+  assert.equal(reviewer.getAttribute('href'), null);
+  assert.match(reviewer.textContent, /Session archived/);
+  const pr = menu.querySelector('[data-focus-key="wsmenu:pr:https://github.com/o/r/pull/12"]');
+  assert.equal(pr.getAttribute('href'), 'https://github.com/o/r/pull/12/files');
+  assert.equal(pr.getAttribute('target'), '_blank');
+  assert.equal(pr.getAttribute('rel'), 'noopener noreferrer');
+  assert.ok(menu.querySelector('[data-focus-key="wsmenu:close-request"]'), 'existing actions stay');
+  const inspected = [];
+  f.ui.inspect = (...args) => inspected.push(args);
+  menu.querySelector('[data-focus-key="wsmenu:diff"]').fire('click');
+  assert.deepEqual(inspected, [['w1', { view: 'diff' }]]);
+  f.draw();
+  assert.equal(f.top.querySelector('[data-focus-key="wsmenu:diff"]'), null);
+});
+
+test('closed cells keep a menu while they have a PR, with no worker diff once the worker is gone', t => {
+  const f = fixture(t);
+  const cell = f.ctx.hive.cells.cell;
+  f.beads.done.ownerSessionId = 'gone1';
+  cell.pullRequests = [{ url: 'https://github.com/o/r/pull/3', number: 3, state: 'MERGED', beadIds: ['done'], cellId: 'cell' }];
+  f.ui.setHideDoneForHive('cell', false);
+  f.draw();
+  const tile = f.tile('done');
+  assert.ok(tile, 'done tile is drawn');
+  tile.fire('keydown', { key: 'ContextMenu' }); f.draw();
+  const menu = f.top.querySelector('.hive-wsmenu');
+  assert.equal(menu.querySelector('[data-focus-key="wsmenu:diff"]').getAttribute('aria-disabled'), 'true');
+  assert.match(menu.querySelector('[data-focus-key="wsmenu:diff"]').textContent, /Worker session not on the board/);
+  assert.match(menu.querySelector('[data-focus-key="wsmenu:pr:https://github.com/o/r/pull/3"]').textContent, /PR #3 \(merged\)/);
+  assert.equal(menu.querySelector('[data-focus-key="wsmenu:close-request"]'), null);
+});
+
+test('the inspector opens a session on its diff when asked', t => {
+  const saved = Object.fromEntries(['Node', 'document'].map(k => [k, globalThis[k]]));
+  Object.assign(globalThis, { Node: Element, document: { createElement: t => new Element(t), createElementNS: (_, t) => new Element(t), createTextNode: t => Object.assign(new Element('#text'), { text: t }), body: new Element('body'), querySelector: () => null, addEventListener() {}, removeEventListener() {} } });
+  t.after(() => Object.assign(globalThis, saved));
+  const mounts = [], shows = [];
+  client.register({ api: { storage: { get() {}, set() {}, remove() {} }, mountSession: (el, id, opts) => { mounts.push([id, opts]); return { sessionId: id, show: (sid, o) => shows.push([sid, o]), unmount() {} }; } }, register() {} });
+  const ui = createUi();
+  ui.inspect('w1', { view: 'diff' });
+  ui.inspect('w2');
+  ui.inspect('w2', { view: 'diff' });
+  assert.deepEqual(mounts, [['w1', { view: 'diff' }]]);
+  assert.deepEqual(shows, [['w2', undefined], ['w2', { view: 'diff' }]]);
+  ui.closeInspector();
+});
