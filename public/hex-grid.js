@@ -993,17 +993,24 @@ function wireTile({ g, it, toWorld, snap, onClick, onActivate, onSelect, onMove,
   });
 }
 
+const stroke = (d, width) => h('svg:path', { d, fill: 'none', stroke: '#fff', 'stroke-width': width, 'stroke-linejoin': 'round' });
+const bar = (width, height) => h('svg:rect', { width, height, fill: '#fff' });
 const SUB_PATTERN_SHAPES = [
-  { w: 14, rotate: 45, marks: w => [h('svg:rect', { width: 5, height: w, fill: '#fff' })] },
-  { w: 14, rotate: -45, marks: w => [h('svg:rect', { width: 5, height: w, fill: '#fff' })] },
-  { w: 12, rotate: 0, marks: w => [h('svg:circle', { cx: w / 2, cy: w / 2, r: 3.2, fill: '#fff' })] },
-  { w: 16, rotate: 45, marks: w => [h('svg:rect', { width: 3.5, height: w, fill: '#fff' }), h('svg:rect', { width: w, height: 3.5, fill: '#fff' })] },
+  { name: 'diagonal stripes', w: 28, h: 28, rotate: 45, marks: () => [bar(10, 28)] },
+  { name: 'opposite diagonal stripes', w: 28, h: 28, rotate: -45, marks: () => [bar(10, 28)] },
+  { name: 'polka dots', w: 24, h: 24, rotate: 0, marks: () => [h('svg:circle', { cx: 12, cy: 12, r: 6.4, fill: '#fff' })] },
+  { name: 'cross-hatch', w: 32, h: 32, rotate: 45, marks: () => [bar(7, 32), bar(32, 7)] },
+  { name: 'horizontal stripes', w: 28, h: 28, rotate: 0, marks: () => [bar(28, 10)] },
+  { name: 'vertical stripes', w: 28, h: 28, rotate: 0, marks: () => [bar(10, 28)] },
+  { name: 'zigzag', w: 32, h: 28, rotate: 0, marks: () => [stroke('M-8 20 L8 6 L24 20 L40 6', 7)] },
+  { name: 'waves', w: 40, h: 28, rotate: 0, marks: () => [stroke('M0 14 Q10 2 20 14 T40 14', 7)] },
+  { name: 'square grid', w: 32, h: 32, rotate: 0, marks: () => [bar(7, 32), bar(32, 7)] },
 ];
 
 function subPatternMasks(id, size) {
   const box = { x: -2 * size, y: -2 * size, width: 4 * size, height: 4 * size };
   return SUB_PATTERN_SHAPES.flatMap((p, i) => [
-    h('svg:pattern', { id: `${id}-pp-${i}`, patternUnits: 'userSpaceOnUse', width: p.w, height: p.w, patternTransform: `rotate(${p.rotate})` }, ...p.marks(p.w)),
+    h('svg:pattern', { id: `${id}-pp-${i}`, patternUnits: 'userSpaceOnUse', width: p.w, height: p.h, patternTransform: `rotate(${p.rotate})` }, ...p.marks()),
     h('svg:mask', { id: `${id}-pat-${i}`, maskUnits: 'userSpaceOnUse', ...box }, h('svg:rect', { ...box, fill: `url(#${id}-pp-${i})` })),
   ]);
 }

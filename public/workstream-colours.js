@@ -1,5 +1,5 @@
 export const WORKSTREAM_COLOURS = 10;
-export const SUB_PATTERNS = 4;
+export const SUB_PATTERNS = 9;
 
 const slotGap = (a, b) => {
   const d = Math.abs(a - b) % WORKSTREAM_COLOURS;
