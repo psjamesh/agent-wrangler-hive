@@ -888,13 +888,16 @@ body.light .hive-root { --hive-ws-l: 0.52; }
 .hive-ws-shade1 { --ws: oklch(from var(--ws-base) calc(l + 0.05) c calc(h + 6)); }
 .hive-ws-shade2 { --ws: oklch(from var(--ws-base) calc(l + 0.05) c calc(h - 6)); }
 .hive-ws-shade3 { --ws: oklch(from var(--ws-base) calc(l - 0.05) c calc(h + 6)); }
-.hive-ws-shade4 { --ws: oklch(from var(--ws-base) calc(l + 0.08) c h); }
+.hive-ws-shade4 { --ws: oklch(from var(--ws-base) calc(l + 0.05) c h); }
 
 /* With the global pattern setting on, a faint pattern in the cluster colour
    covers every tile of a sub-cluster, one pattern per sibling, under the rim
-   and text. */
+   and text. Headings already carry a tint, so theirs is fainter to keep the
+   subtitle above 4.5:1; closed work stays plainly grey. */
 .hive-hex-pattern { display: none; pointer-events: none; }
 .hive-root.hive-sub-pattern .hive-hex-pattern { display: inline; fill: var(--ws); opacity: 0.16; }
+.hive-root.hive-sub-pattern .hive-bead.is-head .hive-hex-pattern { opacity: 0.1; }
+.hive-root.hive-sub-pattern .hive-bead.hive-status-closed .hive-hex-pattern { display: none; }
 
 .hive-group-outline[class*="hive-ws-c"] { stroke: var(--ws); }
 .hive-bead.has-ws .hive-hex-shape { fill: color-mix(in srgb, var(--ws) 26%, var(--hive-tile)); }
