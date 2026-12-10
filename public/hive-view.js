@@ -437,21 +437,23 @@ function cellMap(ctx, cell, related = null, previous = null) {
     const g = it && map.el.querySelector?.(`[data-tile-id="${CSS.escape(id)}"]`);
     g?.setAttribute('transform', `translate(${it.x.toFixed(1)} ${it.y.toFixed(1)})`);
   };
-  const profileNote = (plan) => {
-    if (hive.beads[plan.beadId]?.hasWorkerProfile) return 'It keeps its own worker profile.';
-    for (let at = hive.beads[plan.destId]; at; at = hive.beads[at.parentId]) if (at.kind === 'workstream' && at.hasWorkerProfile) return 'Workers launched on it from now on use that cluster’s worker profile.';
+  const liveBeads = () => ctx.current?.hive?.beads || hive.beads;
+  const profileNote = (beads, plan) => {
+    if (beads[plan.beadId]?.hasWorkerProfile) return 'It keeps its own worker profile.';
+    for (let at = beads[plan.destId]; at; at = beads[at.parentId]) if (at.kind === 'workstream' && at.hasWorkerProfile) return 'Workers launched on it from now on use that cluster’s worker profile.';
     return 'That cluster has no worker profile.';
   };
   const reparent = async (id, plan) => {
     homeTile(id);
     if (!plan.ok) { ctx.notice(plan.reason); return; }
-    const bead = hive.beads[plan.beadId];
-    const dest = hive.beads[plan.destId];
-    const top = hive.beads[plan.topId] || dest;
+    const beads = liveBeads();
+    const bead = beads[plan.beadId];
+    const dest = beads[plan.destId];
+    const top = beads[plan.topId] || dest;
     const into = plan.destId === plan.topId ? '' : `, into ${dest.title || plan.destId}`;
-    if (plan.cross && !await confirmHive(`Move “${bead.title || plan.beadId}” to the ${top.title || plan.topId} cluster${into}? It takes that cluster’s colour. ${profileNote(plan)}${bead.assignee ? ' The worker holding it carries on and is told about the move.' : ''}`, { title: 'Move to another cluster', accept: 'Move', skipToday: 'hive:skip-cross-cluster-move' })) return;
+    if (plan.cross && !await confirmHive(`Move “${bead.title || plan.beadId}” to the ${top.title || plan.topId} cluster${into}? It takes that cluster’s colour. ${profileNote(beads, plan)}${bead.assignee ? ' The worker holding it carries on and is told about the move.' : ''}`, { title: 'Move to another cluster', accept: 'Move', skipToday: 'hive:skip-cross-cluster-move' })) return;
     ui.sendPlacement(
-      { type: 'hive-bead-reparent', cellId: cell.id, beadId: plan.beadId, parentId: plan.destId, expectedUpdatedAt: bead.updatedAt, positions: plan.positions, base, ...(plan.stack?.length ? { stack: plan.stack } : {}) },
+      { type: 'hive-bead-reparent', cellId: cell.id, beadId: plan.beadId, parentId: plan.destId, expectedUpdatedAt: liveBeads()[plan.beadId]?.updatedAt ?? bead.updatedAt, positions: plan.positions, base, ...(plan.stack?.length ? { stack: plan.stack } : {}) },
       { kind: 'beads', cellId: cell.id, positions: plan.positions },
       { onReply: (reply) => {
         if (!reply.ok) return;
@@ -739,10 +741,11 @@ export function renderHive(ctx) {
     let cached = hiveViews.get(ui);
     if (!cached || cached.cellId !== cell.id) {
       disposeMap(cached?.map);
-      cached = { cellId: cell.id, beadReference: {} };
+      cached = { cellId: cell.id, beadReference: {}, current: {} };
       hiveViews.set(ui, cached);
     }
-    const cellCtx = { ...ctx, beadReference: cached.beadReference };
+    cached.current.hive = hive;
+    const cellCtx = { ...ctx, beadReference: cached.beadReference, current: cached.current };
     const panels = cellPanels(cellCtx, cell);
     if (!cached.top) cached.top = h('div', { class: 'hive-cellview', onkeydown: panels.onKeyDown });
     const root = cell.rootBeadId ? hive.beads[cell.rootBeadId] : null;

@@ -218,6 +218,22 @@ test('dropping a cell on another cluster sends one reparent, confirming only acr
   assert.match(f.asked.at(-1).message, /colour\. It keeps its own worker profile\. The worker/);
 });
 
+test('a reparent drop sends the cell’s current revision and profile even when the map is reused', async () => {
+  const f = mapFixture({ contact: true, cached: true });
+  Object.assign(f.beads, { other: { id: 'other', parentId: 'root', kind: 'workstream', status: 'open', title: 'Other' }, o1: { id: 'o1', parentId: 'other', kind: 'work', status: 'open', title: 'O1' }, c1: { id: 'c1', parentId: 'parent', kind: 'work', status: 'open', title: 'C1', updatedAt: 'v1' } });
+  Object.assign(f.saved, { other: { q: 10, r: 0 }, o1: { q: 11, r: 0 }, c1: { q: -1, r: 0 } });
+  f.render();
+  const renders = f.mapRenders();
+  f.ctx.hive = { ...f.ctx.hive, beads: { ...f.ctx.hive.beads, c1: { ...f.beads.c1, updatedAt: 'v2' }, other: { ...f.beads.other, hasWorkerProfile: true } } };
+  f.render();
+  assert.equal(f.mapRenders(), renders, 'the map is reused');
+  const at = (id) => f.options().items.find((i) => i.id === id).local;
+  f.options().onDrop('c1', at('o1'));
+  await new Promise((r) => setImmediate(r));
+  assert.match(f.asked.at(-1).message, /use that cluster’s worker profile/);
+  assert.equal(f.sent.at(-1).expectedUpdatedAt, 'v2');
+});
+
 test('map rerenders retain a no-fit detached child after unrelated space is freed', () => {
   const f = mapFixture({ enclosed: true });
   assert.equal(f.detached().has('child'), true);
