@@ -59,7 +59,7 @@ test('all nested heading and parent labels exceed 4.5:1 across both themes and e
   const result = await call('Runtime.evaluate', { expression: `new Promise((resolve,reject)=>{const deadline=Date.now()+5000;const check=()=>{if(window.measure)resolve([window.measure(false),window.measure(true)]);else if(Date.now()>deadline)reject(Error('Preview did not load'));else setTimeout(check,25)};check()})`, awaitPromise: true, returnByValue: true });
   assert.equal(result.exceptionDetails, undefined);
   for (const [index, samples] of result.result.value.entries()) {
-    assert.equal(samples.length, 60);
+    assert.equal(samples.length, 100);
     for (const sample of samples) assert.ok(sample.ratio >= 4.5, `${index ? 'dark' : 'light'} ${JSON.stringify(sample)}`);
     t.diagnostic(`${index ? 'dark' : 'light'} minimum contrast ${Math.min(...samples.map(s => s.ratio)).toFixed(2)}:1`);
   }
