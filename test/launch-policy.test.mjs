@@ -369,10 +369,28 @@ for (const git of [true, false]) test(`work launch in ${git ? 'git' : 'non-git'}
   const { calls } = recordSpawns(f);
   const cwd = launchDirectory(t, git);
   await workers.spawnWorker(f.rt, f.host, f.actor(), { bead_id: 'a', intent: 'build', cwd });
-  assert.deepEqual(calls[0].worktree, git ? { auto: true } : undefined);
+  assert.deepEqual(calls[0].worktree, git ? { auto: true, branch: 'a-a' } : undefined);
 });
 
-for (const worktree of [{ auto: false, branch: 'chosen' }, { auto: true, base: 'origin/main' }]) test(`work launch preserves explicit worktree ${JSON.stringify(worktree)}`, async t => {
+test('work launch names its auto worktree branch from the cell id and title', async t => {
+  const f = fixture();
+  f.live.a.title = "Allow toolbox bootstrap from any machine in the site's pool";
+  const { calls } = recordSpawns(f);
+  await workers.spawnWorker(f.rt, f.host, f.actor(), { bead_id: 'a', intent: 'build', cwd: launchDirectory(t) });
+  assert.deepEqual(calls[0].worktree, { auto: true, branch: 'a-allow-toolbox-bootstrap-from-any-machine-in-the' });
+});
+
+test('explicit auto worktree without a branch gets the cell branch and keeps its base', async t => {
+  const f = fixture();
+  f.live.a.title = 'Ship it';
+  const { calls } = recordSpawns(f);
+  const worktree = { auto: true, base: 'origin/main' };
+  await workers.spawnWorker(f.rt, f.host, f.actor(), { bead_id: 'a', intent: 'build', cwd: launchDirectory(t), worktree });
+  assert.deepEqual(calls[0].worktree, { auto: true, base: 'origin/main', branch: 'a-ship-it' });
+  assert.deepEqual(worktree, { auto: true, base: 'origin/main' });
+});
+
+for (const worktree of [{ auto: false, branch: 'chosen' }, { auto: true, branch: 'chosen' }, { auto: false }]) test(`work launch preserves explicit worktree ${JSON.stringify(worktree)}`, async t => {
   const f = fixture();
   const { calls } = recordSpawns(f);
   await workers.spawnWorker(f.rt, f.host, f.actor(), { bead_id: 'a', intent: 'build', cwd: launchDirectory(t), worktree });

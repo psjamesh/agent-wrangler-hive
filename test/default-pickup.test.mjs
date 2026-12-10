@@ -263,5 +263,24 @@ test('saved pickup profile without worktree gets the git worktree default at lau
   defaults(f);
   await run(f);
   assert.equal(f.spawned.length, 1);
-  assert.deepEqual(f.spawned[0].worktree, { auto: true });
+  assert.deepEqual(f.spawned[0].worktree, { auto: true, branch: 'a-a' });
+});
+
+test('automatic pickup names the worktree branch from the cell without changing the saved profile', async () => {
+  const f = pickupFixture();
+  defaults(f);
+  f.live.a.title = 'Allow toolbox bootstrap (ED-53)';
+  await run(f);
+  assert.equal(f.spawned.length, 1);
+  assert.deepEqual(f.spawned[0].worktree, { auto: true, branch: 'a-allow-toolbox-bootstrap-ed-53' });
+  assert.deepEqual(f.live.ws.metadata.hive_pickup.workerProfile.worktree, { auto: true });
+  assert.equal(JSON.stringify(f.doc()).includes('a-allow-toolbox'), false);
+});
+
+test('automatic pickup keeps a profile branch', async () => {
+  const f = pickupFixture();
+  f.profile.worktree = { auto: true, branch: 'chosen' };
+  defaults(f);
+  await run(f);
+  assert.deepEqual(f.spawned[0].worktree, { auto: true, branch: 'chosen' });
 });
