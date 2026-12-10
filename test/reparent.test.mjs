@@ -229,9 +229,9 @@ test('a held cell moves and its holder and bound sessions are told, naming the n
   assert.equal(reply.ok, true, reply.error);
   assert.equal(f.rt.snapshots.graph.beads.a.parentId, 'other');
   assert.equal(f.rt.snapshots.graph.beads.a.assignee, 'aw:worker-1');
-  assert.deepEqual(f.delivered.map((d) => d.id), ['queen', 'worker-1', 'helper-1']);
-  assert.match(f.delivered[0].message, /in another cluster\. Workers launched on it from now on use that cluster's worker profile\. Its 2 sessions were told\./);
-  for (const d of f.delivered.slice(1)) assert.equal(d.message, '[Hive] The human moved your cell a "a" on the map to other "OTHER". Keep going; nothing changes for this session. Workers launched on it from now on use that cluster\'s worker profile.');
+  assert.deepEqual(f.delivered.map((d) => d.id), ['worker-1', 'helper-1', 'queen']);
+  assert.match(f.delivered[2].message, /in another cluster\. Workers launched on it from now on use that cluster's worker profile\. Its 2 sessions were told\./);
+  for (const d of f.delivered.slice(0, 2)) assert.equal(d.message, '[Hive] The human moved your cell a "a" on the map to other "OTHER". Keep going; nothing changes for this session. Workers launched on it from now on use that cluster\'s worker profile.');
 });
 
 test('a move into a sub-cluster names its top-level cluster to the holder', async () => {
@@ -302,5 +302,48 @@ test('the map learns which clusters and cells carry their own worker profile', (
   assert.equal(slimBead(f.rt, f.rt.snapshots.graph, 'other').hasWorkerProfile, true);
   assert.equal('hasWorkerProfile' in slimBead(f.rt, f.rt.snapshots.graph, 'ws'), false);
   assert.equal('profile' in (slimBead(f.rt, f.rt.snapshots.graph, 'other').pickup || {}), false);
+});
+
+test('a cell whose automatic worker already started moves; a pickup still waiting to retry is refused', async () => {
+  for (const [retryPending, ok] of [[false, true], [true, false]]) {
+    const f = serverFixture();
+    f.live.a.assignee = 'aw:worker-1';
+    f.live.a.status = 'in_progress';
+    f.live.a.metadata.hive_pickup = { armed: true, armToken: 'arm1', cellId: 'cell' };
+    f.live.other.metadata.hive_pickup = { workerProfile: f.profile };
+    f.doc().workerLaunches.l1 = { id: 'l1', beadId: 'a', cellId: 'cell', armToken: 'arm1', state: 'launched' };
+    f.doc().pickupAttempts = { arm1: { token: 'arm1', beadId: 'a', cellId: 'cell', launchId: 'l1', ...(retryPending ? { retryPending: true } : {}) } };
+    f.rt.snapshots.graph = f.graph();
+    const reply = await f.send({ parentId: 'other', positions: {} });
+    assert.equal(reply.ok, ok, reply.error);
+    assert.equal(f.live.a.dependencies[0].depends_on_id, ok ? 'other' : 'ws');
+    if (!ok) assert.match(reply.error, /about to start on this cell/);
+  }
+});
+
+test('a session that could not be told is logged and named to the queen', async () => {
+  const f = serverFixture();
+  const logged = [];
+  f.rt.log = (line) => logged.push(line);
+  f.live.a.assignee = 'aw:worker-1';
+  f.doc().bindings.cell = [{ sessionId: 'helper-1', beadId: 'a', role: 'helper', active: true }];
+  f.rt.snapshots.graph = f.graph();
+  const deliver = f.host.deliver;
+  f.host.deliver = async (id, message) => id === 'worker-1' ? { mode: 'error', error: 'Mail refused' } : deliver(id, message);
+  const reply = await f.send({ parentId: 'other', positions: {} });
+  assert.equal(reply.ok, true, reply.error);
+  assert.deepEqual(f.delivered.map((d) => d.id), ['helper-1', 'queen']);
+  assert.match(f.delivered[1].message, /Telling worker-1 about the move failed or could not be confirmed; 1 of 2 sessions were told\. No action needed/);
+  assert.ok(logged.some((line) => /telling worker-1 that a moved failed: Mail refused/.test(line)), logged.join('\n'));
+  const solo = serverFixture();
+  const soloLog = [];
+  solo.rt.log = (line) => soloLog.push(line);
+  solo.live.a.assignee = 'aw:worker-1';
+  solo.rt.snapshots.graph = solo.graph();
+  const soloDeliver = solo.host.deliver;
+  solo.host.deliver = async (id, message) => id === 'worker-1' ? { outcome: 'unknown' } : soloDeliver(id, message);
+  assert.equal((await solo.send({ parentId: 'other', positions: {} })).ok, true);
+  assert.match(solo.delivered.at(-1).message, /another cluster\. Telling worker-1 about the move failed or could not be confirmed\. No action needed/);
+  assert.ok(soloLog.some((line) => /telling worker-1 that a moved could not be confirmed/.test(line)), soloLog.join('\n'));
 });
 
