@@ -1131,3 +1131,15 @@ test('cell menu keeps wheel scrolling to itself and activates links with Space',
   assert.equal(e.defaultPrevented, true);
   assert.equal(clicked, 1);
 });
+
+test('opening a PR from the cell menu returns focus to its tile', async t => {
+  const f = fixture(t);
+  f.ctx.hive.cells.cell.pullRequests = [{ url: 'https://github.com/o/r/pull/5', number: 5, state: 'OPEN', beadIds: ['title'], cellId: 'cell' }];
+  f.draw();
+  f.tile('title').fire('keydown', { key: 'ContextMenu' }); f.draw();
+  f.top.querySelector('[data-focus-key="wsmenu:pr:https://github.com/o/r/pull/5"]').fire('click');
+  await new Promise(r => setTimeout(r, 0));
+  assert.equal(document.activeElement.dataset.tileId, 'title');
+  f.draw();
+  assert.equal(f.top.querySelector('[data-focus-key="wsmenu:pr:https://github.com/o/r/pull/5"]'), null);
+});

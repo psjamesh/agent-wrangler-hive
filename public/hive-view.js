@@ -593,7 +593,7 @@ function cellMap(ctx, cell, related = null, previous = null) {
     if (entry.kind === 'diff') {
       ui.setForm('wsMenu', null);
       ui.inspect(entry.sessionId, { view: 'diff' });
-    } else setTimeout(() => ui.setForm('wsMenu', null), 0);
+    } else setTimeout(entry.kind === 'pr' ? closeMenu : () => ui.setForm('wsMenu', null), 0);
   };
   const openMenu = (headId, at) => {
     const current = ui.form('wsMenu');
