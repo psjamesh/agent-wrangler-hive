@@ -38,6 +38,7 @@ test('createUi exposes the same public methods', () => {
   'hideDoneForHive',
   'highlightCell',
   'highlightedCell',
+  'holdMessages',
   'historyFor',
   'inboxPages',
   'inboxThreads',

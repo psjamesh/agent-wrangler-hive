@@ -2851,3 +2851,121 @@ test('topic reply hint follows text and open human decisions, ordered by creatio
   assert.equal(hint.hidden, true);
   assert.equal(live.textContent, '');
 });
+
+function inlineFixture(t) {
+  const f = fixture(t);
+  const thread = { id: thr, title: 'Topic', beadId: null, beads: [], count: 3, retained: 3, lastAt: 30, windowFrom: 'q1' };
+  f.cell.threads = [thread];
+  f.cell.messages = [queen('q1', 10, READ), queen('q2', 20, null), queen('q3', 30, READ)];
+  f.ui.setAllTopics(f.cell.id, true);
+  f.ui.openThreadFor(f.cell.id, thr, thread);
+  const notices = [];
+  f.ctx.notice = (text, opts) => notices.push({ text, opts });
+  const calls = { follow: 0, hold: [] };
+  const follow = f.ui.followMessages.bind(f.ui);
+  f.ui.followMessages = (...args) => { calls.follow++; return follow(...args); };
+  const hold = f.ui.holdMessages.bind(f.ui);
+  f.ui.holdMessages = (key) => { calls.hold.push(key); return hold(key); };
+  const key = `${f.cell.id}:${thr}`;
+  const rows = out => out.list.children.filter(el => el instanceof Element);
+  const replyButton = (out, id) => rows(out).find(el => el.dataset.id === id).querySelectorAll('button').find(b => b.textContent === 'Reply');
+  const inline = out => rows(out).filter(el => (el.attributes.class || '').split(' ').includes('hive-inline-reply'));
+  const buttons = (el, label) => el.querySelectorAll('button').find(b => b.textContent === label);
+  return { f, key, notices, calls, rows, replyButton, inline, buttons };
+}
+
+test('Reply opens one composer directly under that message and leaves the bottom composer alone', (t) => {
+  const { f, rows, replyButton, inline } = inlineFixture(t);
+  let out = f.draw();
+  out.textarea.value = 'bottom draft'; out.textarea.fire('input');
+  replyButton(out, 'q2').fire('click');
+  out = f.draw();
+  const list = rows(out);
+  const at = list.findIndex(el => el.dataset.id === 'q2');
+  assert.equal(inline(out).length, 1);
+  assert.equal(list[at + 1], inline(out)[0]);
+  assert.equal(replyButton(out, 'q2').attributes['aria-expanded'], 'true');
+  assert.equal(out.textarea.value, 'bottom draft');
+  assert.ok(!out.composer.textContent.includes('Replying to'));
+  replyButton(out, 'q1').fire('click');
+  out = f.draw();
+  assert.equal(inline(out).length, 1);
+  const moved = rows(out);
+  assert.equal(moved[moved.findIndex(el => el.dataset.id === 'q1') + 1], inline(out)[0]);
+});
+
+test('an inline reply sends through the topic send path without following the newest message', (t) => {
+  const { f, key, notices, calls, replyButton, inline, buttons } = inlineFixture(t);
+  replyButton(f.draw(), 'q2').fire('click');
+  let out = f.draw();
+  const box = inline(out)[0];
+  const input = box.querySelector('textarea');
+  input.value = 'Inline answer'; input.fire('input');
+  buttons(box, 'Send reply').fire('click');
+  const frame = f.sent.at(-1);
+  assert.deepEqual(frame, { type: 'hive-send', cellId: f.cell.id, threadId: thr, text: 'Inline answer', replyTo: 'q2', ackRev: 0, readThrough: null });
+  f.replies.at(-1).onReply({ ok: true, messageId: 'h9', threadId: thr, delivery: { state: 'delivered' } });
+  assert.equal(calls.follow, 0);
+  assert.deepEqual(calls.hold, [key]);
+  out = f.draw();
+  assert.equal(inline(out).length, 0);
+  assert.equal(f.ui.draftFor(`${key}:inline`), '');
+  assert.equal(notices.at(-1).text, 'Reply sent.');
+  assert.deepEqual(notices.at(-1).opts.actions.map(a => a.label), ['Show reply']);
+});
+
+test('a failed inline reply keeps its text and stays open', (t) => {
+  const { f, replyButton, inline, buttons, notices } = inlineFixture(t);
+  replyButton(f.draw(), 'q2').fire('click');
+  const box = inline(f.draw())[0];
+  const input = box.querySelector('textarea');
+  input.value = 'Try again'; input.fire('input');
+  buttons(box, 'Send reply').fire('click');
+  f.replies.at(-1).onReply({ ok: false, error: 'offline' });
+  const out = f.draw();
+  assert.equal(inline(out).length, 1);
+  assert.equal(inline(out)[0].querySelector('textarea').value, 'Try again');
+  assert.equal(notices.at(-1).opts.severity, 'error');
+});
+
+test('Escape and Cancel close the inline reply and keep its draft for reopening', (t) => {
+  const { f, replyButton, inline, buttons } = inlineFixture(t);
+  replyButton(f.draw(), 'q2').fire('click');
+  let out = f.draw();
+  const input = inline(out)[0].querySelector('textarea');
+  input.value = 'Half written'; input.fire('input');
+  out = f.draw();
+  assert.equal(inline(out)[0].querySelector('textarea'), input);
+  assert.equal(input.value, 'Half written');
+  input.fire('keydown', { key: 'Escape', stopPropagation() {} });
+  out = f.draw();
+  assert.equal(inline(out).length, 0);
+  replyButton(out, 'q2').fire('click');
+  out = f.draw();
+  assert.equal(inline(out)[0].querySelector('textarea').value, 'Half written');
+  buttons(inline(out)[0], 'Cancel').fire('click', { stopPropagation() {} });
+  assert.equal(inline(f.draw()).length, 0);
+});
+
+test('the bottom topic composer still sends a plain message and follows the newest', (t) => {
+  const { f, calls, replyButton } = inlineFixture(t);
+  replyButton(f.draw(), 'q2').fire('click');
+  const sent = f.send(f.draw());
+  assert.equal(sent.replyTo, null);
+  assert.equal(sent.readThrough, 'q3');
+  assert.deepEqual(sent.images, []);
+  f.replies.at(-1).onReply({ ok: true, messageId: 'h9', threadId: thr });
+  assert.equal(calls.follow, 1);
+  assert.equal(calls.hold.length, 0);
+});
+
+test('Reply in the single stream still targets the bottom composer', (t) => {
+  const f = fixture(t);
+  f.cell.threads = undefined;
+  f.cell.messages = [{ id: 's1', author: 'session', text: 'Stream message', at: 10 }];
+  let out = f.draw();
+  out.list.querySelectorAll('button').find(b => b.textContent === 'Reply').fire('click');
+  out = f.draw();
+  assert.ok(out.composer.textContent.includes('Replying to: Stream message'));
+  assert.equal(f.send(out).replyTo, 's1');
+});

@@ -311,6 +311,12 @@ export function createUi() {
       state.reveal.add(key);
       for (const el of state.root?.querySelectorAll('[data-scroll-follow]') || []) if (el.dataset.scrollKey === key) stick(el);
     },
+    // An inline reply keeps the reader where they are: the list stops
+    // following the newest message, so the reply arriving does not scroll.
+    holdMessages(key) {
+      state.follow.set(`messages:${key}`, false);
+      state.reveal.delete(`messages:${key}`);
+    },
     // Opening a topic starts at its earliest message still awaiting the
     // human's acknowledgement, or at the newest when none is. Until that
     // place is found the list neither follows the newest message nor reads
