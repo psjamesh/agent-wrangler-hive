@@ -2,7 +2,6 @@
 // and 9 at ±18° from the background: the furthest any of ten evenly spaced
 // hues can sit from it, and the last slots spreadSlot hands out.
 const NEUTRAL_HUE = 250;
-const MODE_KEY = 'hive-proto-subclusters';
 
 function linear(c) {
   c /= 255;
@@ -38,9 +37,5 @@ function backgroundOf(root) {
 export function applyClusterPalette(root, patterns = false) {
   if (!root?.isConnected) return;
   root.style.setProperty('--hive-ws-anchor', `${paletteAnchor(backgroundOf(root)).toFixed(1)}deg`);
-  let strong = false;
-  try { strong = localStorage.getItem(MODE_KEY) === 'shade'; } catch { }
   root.classList.toggle('hive-sub-pattern', patterns);
-  root.classList.toggle('hive-sub-shade', strong);
-  root.classList.toggle('hive-sub-subtle', !strong);
 }

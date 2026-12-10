@@ -127,7 +127,7 @@ test('sibling sub-clusters get different patterns', async () => {
   const { subPattern } = await import('../public/workstream-colours.js');
   const family = { top: null, a: 'top', b: 'top', c: 'top', d: 'top', e: 'top', f: 'top', g: 'top', h: 'top', i: 'top', j: 'top' };
   assert.equal(subPattern('top', family), null);
-  assert.deepEqual(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'].map(id => subPattern(id, family)), [0, 1, 2, 3, 4, 5, 6, 7, 8, 0]);
+  assert.deepEqual(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'].map(id => subPattern(id, family)), [0, 1, 2, 3, 4, 5, 0, 1, 2, 3]);
 });
 
 test('the palette keeps its last two hues beside the background', async () => {

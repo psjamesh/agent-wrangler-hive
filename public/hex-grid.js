@@ -999,12 +999,9 @@ const SUB_PATTERN_SHAPES = [
   { name: 'diagonal stripes', w: 28, h: 28, rotate: 45, marks: () => [bar(10, 28)] },
   { name: 'opposite diagonal stripes', w: 28, h: 28, rotate: -45, marks: () => [bar(10, 28)] },
   { name: 'polka dots', w: 24, h: 24, rotate: 0, marks: () => [h('svg:circle', { cx: 12, cy: 12, r: 6.4, fill: '#fff' })] },
-  { name: 'horizontal stripes', w: 28, h: 28, rotate: 0, marks: () => [bar(28, 10)] },
   { name: 'vertical stripes', w: 28, h: 28, rotate: 0, marks: () => [bar(10, 28)] },
   { name: 'zigzag', w: 32, h: 28, rotate: 0, marks: () => [stroke('M-8 20 L8 6 L24 20 L40 6', 7)] },
-  { name: 'waves', w: 40, h: 28, rotate: 0, marks: () => [stroke('M0 14 Q10 2 20 14 T40 14', 7)] },
   { name: 'staggered dots', w: 32, h: 32, rotate: 0, marks: () => [h('svg:circle', { cx: 8, cy: 8, r: 6.4, fill: '#fff' }), h('svg:circle', { cx: 24, cy: 24, r: 6.4, fill: '#fff' })] },
-  { name: 'wide diagonal bands', w: 44, h: 44, rotate: 30, marks: () => [bar(16, 44)] },
 ];
 
 function subPatternMasks(id, size) {
