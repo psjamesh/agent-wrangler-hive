@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { capturePanelState, restorePanelState } from './panel-state.js';
 import client, { createUi, captureScroll, restoreScroll, captureFocus, restoreFocus, resolveLink } from './client.js';
-import { parseHiveLink } from './deep-links.js';
+import { parseHiveLink, hiveLink } from './deep-links.js';
 import { requestCard, requestList } from './requests.js';
 import { cellPanels } from './cell-view.js';
 import { renderConversation, earliestWaiting, startTarget } from './conversation.js';
@@ -2912,6 +2912,30 @@ test('an inline reply sends through the topic send path without following the ne
   assert.equal(f.ui.draftFor(`${key}:inline`), '');
   assert.equal(notices.at(-1).text, 'Reply sent.');
   assert.deepEqual(notices.at(-1).opts.actions.map(a => a.label), ['Show reply']);
+  const previousWindow = globalThis.window;
+  t.after(() => { globalThis.window = previousWindow; });
+  globalThis.window = { location: { hash: '' } };
+  notices.at(-1).opts.actions[0].onClick();
+  assert.equal(globalThis.window.location.hash, hiveLink(f.cell.id, thr, 'h9'));
+});
+
+test('an inline reply warns that its text is a message, not an answer, while the topic has an open decision', (t) => {
+  const { f, replyButton, inline } = inlineFixture(t);
+  f.cell.requests = { r1: { id: 'r1', threadId: thr, audience: 'human', state: 'open', title: 'Pick a dataset', createdAt: 5 } };
+  replyButton(f.draw(), 'q2').fire('click');
+  let out = f.draw();
+  const input = inline(out)[0].querySelector('textarea');
+  let hint = inline(out)[0].querySelector('.hive-topic-decision-hint');
+  assert.equal(hint.hidden, true);
+  input.value = 'My answer'; input.fire('input');
+  assert.equal(hint.hidden, false);
+  assert.match(hint.textContent, /"Pick a dataset".*sent as a message, not an answer/);
+  out = f.draw();
+  hint = inline(out)[0].querySelector('.hive-topic-decision-hint');
+  assert.equal(hint.hidden, false);
+  f.cell.requests = {};
+  out = f.draw();
+  assert.equal(inline(out)[0].querySelector('.hive-topic-decision-hint'), null);
 });
 
 test('a failed inline reply keeps its text and stays open', (t) => {

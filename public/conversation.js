@@ -206,7 +206,7 @@ const inlineReplies = new WeakMap();
 
 export const inlineReplyKey = key => `${key}:inline`;
 
-function inlineReply({ cell, t, key, target, ui, ctx }) {
+function inlineReply({ cell, t, key, target, ui, ctx, warning }) {
   const draftKey = inlineReplyKey(key);
   let saved = inlineReplies.get(ui);
   if (!saved || saved.key !== draftKey) {
@@ -221,7 +221,10 @@ function inlineReply({ cell, t, key, target, ui, ctx }) {
   })) textarea.setAttribute(name, value);
   const value = ui.draftFor(draftKey);
   if (textarea.value !== value) textarea.value = value;
-  textarea.oninput = () => ui.setDraftFor(draftKey, textarea.value);
+  const hint = h('p', { class: 'hive-topic-decision-hint hive-warning' }, warning);
+  const updateHint = () => { hint.hidden = !warning || !textarea.value.trim(); };
+  textarea.oninput = () => { ui.setDraftFor(draftKey, textarea.value); updateHint(); };
+  updateHint();
   const close = () => {
     ui.setReplyFor(draftKey, null);
     globalThis.requestAnimationFrame?.(() => document.querySelector(`[data-focus-key="${CSS.escape(replyFocus)}"]`)?.focus({ preventScroll: true }));
@@ -249,7 +252,7 @@ function inlineReply({ cell, t, key, target, ui, ctx }) {
   li.dataset.replyTo = target.id;
   li.onkeydown = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation?.(); close(); } };
   li.onclick = e => e.stopPropagation?.();
-  return syncChildren(li, [textarea, guard.note, row]);
+  return syncChildren(li, [textarea, warning ? hint : null, guard.note, row]);
 }
 
 // The topic's one way of sending: the message composer and an inline reply
@@ -475,7 +478,7 @@ const conversationViews = new WeakMap();
 const composers = new WeakMap();
 const messageLists = new WeakMap();
 
-export function disposeConversation(ui) { conversationViews.delete(ui); composers.delete(ui); messageLists.delete(ui); }
+export function disposeConversation(ui) { conversationViews.delete(ui); composers.delete(ui); messageLists.delete(ui); inlineReplies.delete(ui); }
 
 export function keepMessageList(ui, key, next, ctx) {
   const saved = messageLists.get(ui);
@@ -934,6 +937,11 @@ function threadView({ cell, hive, beads, graph, api, ui, ctx, t, window, epoch }
     if (reveal) el?.closest?.('li')?.scrollIntoView?.({ block: 'nearest' });
   });
   const inlineOpen = ui.replyFor(inlineReplyKey(key));
+  const decisions = Object.values(cell.requests || {})
+    .filter(r => r.threadId === t.id && r.state === 'open' && needsHuman(r))
+    .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+  const decision = decisions[0];
+  const warning = decision ? `This topic has an open decision: "${requestDisplay(decision).title}"${decision.questions?.length ? ` (${questionCount(decision)})` : ''}${decisions.length > 1 ? ` (+${decisions.length - 1} more)` : ''}. Text here is sent as a message, not an answer.` : '';
   const startRenaming = () => { ui.setForm('renameTopic', { cellId: cell.id, threadId: t.id, value: t.title }); focusLater(`rename:${key}`); };
   let titleEl;
   if (isRenaming) {
@@ -1037,7 +1045,7 @@ function threadView({ cell, hive, beads, graph, api, ui, ctx, t, window, epoch }
       },
     } : null;
     list.append(messageItem({ m, cell, hive, beads, graph, api, ui, ctx, target, replyKey: key, inline }));
-    if (open && inline) list.append(inlineReply({ cell, t, key, target: m, ui, ctx }));
+    if (open && inline) list.append(inlineReply({ cell, t, key, target: m, ui, ctx, warning }));
   }
   if (!loading && searching && !visible.length) list.append(h('li', { class: 'hive-muted' }, `No messages match “${ui.searchQuery().trim()}”.`));
   if (loading) list.append(h('li', { class: 'hive-muted' }, 'Loading…'));
@@ -1089,14 +1097,9 @@ function threadView({ cell, hive, beads, graph, api, ui, ctx, t, window, epoch }
       },
     });
   };
-  const decisions = Object.values(cell.requests || {})
-    .filter(r => r.threadId === t.id && r.state === 'open' && needsHuman(r))
-    .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
-  const decision = decisions[0];
   const saved = composers.get(ui);
   const status = saved.decisionStatus ||= h('span', { class: 'hive-topic-decision-status hive-sr-only', role: 'status', 'aria-live': 'polite' });
   const hint = h('div', { class: 'hive-topic-decision-hint hive-warning' });
-  const warning = decision ? `This topic has an open decision: "${requestDisplay(decision).title}"${decision.questions?.length ? ` (${questionCount(decision)})` : ''}${decisions.length > 1 ? ` (+${decisions.length - 1} more)` : ''}. Text here is sent as a message, not an answer.` : '';
   const updateHint = () => {
     hint.hidden = !decision || !textarea.value.trim();
     const text = hint.hidden ? '' : warning;
