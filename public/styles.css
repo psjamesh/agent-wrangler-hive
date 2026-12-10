@@ -888,6 +888,15 @@ body.light .hive-root { --hive-ws-l: 0.52; }
 .hive-root.hive-sub-shade .hive-ws-shade3 { --ws: oklch(from var(--ws-base) calc(l - 0.10) c calc(h + 15)); }
 .hive-root.hive-sub-shade .hive-ws-shade4 { --ws: oklch(from var(--ws-base) calc(l + 0.16) c h); }
 
+/* Prototype patterns plus a subtle shift: siblings move at most ±0.05
+   lightness and ±6° hue, well inside the 18° half-gap to the next cluster's
+   hue, so a sub-cluster never reads as another cluster. */
+.hive-root.hive-sub-subtle .hive-ws-shade0 { --ws: oklch(from var(--ws-base) calc(l - 0.05) c calc(h - 6)); }
+.hive-root.hive-sub-subtle .hive-ws-shade1 { --ws: oklch(from var(--ws-base) calc(l + 0.05) c calc(h + 6)); }
+.hive-root.hive-sub-subtle .hive-ws-shade2 { --ws: oklch(from var(--ws-base) calc(l + 0.05) c calc(h - 6)); }
+.hive-root.hive-sub-subtle .hive-ws-shade3 { --ws: oklch(from var(--ws-base) calc(l - 0.05) c calc(h + 6)); }
+.hive-root.hive-sub-subtle .hive-ws-shade4 { --ws: oklch(from var(--ws-base) calc(l + 0.08) c h); }
+
 /* Prototype option 1: a faint pattern in the cluster colour over every tile
    of a sub-cluster, one pattern per sibling. It sits under the rim and text. */
 .hive-hex-pattern { display: none; pointer-events: none; }

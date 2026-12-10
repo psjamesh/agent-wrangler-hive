@@ -3,7 +3,8 @@
 // hues can sit from it, and the last slots spreadSlot hands out.
 const NEUTRAL_HUE = 250;
 const MODE_KEY = 'hive-proto-subclusters';
-const MODES = { pattern: 'hive-sub-pattern', shade: 'hive-sub-shade' };
+const MODES = { pattern: ['hive-sub-pattern'], shade: ['hive-sub-shade'], 'pattern-shift': ['hive-sub-pattern', 'hive-sub-subtle'] };
+const CLASSES = [...new Set(Object.values(MODES).flat())];
 
 function linear(c) {
   c /= 255;
@@ -41,5 +42,5 @@ export function applyClusterPalette(root) {
   root.style.setProperty('--hive-ws-anchor', `${paletteAnchor(backgroundOf(root)).toFixed(1)}deg`);
   let mode = null;
   try { mode = localStorage.getItem(MODE_KEY); } catch { }
-  for (const [key, cls] of Object.entries(MODES)) root.classList.toggle(cls, mode === key);
+  for (const cls of CLASSES) root.classList.toggle(cls, Boolean(MODES[mode]?.includes(cls)));
 }
