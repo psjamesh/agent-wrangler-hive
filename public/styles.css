@@ -861,7 +861,7 @@ body.light .hive-root { --hive-unread-bg: #edf3fc; }
   --hive-ws-8: oklch(var(--hive-ws-l) var(--hive-ws-c) calc(var(--hive-ws-anchor) + 288deg));
   --hive-ws-9: oklch(var(--hive-ws-l) var(--hive-ws-c) calc(var(--hive-ws-anchor) + 324deg));
 }
-body.light .hive-root { --hive-ws-l: 0.56; }
+body.light .hive-root { --hive-ws-l: 0.52; }
 
 .hive-ws-c0 { --ws-base: var(--hive-ws-0); --ws: var(--ws-base); }
 .hive-ws-c1 { --ws-base: var(--hive-ws-1); --ws: var(--ws-base); }

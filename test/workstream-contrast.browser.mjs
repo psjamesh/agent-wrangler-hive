@@ -4,13 +4,14 @@ import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 
 const html = `<!doctype html><html><head><link rel="stylesheet" href="/public/styles.css"><style>*{transition:none!important}</style></head><body><svg class="hive-root"><g id="tile" class="hive-hex hive-bead has-ws"><rect class="hive-hex-shape" width="100" height="100"/><text class="hive-hex-text">Heading</text><text class="hive-hex-sub">In parent</text></g></svg><script type="module">
-import {workstreamClasses} from '/public/workstream-colours.js';
+import {workstreamClasses,WORKSTREAM_COLOURS} from '/public/workstream-colours.js';
 window.measure=dark=>{
+ document.body.className=dark?'':'light';
  document.documentElement.style.cssText=dark?'--surface:#202329;--fg:#eceef3;--fg-muted:#a7aebb;--blue:#7aa2f7;--green:#66bc88;--purple:#bb9af7;--cyan:#73c6ce':'--surface:#ffffff;--fg:#202631;--fg-muted:#555f70;--blue:#3467bd;--green:#277c48;--purple:#7950b5;--cyan:#1a7e8c';
  const ctx=document.createElement('canvas').getContext('2d');
  const luminance=color=>{ctx.clearRect(0,0,1,1);ctx.fillStyle=color;ctx.fillRect(0,0,1,1);const v=Array.from(ctx.getImageData(0,0,1,1).data).slice(0,3).map(x=>{x/=255;return x<=0.04045?x/12.92:((x+0.055)/1.055)**2.4});return v[0]*0.2126+v[1]*0.7152+v[2]*0.0722};
  const samples=[];
- for(let palette=0;palette<6;palette++)for(let shade=0;shade<5;shade++){
+ for(let palette=0;palette<WORKSTREAM_COLOURS;palette++)for(let shade=0;shade<5;shade++){
   const tile=document.querySelector('#tile');tile.setAttribute('class','hive-hex hive-bead has-ws '+workstreamClasses('child',{parent:palette},{parent:null,child:'parent'},{child:shade}));
   const background=luminance(getComputedStyle(tile.querySelector('.hive-hex-shape')).fill);
   for(const selector of ['.hive-hex-text','.hive-hex-sub']){
