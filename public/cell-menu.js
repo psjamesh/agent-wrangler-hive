@@ -73,7 +73,7 @@ export function cellMenuEntries({ graph, cell, bead, prs = [] }) {
     label: 'View changes',
     disabled: Boolean(workerProblem),
     reason: workerProblem && worker ? `Worker ${workerProblem.toLowerCase()}` : workerProblem,
-    note: workerProblem ? null : `Worker’s uncommitted changes. Switch to Full branch${shownPrs.some(pr => !prSuffix(pr.state)) ? ' or the PR' : ''} at the top.`,
+    note: workerProblem ? null : `Opens on uncommitted work; pick Full branch${shownPrs.some(pr => !prSuffix(pr.state)) ? ' or the PR' : ''} at the top of the diff.`,
   });
   if (!shownPrs.length) {
     entries.push({ key: 'pr', kind: 'pr', label: 'Open PR on GitHub', disabled: true, reason: 'No PR linked to this cell' });

@@ -305,11 +305,16 @@ function workstreamMenu({ title, at, arranging, fitLabel, confirm, entries = [],
     class: 'hive-wsmenu',
     role: 'menu',
     'aria-label': `Actions for ${title}`,
-    style: { left: `max(8px, min(${Math.round(at.x)}px, calc(100% - 18em)))`, top: `max(8px, min(${Math.round(at.y)}px, calc(100% - ${confirm ? 13 : 1 + items.length * 2.4 + entries.filter((e) => e.reason || e.note).length * 1.4}em)))` },
+    style: { left: `max(8px, min(${Math.round(at.x)}px, calc(100% - 20em)))`, top: `max(8px, min(${Math.round(at.y)}px, calc(100% - ${confirm ? 13 : 1 + items.length * 2.4 + entries.filter((e) => e.reason || e.note).length * 1.4}em)))` },
     onkeydown: move,
     oncontextmenu: (e) => e.preventDefault(),
   }, confirm ? h('p', { class: 'hive-wsmenu-warning', role: 'alert' }, confirm.text) : null, items);
   watchMenu(menu, onDismiss);
+  if (entries.length) globalThis.requestAnimationFrame?.(() => {
+    const box = menu.offsetParent?.getBoundingClientRect?.();
+    const r = menu.getBoundingClientRect?.();
+    if (box && r && r.bottom > box.bottom - 8) menu.style.top = `${Math.max(8, Math.round(box.height - r.height - 8))}px`;
+  });
   return [
     h('div', { class: 'hive-wsmenu-backdrop', 'aria-hidden': 'true', onpointerdown: close, oncontextmenu: close, onwheel: (e) => e.stopPropagation() }),
     menu,
