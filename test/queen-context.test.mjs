@@ -119,7 +119,7 @@ test('replacement preselects current queen and clearing source archives nobody',
 });
 
 const plainOf = (v) => JSON.parse(JSON.stringify(v));
-function extFields(ext = { logins: { login: 'personal' } }) {
+function extFields(ext = { accounts: { profile: 'second' } }) {
   const calls = { mounts: [], updates: [], unmounts: 0 };
   let message = null;
   const dispatchFields = {
@@ -140,7 +140,7 @@ test('new hive hosts other extensions\' launch fields once and sends only their 
   extScope.disposeAllExtLaunch();
   const x = extFields();
   const f = fixture(); f.api = { ...api, dispatchFields: x.dispatchFields };
-  f.boardGraph = { logins: { logins: [{ slug: 'personal' }] } };
+  f.boardGraph = { accounts: { list: [{ id: 'second' }] } };
   open(f.ui, 'new', 'open');
   f.ui.patchForm('cell-dialog', { name: 'Hive' });
   let tree = draw(f);
@@ -148,7 +148,7 @@ test('new hive hosts other extensions\' launch fields once and sends only their 
   assert(walk(tree).includes(host));
   assert.equal(x.calls.mounts[0].ctx.draft.agent, 'a');
   assert.equal(x.calls.mounts[0].opts.saved, null);
-  assert.deepEqual(plainOf(x.calls.updates.at(-1).graph), { logins: { logins: [{ slug: 'personal' }] } });
+  assert.deepEqual(plainOf(x.calls.updates.at(-1).graph), { accounts: { list: [{ id: 'second' }] } });
   tree = draw(f);
   assert.equal(x.calls.mounts.length, 1);
   assert.equal(x.calls.updates.length, 1);
@@ -156,15 +156,16 @@ test('new hive hosts other extensions\' launch fields once and sends only their 
   tree = draw(f);
   assert(walk(tree).includes(host));
   assert.equal(x.calls.updates.at(-1).ctx.draft.agent, 'b');
-  x.block('Login "Personal" has no Claude login');
+  x.block('Account "Second" cannot run Claude');
   walk(tree).find((el) => el.tag === 'form').attrs.onsubmit({ preventDefault() {} });
   assert.equal(f.sent.length, 0);
-  assert.match(f.ui.form('cell-dialog').error, /no Claude login/);
+  assert.match(f.ui.form('cell-dialog').error, /cannot run Claude/);
   x.block(null);
   tree = draw(f);
   walk(tree).find((el) => el.tag === 'form').attrs.onsubmit({ preventDefault() {} });
-  assert.deepEqual(plainOf(f.sent[0].queen.ext), { logins: { login: 'personal' } });
+  assert.deepEqual(plainOf(f.sent[0].queen.ext), { accounts: { profile: 'second' } });
   assert.equal(f.sent[0].queen.model, undefined);
+  assert.equal(f.sent[0].queen.agent, 'b');
   extScope.disposeExtLaunch('cell-dialog');
   assert.equal(x.calls.unmounts, 1);
 });
@@ -176,22 +177,24 @@ test('without the host dispatch field API the launch sends no ext and the stored
   const tree = draw(f);
   walk(tree).find((el) => el.tag === 'form').attrs.onsubmit({ preventDefault() {} });
   assert.equal(f.sent[0].queen.ext, undefined);
+  assert.equal(f.sent[0].queen.agent, 'a', 'the launch uses the agent the form shows');
 });
 
 test('a queen relaunch offers the hive\'s saved settings and sends the dialog\'s ext slices', () => {
   extScope.disposeAllExtLaunch();
-  const x = extFields({ logins: { login: null } });
+  const x = extFields({ accounts: { profile: null } });
   const source = fs.readFileSync(new URL('../public/cell-view.js', import.meta.url), 'utf8');
   const code = source.slice(source.indexOf('function queenBar('), source.indexOf('\nconst LAUNCH_TEXT'));
   const queenBar = vm.runInNewContext(code + '\nqueenBar', { ...dialogScope, launchState: () => null, sessionButton: () => h('span', {}, 'Current') });
   const f = fixture(); f.api = { ...api, dispatchFields: x.dispatchFields };
-  const cell = { id: 'cell', taskId: 'task', sessionExt: { logins: { login: 'personal' } } };
+  const cell = { id: 'cell', taskId: 'task', sessionExt: { accounts: { profile: 'second' } } };
   let tree = queenBar(f, cell);
   walk(tree).find((el) => el.tag === 'button').attrs.onclick();
   tree = queenBar(f, cell);
-  assert.deepEqual(plainOf(x.calls.mounts[0].opts.saved), { logins: { login: 'personal' } });
+  assert.deepEqual(plainOf(x.calls.mounts[0].opts.saved), { accounts: { profile: 'second' } });
   assert.equal(x.calls.mounts[0].ctx.mode, 'hive-queen');
+  assert(walk(tree).some((el) => el.children.some((c) => typeof c === 'string' && c.includes('replaces them'))));
   walk(tree).find((el) => el.tag === 'form').attrs.onsubmit({ preventDefault() {} });
-  assert.deepEqual(plainOf(f.sent.at(-1).ext), { logins: { login: null } });
+  assert.deepEqual(plainOf(f.sent.at(-1).ext), { accounts: { profile: null } });
   extScope.disposeAllExtLaunch();
 });

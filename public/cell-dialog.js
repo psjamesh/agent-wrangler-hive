@@ -76,7 +76,7 @@ export function cellDialog(ctx) {
     if (sourceError) return fail(sourceError);
     const extError = validateExtLaunch(FORM);
     if (extError) return fail(extError);
-    const queen = { handoverSourceSessionId: cur.handoverSourceSessionId || '', archiveSourceAfterHandover: cur.archiveSourceAfterHandover !== false, agent: cur.agent, model: cur.model, effort: cur.effort, autoCompactTokens: cur.autoCompactTokens, cwd: cur.cwd, ext: readExtLaunch(FORM) };
+    const queen = { handoverSourceSessionId: cur.handoverSourceSessionId || '', archiveSourceAfterHandover: cur.archiveSourceAfterHandover !== false, agent: cur.agent || launchDraft(api, cur).agent, model: cur.model, effort: cur.effort, autoCompactTokens: cur.autoCompactTokens, cwd: cur.cwd, ext: readExtLaunch(FORM) };
     let msg;
     if (mode === 'new') {
       if (!cur.name?.trim()) return fail('Give the hive a name.');

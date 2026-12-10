@@ -8,7 +8,7 @@ import { spawnWorker } from '../server/workers.js';
 import { requestReview } from '../server/reviews.js';
 import * as pickup from '../server/pickup.js';
 
-const PERSONAL = { logins: { login: 'personal' }, other: { flag: true } };
+const SECOND = { accounts: { profile: 'second' }, other: { flag: true } };
 const handle = async (f, type, msg) => { let out; await configHandlers.find(h => h.type === type).handler(msg, f.host, r => { out = r; }); return out; };
 
 function fixture() {
@@ -31,17 +31,17 @@ function fixture() {
   return f;
 }
 
-function storePersonal(f) {
-  f.rt.metadata.mutate(d => { d.cells.cell.sessionExt = structuredClone(PERSONAL); });
+function storeSecond(f) {
+  f.rt.metadata.mutate(d => { d.cells.cell.sessionExt = structuredClone(SECOND); });
 }
 
 test('a new hive stores the launch dialog\'s extension settings and its queen gets them', async () => {
   const f = fixture();
-  const out = await handle(f, 'hive-cell-create', { name: 'Personal hive', queen: { agent: 'codex', ext: { ...PERSONAL, hive: { launchId: 'forged' } } } });
+  const out = await handle(f, 'hive-cell-create', { name: 'Second hive', queen: { agent: 'codex', ext: { ...SECOND, hive: { launchId: 'forged' } } } });
   assert.equal(out.ok, true, out.error);
-  assert.deepEqual(f.doc().cells[out.cellId].sessionExt, PERSONAL);
+  assert.deepEqual(f.doc().cells[out.cellId].sessionExt, SECOND);
   const call = f.queenSpawns[0];
-  assert.deepEqual(call.ext, { ...PERSONAL, hive: { launchId: out.launch.launchId } });
+  assert.deepEqual(call.ext, { ...SECOND, hive: { launchId: out.launch.launchId } });
   assert.equal(call.agent, 'codex');
 });
 
@@ -49,9 +49,9 @@ test('malformed extension settings on a new hive fail before any task is created
   const f = fixture();
   let created = 0;
   f.host.tasks.create = () => { created++; return { id: 'task2' }; };
-  const out = await handle(f, 'hive-cell-create', { name: 'Bad', queen: { ext: { logins: 'personal' } } });
+  const out = await handle(f, 'hive-cell-create', { name: 'Bad', queen: { ext: { accounts: 'second' } } });
   assert.equal(out.ok, false);
-  assert.match(out.error, /logins/);
+  assert.match(out.error, /accounts/);
   assert.equal(created, 0);
   assert.equal(f.queenSpawns.length, 0);
 });
@@ -59,31 +59,31 @@ test('malformed extension settings on a new hive fail before any task is created
 test('adding an existing task passes the extension settings to its queen', async () => {
   const f = fixture();
   f.rt.metadata.mutate(d => { d.cells.cell.queenSessionId = null; });
-  const out = await handle(f, 'hive-cell-adopt', { taskId: 'task', queen: { ext: PERSONAL } });
+  const out = await handle(f, 'hive-cell-adopt', { taskId: 'task', queen: { ext: SECOND } });
   assert.equal(out.ok, true, out.error);
-  assert.deepEqual(f.doc().cells.cell.sessionExt, PERSONAL);
-  assert.deepEqual(f.queenSpawns[0].ext.logins, PERSONAL.logins);
+  assert.deepEqual(f.doc().cells.cell.sessionExt, SECOND);
+  assert.deepEqual(f.queenSpawns[0].ext.accounts, SECOND.accounts);
   assert.ok(f.queenSpawns[0].ext.hive.launchId);
 });
 
 test('a queen launched from the hive replaces the stored settings; one sent without ext keeps them', async () => {
   const f = fixture();
-  storePersonal(f);
+  storeSecond(f);
   let out = await handle(f, 'hive-queen-launch', { cellId: 'cell' });
   assert.equal(out.ok, true, out.error);
-  assert.deepEqual(f.queenSpawns[0].ext, { ...PERSONAL, hive: { launchId: out.launchId } });
+  assert.deepEqual(f.queenSpawns[0].ext, { ...SECOND, hive: { launchId: out.launchId } });
   f.rt.metadata.mutate(d => { d.launches[out.launchId].state = 'launched'; });
-  out = await handle(f, 'hive-queen-launch', { cellId: 'cell', ext: { logins: { login: null } } });
+  out = await handle(f, 'hive-queen-launch', { cellId: 'cell', ext: { accounts: { profile: null } } });
   assert.equal(out.ok, true, out.error);
-  assert.deepEqual(f.doc().cells.cell.sessionExt, { logins: { login: null } });
-  assert.deepEqual(f.queenSpawns[1].ext, { logins: { login: null }, hive: { launchId: out.launchId } });
+  assert.deepEqual(f.doc().cells.cell.sessionExt, { accounts: { profile: null } });
+  assert.deepEqual(f.queenSpawns[1].ext, { accounts: { profile: null }, hive: { launchId: out.launchId } });
 });
 
 test('malformed extension settings on a queen launch change nothing', async () => {
   const f = fixture();
-  storePersonal(f);
+  storeSecond(f);
   const before = structuredClone(f.doc());
-  const out = await handle(f, 'hive-queen-launch', { cellId: 'cell', ext: { logins: ['personal'] } });
+  const out = await handle(f, 'hive-queen-launch', { cellId: 'cell', ext: { accounts: ['second'] } });
   assert.equal(out.ok, false);
   assert.deepEqual(f.doc(), before);
   assert.equal(f.queenSpawns.length, 0);
@@ -91,39 +91,39 @@ test('malformed extension settings on a queen launch change nothing', async () =
 
 test('a successor queen from a handoff inherits the hive\'s stored settings', async () => {
   const f = fixture();
-  storePersonal(f);
+  storeSecond(f);
   const out = await handoffQueen(f.rt, f.host, f.actor(), { summary: 'Carry on', agent: 'codex' });
-  assert.deepEqual(f.queenSpawns[0].ext, { ...PERSONAL, hive: { launchId: out.launch_id } });
+  assert.deepEqual(f.queenSpawns[0].ext, { ...SECOND, hive: { launchId: out.launch_id } });
   assert.equal(f.queenSpawns[0].agent, 'codex');
 });
 
 test('workers, helpers and reviewers carry the stored settings beside Hive\'s own ext', async () => {
   const f = fixture();
-  f.rt.metadata.mutate(d => { d.cells.cell.sessionExt = { ...structuredClone(PERSONAL), hive: { workerLaunchId: 'forged' } }; });
+  f.rt.metadata.mutate(d => { d.cells.cell.sessionExt = { ...structuredClone(SECOND), hive: { workerLaunchId: 'forged' } }; });
   const worker = await spawnWorker(f.rt, f.host, f.actor(), { bead_id: 'a', intent: 'build', agent: 'codex', model: 'gpt-6.1-sol' });
   const built = f.spawned.at(-1);
-  assert.deepEqual(built.ext, { ...PERSONAL, hive: { workerLaunchId: worker.launch_id, beadId: 'a' } });
+  assert.deepEqual(built.ext, { ...SECOND, hive: { workerLaunchId: worker.launch_id, beadId: 'a' } });
   assert.equal(built.agent, 'codex');
   assert.equal(built.model, 'gpt-6.1-sol');
   f.board.get(worker.session_id).agent = 'codex';
   await spawnWorker(f.rt, f.host, f.actor(), { bead_id: 'a', intent: 'advise', agent: 'codex' }, { role: 'investigator' });
-  assert.deepEqual(f.spawned.at(-1).ext.logins, PERSONAL.logins);
+  assert.deepEqual(f.spawned.at(-1).ext.accounts, SECOND.accounts);
   assert.equal(f.spawned.at(-1).ext.hive.beadId, 'a');
   await requestReview(f.rt, f.host, f.actor(), { bead_id: 'a', intent: 'review', commit: 'abc123' });
   const review = f.spawned.at(-1);
-  assert.deepEqual(review.ext.logins, PERSONAL.logins);
-  assert.deepEqual(review.ext.other, PERSONAL.other);
+  assert.deepEqual(review.ext.accounts, SECOND.accounts);
+  assert.deepEqual(review.ext.other, SECOND.other);
   assert.ok(review.ext.hive.reviewId);
   assert.notEqual(review.ext.hive.workerLaunchId, 'forged');
 });
 
 test('automatic pickups carry the stored settings', async () => {
   const f = fixture();
-  storePersonal(f);
+  storeSecond(f);
   await pickup.setPickup(f.rt, f.host, f.actor(), { bead_id: 'a', ready: true, profile: f.profile });
   await pickup.createPickupDispatcher({ runtime: f.rt, host: f.host, now: f.now }).run();
   assert.equal(f.spawned.length, 1);
-  assert.deepEqual(f.spawned[0].ext.logins, PERSONAL.logins);
+  assert.deepEqual(f.spawned[0].ext.accounts, SECOND.accounts);
   assert.equal(f.spawned[0].ext.hive.beadId, 'a');
   assert.equal(f.spawned[0].agent, f.profile.agent);
   assert.equal(f.spawned[0].model, f.profile.model);

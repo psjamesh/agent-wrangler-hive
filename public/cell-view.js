@@ -450,7 +450,7 @@ function queenBar(ctx, cell) {
         const extError = validateExtLaunch(`launch:${cell.id}`);
         if (extError) return ctx.notice(extError);
         const { instructions, ...settings } = form;
-        send({ type: 'hive-queen-launch', cellId: cell.id, ...settings, ext: readExtLaunch(`launch:${cell.id}`), instructions: instructions ?? cell.queenInstructions ?? '' }, {
+        send({ type: 'hive-queen-launch', cellId: cell.id, ...settings, agent: settings.agent || launchDraft(api, settings).agent, ext: readExtLaunch(`launch:${cell.id}`), instructions: instructions ?? cell.queenInstructions ?? '' }, {
           onReply: (frame) => {
             if (!frame.ok) return ctx.notice(frame.error || 'The queen did not launch.', { severity: 'error' });
             ui.setForm(`launch:${cell.id}`, null);
@@ -460,6 +460,7 @@ function queenBar(ctx, cell) {
       },
     }, launchFields(api, launchForm, (next) => ui.setForm(`launch:${cell.id}`, { ...ui.form(`launch:${cell.id}`), ...next }), (p) => ui.patchForm(`launch:${cell.id}`, p)),
     extLaunchFields(api, `launch:${cell.id}`, { draft: launchDraft(api, launchForm), saved: cell.sessionExt, graph: ctx.boardGraph }),
+    cell.sessionExt && Object.keys(cell.sessionExt).length && api?.dispatchFields?.mount ? h('small', { class: 'hive-muted' }, 'This hive has saved launch settings from other extensions. Launching replaces them with the values above for every later session.') : null,
     handoverFields(ctx.hive, launchForm, next => ui.setForm(`launch:${cell.id}`, { ...ui.form(`launch:${cell.id}`), ...next }), cell.taskId, Boolean(cell.queenSessionId)),
     instructionsField(launchForm.instructions ?? cell.queenInstructions ?? '', (text) => ui.patchForm(`launch:${cell.id}`, { instructions: text }), `launch-instructions:${cell.id}`),
     h('button', { type: 'submit', class: 'hive-btn hive-btn-primary', disabled: busy('hive-queen-launch') }, busy('hive-queen-launch') ? 'Launching…' : 'Launch queen')) : null);
