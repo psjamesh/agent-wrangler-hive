@@ -432,7 +432,13 @@ function cellMap(ctx, cell, related = null, previous = null) {
   };
   const readOnly = Boolean(cell.retired);
   const writable = cell.enabled && !cell.snapshot;
-  const reparent = async (plan) => {
+  const homeTile = (id) => {
+    const it = items.find((i) => i.id === id);
+    const g = it && map.el.querySelector?.(`[data-tile-id="${CSS.escape(id)}"]`);
+    g?.setAttribute('transform', `translate(${it.x.toFixed(1)} ${it.y.toFixed(1)})`);
+  };
+  const reparent = async (id, plan) => {
+    homeTile(id);
     if (!plan.ok) { ctx.notice(plan.reason); return; }
     const bead = hive.beads[plan.beadId];
     const dest = hive.beads[plan.destId];
@@ -590,7 +596,7 @@ function cellMap(ctx, cell, related = null, previous = null) {
     onDrop: (id, target) => {
       if (readOnly) return;
       const moving = reparentPlan(id, target);
-      if (moving) { reparent(moving); return; }
+      if (moving) { reparent(id, moving); return; }
       if (draggedId !== id) startDrag(id);
       const plan = dragPlanner.drop(target);
       if (!plan.ok) { ctx.notice(plan.reason); return; }
@@ -603,7 +609,7 @@ function cellMap(ctx, cell, related = null, previous = null) {
     onMove: (id, pos) => {
       if (readOnly) return;
       const moving = reparentPlan(id, pos);
-      if (moving) { reparent(moving); return; }
+      if (moving) { reparent(id, moving); return; }
       const check = preview(id, pos);
       if (!check.ok) {
         ctx.notice(check.reason);
