@@ -25,7 +25,8 @@ import { workstreamClasses } from './cell-layout.js';
 import { retireDrawer, openRetire, openReopen } from './retire-view.js';
 import { isRetired } from './retired.js';
 import { closedButton, workstreamDrawer } from './workstream-view.js';
-import { attentionEl, launchFields, instructionsField, noticesEl, errorNote } from './widgets.js';
+import { attentionEl, launchDraft, launchFields, instructionsField, noticesEl, errorNote } from './widgets.js';
+import { disposeExtLaunch, extLaunchFields, readExtLaunch, validateExtLaunch } from './ext-launch-fields.js';
 import { submitForm } from './form-submit.js';
 
 const BEAD_SIZE = 60;
@@ -446,15 +447,19 @@ function queenBar(ctx, cell) {
         const form = ui.form(`launch:${cell.id}`) || {};
         const sourceError = handoverError(ctx.hive, form, cell.taskId);
         if (sourceError) return ctx.notice(sourceError);
+        const extError = validateExtLaunch(`launch:${cell.id}`);
+        if (extError) return ctx.notice(extError);
         const { instructions, ...settings } = form;
-        send({ type: 'hive-queen-launch', cellId: cell.id, ...settings, instructions: instructions ?? cell.queenInstructions ?? '' }, {
+        send({ type: 'hive-queen-launch', cellId: cell.id, ...settings, ext: readExtLaunch(`launch:${cell.id}`), instructions: instructions ?? cell.queenInstructions ?? '' }, {
           onReply: (frame) => {
             if (!frame.ok) return ctx.notice(frame.error || 'The queen did not launch.', { severity: 'error' });
             ui.setForm(`launch:${cell.id}`, null);
+            disposeExtLaunch(`launch:${cell.id}`);
           },
         });
       },
     }, launchFields(api, launchForm, (next) => ui.setForm(`launch:${cell.id}`, { ...ui.form(`launch:${cell.id}`), ...next }), (p) => ui.patchForm(`launch:${cell.id}`, p)),
+    extLaunchFields(api, `launch:${cell.id}`, { draft: launchDraft(api, launchForm), saved: cell.sessionExt, graph: ctx.boardGraph }),
     handoverFields(ctx.hive, launchForm, next => ui.setForm(`launch:${cell.id}`, { ...ui.form(`launch:${cell.id}`), ...next }), cell.taskId, Boolean(cell.queenSessionId)),
     instructionsField(launchForm.instructions ?? cell.queenInstructions ?? '', (text) => ui.patchForm(`launch:${cell.id}`, { instructions: text }), `launch-instructions:${cell.id}`),
     h('button', { type: 'submit', class: 'hive-btn hive-btn-primary', disabled: busy('hive-queen-launch') }, busy('hive-queen-launch') ? 'Launching…' : 'Launch queen')) : null);

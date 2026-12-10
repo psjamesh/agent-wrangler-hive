@@ -19,6 +19,7 @@ import { disposeConversation } from './conversation.js';
 import { disposePanels } from './cell-view.js';
 import { disposeImages } from './attachments.js';
 import { h, clear, syncChildren, visibleBand, HIVE_ICON, setSessionLinkGuard, setSessionLinkAvailability } from './dom.js';
+import { disposeAllExtLaunch, sweepExtLaunch } from './ext-launch-fields.js';
 import { sessionLinkProblem } from './session-links.js';
 import { renderSetup, setupNeeded } from './setup.js';
 import { renderHive, disposeHiveView, menuRenderStart, menuRenderEnd, disposeMenuWatch } from './hive-view.js';
@@ -821,6 +822,7 @@ export function restoreFocus(root, f) {
   const mapMenu = el?.closest?.('.hive-map-menu');
   if (mapMenu?.hidden) el = mapMenu.closest('.hive-zoom')?.querySelector('.hive-map-menu-toggle');
   if (el?.disabled) el = null;
+  if (!el && !f.focusKey && !f.tileId && f.element && root.contains(f.element) && !f.element.disabled) el = f.element;
   if (!el && next) el = root.querySelector(`[data-focus-key="${CSS.escape(next)}"]`);
   if (!el && f.focusFallback) el = root.querySelector(`[data-focus-key="${CSS.escape(f.focusFallback)}"]`);
   if (!el && f.focusFinal) el = root.querySelector(`[data-focus-key="${CSS.escape(f.focusFinal)}"]`);
@@ -1143,7 +1145,7 @@ export function rerender() {
   menuRenderStart();
   const selection = capturePanelState(root, state.panelState ||= new Map());
   const focus = captureFocus(root);
-  const ctx = { hive, graph: state.graph, api: state.api, send, busy, notice, ui: state.ui, uiVersion: state.uiVersion, beforeReplace: captureScroll, bees: beeControls };
+  const ctx = { hive, graph: state.graph, boardGraph: state.boardGraph, api: state.api, send, busy, notice, ui: state.ui, uiVersion: state.uiVersion, beforeReplace: captureScroll, bees: beeControls };
   let out;
   if (setupNeeded(hive) && (hive.metadataError || !Object.values(hive.cells || {}).some(c => Object.keys(c.requests || {}).length))) {
     out = { top: renderSetup(ctx) };
@@ -1161,6 +1163,7 @@ export function rerender() {
   setView(root, out.view || null);
   syncChildren(l.top, [out.top], captureScroll);
   syncChildren(l.bottom, [out.bottom], captureScroll);
+  sweepExtLaunch((key) => Boolean(state.ui.form(key)));
   releaseFollowers(false);
   const ins = out.inspector ? state.inspector : null;
   if (ins) {
@@ -1344,6 +1347,7 @@ const overview = {
   },
   update(el, session, graph) {
     if (graph) {
+      state.boardGraph = graph;
       state.graph = { sessions: graph.sessions, tasks: graph.tasks, hive: state.api.state()?.hive };
       if ('history' in graph) state.history = graph.history || [];
       state.requestNotifications?.(state.graph.hive);
@@ -1370,6 +1374,7 @@ const overview = {
       disposeConversation(state.ui);
       disposePanels(state.ui);
       disposeHiveView(state.ui);
+      disposeAllExtLaunch();
       disposeMenuWatch();
       state.bees?.unmount();
       closeInspector();

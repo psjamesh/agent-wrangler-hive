@@ -54,6 +54,7 @@ The manifest declares `engines.wranglerApi: ^2.0.0`. Hive uses the synchronous `
 - `api.mountSession`: embeds AW's own session panel, with its native Chat and Terminal controls, in the cell view. Falls back to `api.openSession`.
 - `api.claimDrag`: holds board re-rendering while a tile is being dragged.
 - `api.agents`: agent, model and effort choices for queen launches and per-bead pickup profiles.
+- `api.dispatchFields.mount` (host API 1.48.0): hosts other extensions' `dispatch.field` contributions in Hive's queen launch forms. Hive keeps only the `ext` slices from `read()`, drops any `hive` slice, blocks on `validate()`, stores them on the hive and merges them under its own `ext.hive` on every `host.sessions.spawn`. Without the API, the forms show no extra fields and launches reuse the stored slices.
 - `api.ui.markdownPreview`: sanitised Markdown for messages and bead text.
 
 Hive uses no task-pane or task-body replacement API and no task-selection API. It needs no core change.

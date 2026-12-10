@@ -140,6 +140,12 @@ export function launchFields(api, value, onChange, onPatch = onChange) {
   ];
 }
 
+// The core draft other extensions' dispatch fields validate against.
+export function launchDraft(api, value) {
+  const agent = value.agent || agentOptions(api)[0]?.id;
+  return Object.fromEntries(Object.entries({ agent, model: value.model, cwd: value.cwd?.trim() }).filter(([, v]) => v));
+}
+
 // One line describing what a launch with these settings will use.
 export function launchSummary(api, value) {
   const agents = agentOptions(api);

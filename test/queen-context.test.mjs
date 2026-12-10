@@ -8,7 +8,7 @@ const walk = (el) => el && typeof el === 'object' ? [el, ...el.children.flatMap(
 const widgets = fs.readFileSync(new URL('../public/widgets.js', import.meta.url), 'utf8').replace(/^import .*;\n/gm, '').replace(/export /g, '');
 const scope = { h };
 vm.createContext(scope);
-vm.runInContext(widgets + '\nthis.fields = launchFields; this.summary = launchSummary; this.instructions = instructionsField;', scope);
+vm.runInContext(widgets + '\nthis.fields = launchFields; this.summary = launchSummary; this.instructions = instructionsField; this.draft = launchDraft;', scope);
 const api = { agents: () => [{ id: 'a', controls: { autoCompact: { presets: [100000, 500000] } } }, { id: 'b', controls: { autoCompact: { presets: [50000, 1000000] } } }] };
 function fixture() {
   const forms = new Map();
@@ -21,7 +21,10 @@ const model = fs.readFileSync(new URL('../public/model.js', import.meta.url), 'u
 vm.runInNewContext(model + '\nthis.sources = eligibleHandoverSources;', widgetScope);
 const handoverCode = fs.readFileSync(new URL('../public/handover-fields.js', import.meta.url), 'utf8').replace(/^import .*;\n/gm, '').replace(/export /g, '');
 vm.runInNewContext(handoverCode + '\nthis.handoverFields = handoverFields; this.handoverError = handoverError;', Object.assign(widgetScope, { eligibleHandoverSources: widgetScope.sources }));
-const dialogScope = { ...widgetScope, h, launchFields: scope.fields, launchSummary: scope.summary, instructionsField: scope.instructions, sessionsInTask: () => [{ sessionId: 'existing' }], sessionLabel: () => 'Existing' };
+const extCode = fs.readFileSync(new URL('../public/ext-launch-fields.js', import.meta.url), 'utf8').replace(/^import .*;\n/gm, '').replace(/export /g, '');
+const extScope = { h, structuredClone };
+vm.runInNewContext(extCode + '\nObject.assign(this, { extLaunchFields, readExtLaunch, validateExtLaunch, disposeExtLaunch, disposeAllExtLaunch });', extScope);
+const dialogScope = { ...widgetScope, h, launchFields: scope.fields, launchSummary: scope.summary, launchDraft: scope.draft, instructionsField: scope.instructions, sessionsInTask: () => [{ sessionId: 'existing' }], sessionLabel: () => 'Existing', extLaunchFields: extScope.extLaunchFields, readExtLaunch: extScope.readExtLaunch, validateExtLaunch: extScope.validateExtLaunch, disposeExtLaunch: extScope.disposeExtLaunch };
 const dialogCode = fs.readFileSync(new URL('../public/cell-dialog.js', import.meta.url), 'utf8').replace(/^import .*;\n/gm, '').replace(/export /g, '');
 const { open, draw } = vm.runInNewContext(dialogCode + '\n({ open: openCellDialog, draw: cellDialog })', dialogScope);
 const control = (tree, key) => walk(tree).find((el) => el.attrs?.['data-focus-key'] === key);
@@ -113,4 +116,82 @@ test('replacement preselects current queen and clearing source archives nobody',
   assert(walk(tree).some(el => el.children.some(c => typeof c === 'string' && c.includes('archives nobody'))));
   walk(tree).find(el => el.tag === 'form').attrs.onsubmit({ preventDefault() {} });
   assert.equal(f.sent.at(-1).handoverSourceSessionId, '');
+});
+
+const plainOf = (v) => JSON.parse(JSON.stringify(v));
+function extFields(ext = { logins: { login: 'personal' } }) {
+  const calls = { mounts: [], updates: [], unmounts: 0 };
+  let message = null;
+  const dispatchFields = {
+    mount(el, ctx, opts) {
+      calls.mounts.push({ el, ctx, opts });
+      return {
+        read: () => ({ model: 'ignored', ext: { ...ext, hive: { launchId: 'forged' } } }),
+        validate: () => message,
+        update: (ctx, graph) => calls.updates.push({ ctx, graph }),
+        unmount: () => { calls.unmounts += 1; },
+      };
+    },
+  };
+  return { calls, dispatchFields, block: (m) => { message = m; } };
+}
+
+test('new hive hosts other extensions\' launch fields once and sends only their ext slices', () => {
+  extScope.disposeAllExtLaunch();
+  const x = extFields();
+  const f = fixture(); f.api = { ...api, dispatchFields: x.dispatchFields };
+  f.boardGraph = { logins: { logins: [{ slug: 'personal' }] } };
+  open(f.ui, 'new', 'open');
+  f.ui.patchForm('cell-dialog', { name: 'Hive' });
+  let tree = draw(f);
+  const host = x.calls.mounts[0].el;
+  assert(walk(tree).includes(host));
+  assert.equal(x.calls.mounts[0].ctx.draft.agent, 'a');
+  assert.equal(x.calls.mounts[0].opts.saved, null);
+  assert.deepEqual(plainOf(x.calls.updates.at(-1).graph), { logins: { logins: [{ slug: 'personal' }] } });
+  tree = draw(f);
+  assert.equal(x.calls.mounts.length, 1);
+  assert.equal(x.calls.updates.length, 1);
+  f.ui.patchForm('cell-dialog', { agent: 'b' });
+  tree = draw(f);
+  assert(walk(tree).includes(host));
+  assert.equal(x.calls.updates.at(-1).ctx.draft.agent, 'b');
+  x.block('Login "Personal" has no Claude login');
+  walk(tree).find((el) => el.tag === 'form').attrs.onsubmit({ preventDefault() {} });
+  assert.equal(f.sent.length, 0);
+  assert.match(f.ui.form('cell-dialog').error, /no Claude login/);
+  x.block(null);
+  tree = draw(f);
+  walk(tree).find((el) => el.tag === 'form').attrs.onsubmit({ preventDefault() {} });
+  assert.deepEqual(plainOf(f.sent[0].queen.ext), { logins: { login: 'personal' } });
+  assert.equal(f.sent[0].queen.model, undefined);
+  extScope.disposeExtLaunch('cell-dialog');
+  assert.equal(x.calls.unmounts, 1);
+});
+
+test('without the host dispatch field API the launch sends no ext and the stored settings stay', () => {
+  extScope.disposeAllExtLaunch();
+  const f = fixture(); open(f.ui, 'new', 'open');
+  f.ui.patchForm('cell-dialog', { name: 'Hive' });
+  const tree = draw(f);
+  walk(tree).find((el) => el.tag === 'form').attrs.onsubmit({ preventDefault() {} });
+  assert.equal(f.sent[0].queen.ext, undefined);
+});
+
+test('a queen relaunch offers the hive\'s saved settings and sends the dialog\'s ext slices', () => {
+  extScope.disposeAllExtLaunch();
+  const x = extFields({ logins: { login: null } });
+  const source = fs.readFileSync(new URL('../public/cell-view.js', import.meta.url), 'utf8');
+  const code = source.slice(source.indexOf('function queenBar('), source.indexOf('\nconst LAUNCH_TEXT'));
+  const queenBar = vm.runInNewContext(code + '\nqueenBar', { ...dialogScope, launchState: () => null, sessionButton: () => h('span', {}, 'Current') });
+  const f = fixture(); f.api = { ...api, dispatchFields: x.dispatchFields };
+  const cell = { id: 'cell', taskId: 'task', sessionExt: { logins: { login: 'personal' } } };
+  let tree = queenBar(f, cell);
+  walk(tree).find((el) => el.tag === 'button').attrs.onclick();
+  tree = queenBar(f, cell);
+  assert.deepEqual(plainOf(x.calls.mounts[0].opts.saved), { logins: { login: 'personal' } });
+  assert.equal(x.calls.mounts[0].ctx.mode, 'hive-queen');
+  walk(tree).find((el) => el.tag === 'form').attrs.onsubmit({ preventDefault() {} });
+  assert.deepEqual(plainOf(f.sent.at(-1).ext), { logins: { login: null } });
+  extScope.disposeAllExtLaunch();
 });

@@ -5,6 +5,7 @@ import { newId } from './metadata-store.js';
 import { isSessionId } from './bead-model.js';
 import { participation, notePendingParticipant } from './access.js';
 import { HiveError, recordQueen, clearQueen, text, refuseSnapshot, setQueenInstructions } from './ops.js';
+import { cleanSessionExt, launchExt } from './session-ext.js';
 
 const ACTIVE_LAUNCH = new Set(['pending', 'bound', 'uncertain']);
 const launchesInFlight = new Set();
@@ -99,7 +100,7 @@ export async function sendActivationBrief(rt, host, { cellId }) {
   return result;
 }
 
-export async function launchQueen(rt, host, { cellId, cwd, agent, model, effort, autoCompactTokens, intent, instructions, handoff = null, handoverSourceSessionId, archiveSourceAfterHandover, allowCrossTaskSource = false }) {
+export async function launchQueen(rt, host, { cellId, cwd, agent, model, effort, autoCompactTokens, intent, instructions, ext, handoff = null, handoverSourceSessionId, archiveSourceAfterHandover, allowCrossTaskSource = false }) {
   if (rt.metadata.error) throw new HiveError(rt.metadata.error);
   let cell = rt.metadata.cell(cellId);
   if (!cell) throw new HiveError(`Unknown hive ${cellId}.`);
@@ -115,15 +116,17 @@ export async function launchQueen(rt, host, { cellId, cwd, agent, model, effort,
   const archive = Boolean(source) && archiveSourceAfterHandover !== false;
   const extra = text(intent, 'intent', 20000) || '';
   if (autoCompactTokens != null && (!Number.isInteger(autoCompactTokens) || autoCompactTokens <= 0)) throw new HiveError('Auto-compaction threshold must be a whole number of tokens.');
+  const sessionExt = cleanSessionExt(ext);
   if (instructions !== undefined) {
     setQueenInstructions(rt, { cellId, instructions });
     cell = rt.metadata.cell(cellId);
   }
   const launchId = newId('launch');
   rt.metadata.mutate((d) => {
+    if (sessionExt !== undefined) d.cells[cellId].sessionExt = sessionExt;
     d.launches[launchId] = { id: launchId, cellId, taskId: cell.taskId, handoverSourceSessionId: source, archiveSourceAfterHandover: archive, state: 'pending', sessionId: null, generation: d.cells[cellId].queenGeneration || 0, restriction: launchRestriction(agent), ...(handoff ? { handoff: { fromSessionId: handoff.fromSessionId, summary: handoff.summary.slice(0, 4000) } } : {}), createdAt: Date.now(), updatedAt: Date.now() };
   });
-  const opts = { intent: queenBrief({ cell, taskName: task.name, extra, launch: rt.metadata.read().launches[launchId] }), taskId: cell.taskId, ext: { hive: { launchId } } };
+  const opts = { intent: queenBrief({ cell, taskName: task.name, extra, launch: rt.metadata.read().launches[launchId] }), taskId: cell.taskId, ext: launchExt(rt.metadata.cell(cellId), { launchId }) };
   if (typeof cwd === 'string' && cwd.trim()) opts.cwd = cwd.trim();
   for (const [k, v] of [['agent', agent], ['model', model], ['effort', effort]]) if (typeof v === 'string' && v.trim()) opts[k] = v.trim();
   if (autoCompactTokens != null) opts.autoCompactTokens = autoCompactTokens;
