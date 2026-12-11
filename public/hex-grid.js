@@ -244,12 +244,16 @@ const LUCIDE = {
     ['path', { d: 'M15 13v2' }],
     ['path', { d: 'M9 13v2' }],
   ],
+  job: [
+    ['path', { d: 'm7 11 2-2-2-2' }],
+    ['path', { d: 'M11 13h4' }],
+    ['rect', { width: '18', height: '18', x: '3', y: '3', rx: '2', ry: '2' }],
+  ],
   person: [
     ['circle', { cx: '12', cy: '7', r: '4' }],
     ['path', { d: 'M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2' }],
   ],
 };
-LUCIDE.job = LUCIDE.busy;
 const PRIMARY_SHAPES = {
   external: [
     ['path', { d: 'M-1.4,-2.8 L0,-4.2 A3,3 0 0,1 4.2,0 L2.8,1.4', class: 'hive-pm-line' }],

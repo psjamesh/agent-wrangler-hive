@@ -56,7 +56,7 @@ test('job sits at busy priority: below input, review and closure; above approval
   assert.equal(primaryKind({ status: 'deferred' }, [], ['job'], 0, 'job'), 'job');
 });
 
-test('job mark renders the busy glyph in the active colour without animation, with a Key entry', (t) => {
+test('job mark renders a distinct terminal glyph in the active colour without animation, with a Key entry', (t) => {
   const previousDocument = globalThis.document; const previousNode = globalThis.Node;
   class Element {
     constructor(text = '') { this.text = text; this.children = []; this.attrs = {}; this.dataset = {}; this.style = {}; }
@@ -72,7 +72,8 @@ test('job mark renders the busy glyph in the active colour without animation, wi
   const jobMark = primaryMark('job', 'Running a background job');
   const busyMark = primaryMark('busy', 'An agent is working on it');
   assert.match(jobMark.attrs.class, /hive-pm-job/);
-  assert.equal(shape(jobMark.children.at(-1)), shape(busyMark.children.at(-1)));
+  assert.notEqual(shape(jobMark.children.at(-1)), shape(busyMark.children.at(-1)));
+  assert.deepEqual(jobMark.children.at(-1).children.map(n => n.attrs.d || n.attrs.width), ['m7 11 2-2-2-2', 'M11 13h4', '18']);
   assert.match(words(legend()), /running a background job/i);
   const css = fs.readFileSync(new URL('../public/styles.css', import.meta.url), 'utf8');
   for (const part of ['bg', 'glyph']) assert.match(css, new RegExp(`\\.hive-pm-job \\.hive-pm-${part},\\n\\.hive-pm-busy \\.hive-pm-${part} \\{`));
