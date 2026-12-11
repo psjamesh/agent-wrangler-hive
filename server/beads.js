@@ -152,13 +152,15 @@ function failureText(res) {
 // A backup must not share data with the store it backs up, so links are
 // followed and their targets copied; a directory reached twice (a link cycle)
 // is refused rather than copied forever.
+// dst already exists for the top level, reserved by the caller.
 function copyIndependent(src, dst, seen = new Set()) {
   const st = fs.statSync(src);
   if (st.isDirectory()) {
     const real = fs.realpathSync(src);
     if (seen.has(real)) throw new BeadsError('refused', `The store contains a link cycle at ${src}; it was not backed up or upgraded.`, { noWrite: true });
+    if (seen.size) fs.mkdirSync(dst);
     seen.add(real);
-    fs.mkdirSync(dst, { mode: st.mode & 0o777 });
+    fs.chmodSync(dst, st.mode & 0o777);
     for (const name of fs.readdirSync(src)) copyIndependent(path.join(src, name), path.join(dst, name), seen);
     seen.delete(real);
   } else if (st.isFile()) {
@@ -662,12 +664,12 @@ export function createBeadsAdapter({
     const exe = before.executable;
     const checked = before.identity;
     const stamp = new Date(now()).toISOString().replace(/[:.]/g, '-');
-    const backupDir = path.join(path.dirname(workspaceDir), `${path.basename(workspaceDir)}-backup-${stamp}`);
+    let backupDir = null;
     const unchanged = () => state.state === 'migration-required' && state.executable === exe && state.identity === checked
       && (configuredPath() || null) === checked.configured && sameIdentity(identityOf(exe), checked.file);
     const res = await enqueue(async () => {
       if (!unchanged()) return STALE;
-      if (fs.existsSync(backupDir)) throw new BeadsError('refused', `${backupDir} already exists; nothing was upgraded. Try again in a moment.`, { noWrite: true });
+      backupDir = fs.mkdtempSync(path.join(path.dirname(workspaceDir), `${path.basename(workspaceDir)}-backup-${stamp}-`));
       try {
         copyIndependent(workspaceDir, backupDir);
       } catch (err) {

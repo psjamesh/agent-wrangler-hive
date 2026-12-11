@@ -268,3 +268,16 @@ test('a workspace that is itself a symlink is backed up as independent data', as
   assert.equal(fs.readFileSync(path.join(out.backupDir, '.beads', 'embeddeddolt', 'data'), 'utf8'), 'v66');
   assert.equal(fs.readFileSync(path.join(actual, '.beads', 'embeddeddolt', 'data'), 'utf8'), 'v74');
 });
+
+test('the backup folder is reserved atomically and never replaces or deletes an existing one', async (t) => {
+  const { beads, root, workspaceDir } = upgradable(t);
+  fs.symlinkSync(workspaceDir, path.join(workspaceDir, '.beads', 'loop'));
+  const stamp = new Date().toISOString().slice(0, 16).replace(/[:.]/g, '-');
+  const other = path.join(root, `beads-backup-${stamp}`);
+  fs.mkdirSync(other);
+  fs.writeFileSync(path.join(other, 'keep'), 'someone else');
+  assert.equal((await beads.probe()).state, 'migration-required');
+  await assert.rejects(() => beads.upgradeStore(), /link cycle/);
+  assert.equal(fs.readFileSync(path.join(other, 'keep'), 'utf8'), 'someone else');
+  assert.deepEqual(fs.readdirSync(root).filter((n) => n.startsWith('beads-backup-')), [path.basename(other)]);
+});
