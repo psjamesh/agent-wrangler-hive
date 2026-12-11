@@ -41,7 +41,7 @@ export function trackingKey(rt) {
     ...activeWorkerRestores(rt).keys(),
   ].filter(Boolean));
   return JSON.stringify([
-    [...ids].sort().map(id => { const s = rt.host?.sessions?.get?.(id); return [id, Boolean(s), s?.status, s?.archived, s?.dormant, Boolean(s?.exitOutput)]; }),
+    [...ids].sort().map(id => { const s = rt.host?.sessions?.get?.(id); return [id, Boolean(s), s?.status, Boolean(s?.hasBackgroundShell), s?.archived, s?.dormant, Boolean(s?.exitOutput)]; }),
     [...(rt.spawnAdmissions || [])], [...activeWorkerRestores(rt)],
   ]);
 }

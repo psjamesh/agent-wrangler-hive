@@ -61,6 +61,22 @@ test('cached working, idle, input and dormant activity preserve retained claims 
   assert.deepEqual(counts(f.cell()), [0, 0]);
 });
 
+test('toggling only the background job flag refreshes cached activity and keeps capacity', t => {
+  const f = fixture(t);
+  const original = capacity(f.rt);
+  f.sessions.builder.status = 'idle';
+  assert.deepEqual(counts(f.cell()), [0, 1]);
+  f.sessions.builder.hasBackgroundShell = true;
+  assert.deepEqual(counts(f.cell()), [1, 0]);
+  assert.equal(f.cell().workActivity[0].reason, 'Running a background job');
+  assert.equal(f.cell().workActivity[0].participants[0].state, 'running a background job');
+  assert.deepEqual(capacity(f.rt), original);
+  f.sessions.builder.hasBackgroundShell = false;
+  assert.deepEqual(counts(f.cell()), [0, 1]);
+  assert.equal(f.cell().workActivity[0].reason, 'Held, not working');
+  assert.deepEqual(capacity(f.rt), original);
+});
+
 test('one slot with idle owner, open reviewer and helpers counts working once', t => {
   const f = fixture(t);
   f.sessions.builder.status = 'idle';
