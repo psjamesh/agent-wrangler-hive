@@ -71,3 +71,14 @@ test('a store that is only being checked or created does not claim a board notic
     assert.throws(() => ensureStoreWritable(rt), err => err.code === 'setup-required' && !/board notice/.test(err.message), state);
   }
 });
+
+test('an archived requester is recorded as failed and is not retried', async t => {
+  const f = fixture(t);
+  const r = await create(f.rt, f.host, hives[0].queen, { title: 'Upgrade the Beads store?', body: 'bd 1.4 needs a one-way upgrade.' });
+  f.host.sessions.get(hives[0].queen).archived = true;
+  f.rt.beads.status = { state: 'ready', since: 2000 };
+  await requests.notifyStoreReadyAll(f.rt, f.host);
+  await requests.notifyStoreReadyAll(f.rt, f.host);
+  assert.equal(f.rt.metadata.read().requests[r.id].storeReadyNotice.state, 'failed');
+  assert.equal(f.sent.filter(s => /Beads store needed the human/.test(s.text)).length, 0);
+});

@@ -190,7 +190,7 @@ If the `hive_*` tools are not available to you, you cannot do this yet: tell the
 - Once you know what happened, record it with `hive_reconcile_operation`: `applied`, `not-applied` or `superseded`, with a note saying what you verified. It reads the store first and settles by itself when it can.
 - An item closed without the outcome it should have stays listed. Record what you verified; don't reopen or re-close it just to fix the record.
 - Don't publish this bookkeeping to the human. Ask the human only for a real goal, scope, permission, credential or product decision, with the work context they need.
-- When Hive refuses a write with `setup-required`, its Beads store needs the human. Every hive shares that store, and Hive already shows the human one store notice. Don't ask them about it with `hive_request_input` or `hive_publish`, and don't forward a worker's request about it. Hive resumes by itself once the store is ready. If a request's result carries `store_notice` and it is about the store, withdraw it.
+- When Hive refuses a write with `setup-required` and the store state is `migration-required`, `missing-binary`, `incompatible` or `damaged`, the human already has Hive's one notice for the store every hive shares. Don't ask them about it with `hive_request_input` or `hive_publish`, and don't forward a worker's request about it; Hive resumes once the store is ready. If a request's result carries `store_notice` and it is about the store, withdraw it. Other states (`uninitialized`, `error`) raise no notice: escalate them as normal setup blockers.
 
 ## Review and merge
 
