@@ -172,6 +172,18 @@ export function installHiveLinks(win, onTarget, onNavigate = () => {}) {
 
 const reveals = new WeakMap();
 
+const bottomOf = r => r.bottom ?? r.top + (r.height || 0);
+
+// A target with too little below it to reach the top of the view (the last
+// message, or one followed only by short ones) is shown with the view at
+// the bottom instead, so nothing moves when the reader scrolls.
+function fitsBelow(list, item, panes) {
+  const last = list.children[list.children.length - 1];
+  if (!last) return false;
+  const below = bottomOf(last.getBoundingClientRect()) - item.getBoundingClientRect().top;
+  return below <= Math.min(...panes.map(el => el.clientHeight || Infinity));
+}
+
 export function cancelMessageReveal(root) {
   reveals.get(root)?.dispose();
 }
@@ -181,7 +193,7 @@ export function revealMessage(root, messageId, onCancel = () => {}) {
   let reveal = reveals.get(root);
   if (reveal?.messageId !== messageId) {
     reveal?.dispose();
-    const padding = new Map();
+    const revealing = new Set();
     const observed = new Set();
     let disposed = false;
     const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(() => reveal.align()) : null;
@@ -192,7 +204,7 @@ export function revealMessage(root, messageId, onCancel = () => {}) {
     };
     const release = event => {
       if (event.type === 'keydown' && !['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) return;
-      reveal.dispose(true);
+      reveal.dispose();
       onCancel();
     };
     const onScroll = event => {
@@ -214,24 +226,32 @@ export function revealMessage(root, messageId, onCancel = () => {}) {
           if (el === root) break;
         }
         const list = panes[0];
-        if (list?.style?.setProperty) {
-          if (!padding.has(list)) padding.set(list, list.style.getPropertyValue('--hive-reveal-space'));
-          const last = list.children[list.children.length - 1].getBoundingClientRect();
-          const contentBelow = (last.bottom ?? last.top + last.height) - item.getBoundingClientRect().top;
-          const space = `${Math.max(0, Math.max(...panes.map(el => el.clientHeight || 0)) - contentBelow)}px`;
+        if (list?.dataset) {
+          revealing.add(list);
           list.dataset.hiveRevealing = '';
-          if (list.style.getPropertyValue('--hive-reveal-space') !== space) list.style.setProperty('--hive-reveal-space', space);
         }
         if (!panes.length) item.scrollIntoView({ block: 'start', behavior: 'instant' });
-        for (const pane of panes) {
-          pane.scrollTop += item.getBoundingClientRect().top - pane.getBoundingClientRect().top - (pane.clientTop || 0);
-          pane.hiveSetTop = pane.scrollTop;
-          observe(pane);
+        if (list && fitsBelow(list, item, panes)) {
+          for (const pane of panes) {
+            if (pane === list) pane.scrollTop = pane.scrollHeight;
+            else {
+              const top = pane.getBoundingClientRect().top + (pane.clientTop || 0);
+              pane.scrollTop += Math.min(bottomOf(list.getBoundingClientRect()) - top - pane.clientHeight, item.getBoundingClientRect().top - top);
+            }
+            pane.hiveSetTop = pane.scrollTop;
+            observe(pane);
+          }
+        } else {
+          for (const pane of panes) {
+            pane.scrollTop += item.getBoundingClientRect().top - pane.getBoundingClientRect().top - (pane.clientTop || 0);
+            pane.hiveSetTop = pane.scrollTop;
+            observe(pane);
+          }
         }
         if (list) for (const child of list.children) observe(child);
         return true;
       },
-      dispose(keepSpace = false) {
+      dispose() {
         if (!disposed) {
           disposed = true;
           resize?.disconnect();
@@ -239,10 +259,8 @@ export function revealMessage(root, messageId, onCancel = () => {}) {
           for (const type of events) root.removeEventListener?.(type, release, true);
           root.removeEventListener?.('load', realign, true);
         }
-        for (const el of padding.keys()) delete el.dataset.hiveRevealing;
-        if (keepSpace) return;
+        for (const el of revealing) delete el.dataset.hiveRevealing;
         root.removeEventListener?.('scroll', onScroll, true);
-        for (const [el, value] of padding) el.style.setProperty('--hive-reveal-space', value);
         reveals.delete(root);
       },
     };
