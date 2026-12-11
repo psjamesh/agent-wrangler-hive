@@ -31,7 +31,7 @@ function submitRequest(ui, r, ctx, type, extra = {}) {
       form.pending = false;
       if (frame.ok) {
         if (type === 'hive-request-answer') { ui.clearDraftIf(key, draftRev); files.clear(sentFiles); }
-        if (extra.answers) { for (const q of r.questions || []) ui.setDraftFor(questionKey(r, q), ''); clearSteps(ui, r); }
+        if (extra.answers) { form.sent = extra.answers; for (const q of r.questions || []) ui.setDraftFor(questionKey(r, q), ''); clearSteps(ui, r); }
         ctx.notice(type === 'hive-request-dismiss' ? 'Request dismissed.' : type === 'hive-request-retry' ? 'Delivery retried.' : 'Answer saved.', { severity: 'success' });
       } else {
         ctx.notice(frame.error || 'Could not update request. Review its current state before retrying.', { severity: 'error' });
@@ -160,11 +160,14 @@ function questionStep(r, display, { ui, ctx, busy, changed, md, inert, focusFall
       h('button', { type: 'button', class: 'hive-quiet-btn', disabled: busy || changed, 'data-focus-key': `request-skip:${r.id}`, onclick: () => { setSkipped(ui, r, q, true); goTo(ui, r, form.step + 1); } }, 'Skip question'),
       h('button', { type: 'button', class: 'hive-btn hive-btn-primary', 'data-focus-key': `request-next:${r.id}`, onclick: () => goTo(ui, r, form.step + 1) }, last ? 'Review answers ›' : 'Next ›')));
 }
-function summaryStep(r, display, { ui, ctx, busy, changed, submit, out, focusFallback }) {
-  const form = steps(ui, r), answers = questionAnswersFor(ui, r);
+function summaryStep(r, display, { ui, ctx, busy, changed, submit, out, focusFallback }, sent = null) {
+  const form = sent ? { step: r.questions.length, skipped: {} } : steps(ui, r), answers = sent || questionAnswersFor(ui, r);
+  if (sent) busy = true;
   const any = answers.some(a => a.option_id || a.text);
+  const send = () => submit('hive-request-answer', { answers: questionAnswersFor(ui, r) });
   const files = h('textarea', { hidden: true, 'aria-hidden': 'true', tabindex: -1, class: 'hive-request-paste-target' });
-  return h('section', { class: 'hive-request-step is-summary', 'aria-label': 'Review your answers' },
+  return h('section', { class: 'hive-request-step is-summary', 'aria-label': 'Review your answers',
+    onkeydown: e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); e.stopPropagation(); if (!busy && !changed && any) send(); } } },
     progress(r, form, answers),
     h('h5', { class: 'hive-request-question', tabindex: -1, 'data-focus-key': `request-step:${r.id}:${r.questions.length}` }, 'Review your answers'),
     h('ol', { class: 'hive-request-summary' }, r.questions.map((q, i) => {
@@ -177,8 +180,8 @@ function summaryStep(r, display, { ui, ctx, busy, changed, submit, out, focusFal
     imageComposer({ ui, key: `request:${r.id}`, textarea: files, root: out, onChange() {}, disabled: busy }),
     any ? null : h('p', { class: 'hive-warning' }, 'Answer at least one question, or dismiss the request.'),
     h('div', { class: 'hive-request-actions' },
-      h('button', { type: 'button', class: 'hive-btn', 'data-focus-key': `request-back:${r.id}`, onclick: () => goTo(ui, r, r.questions.length - 1) }, '‹ Back'),
-      h('button', { type: 'button', class: 'hive-btn hive-btn-primary', disabled: busy || changed || !any, 'data-focus-key': `request-submit:${r.id}`, dataset: focusFallback, onclick: () => submit('hive-request-answer', { answers: questionAnswersFor(ui, r) }) }, 'Submit answers'),
+      h('button', { type: 'button', class: 'hive-btn', disabled: !!sent, 'data-focus-key': `request-back:${r.id}`, onclick: () => goTo(ui, r, r.questions.length - 1) }, '‹ Back'),
+      h('button', { type: 'button', class: 'hive-btn hive-btn-primary', disabled: busy || changed || !any, 'data-focus-key': `request-submit:${r.id}`, dataset: focusFallback, onclick: send }, sent ? 'Answers sent' : 'Submit answers'),
       h('button', { type: 'button', class: 'hive-quiet-btn', disabled: busy || changed, 'data-focus-key': `request-dismiss:${r.id}`, dataset: focusFallback, onclick: () => submit('hive-request-dismiss') }, 'Dismiss request')));
 }
 function answeredQuestions(r, display, linked) {
@@ -195,7 +198,9 @@ export function answerRequestOption(r, optionId, { ui, ctx }) {
 export function requestCard(r, { cell, graph, api, ui, ctx, links = null }) {
   if (!r) return h('div', { class: 'hive-muted' }, 'This request is no longer available.');
   if (!visibleToHuman(r)) return null;
-  const form = r.questions?.length ? steps(ui, r) : formFor(ui, r), key = `request:${r.id}`, sig = signature(r);
+  const sent = r.questions?.length && r.state === 'open' ? formFor(ui, r).sent : null;
+  if (r.state !== 'open') delete forms.get(ui)?.get(r.id)?.sent;
+  const form = r.questions?.length && !sent ? steps(ui, r) : formFor(ui, r), key = `request:${r.id}`, sig = signature(r);
   const changed = sig !== form.signature;
   const busy = form.pending || ctx.busy('hive-request-answer') || ctx.busy('hive-request-dismiss') || ctx.busy('hive-request-retry');
   const author = requestAuthor(graph, r);
@@ -224,8 +229,8 @@ export function requestCard(r, { cell, graph, api, ui, ctx, links = null }) {
   const submit = (type, extra = {}) => submitRequest(ui, r, ctx, type, extra);
   if (r.state === 'open' && r.audience !== 'queen' && display.questions) {
     const parts = { ui, ctx, busy, changed, md, inert, submit, out, focusFallback };
-    out.append(steps(ui, r).step >= r.questions.length ? summaryStep(r, display, parts) : questionStep(r, display, parts));
-    if (changed) out.append(h('p', { role: 'status', class: 'hive-warning' }, 'This request or route changed. Review the current questions; your answers are kept where they still apply.'), h('button', { type: 'button', class: 'hive-btn', onclick: () => { form.signature = sig; form.receipt = null; pruneSteps(ui, r); rerender(ui, r); } }, 'Review current request'));
+    out.append(sent ? summaryStep(r, display, parts, sent) : steps(ui, r).step >= r.questions.length ? summaryStep(r, display, parts) : questionStep(r, display, parts));
+    if (changed) out.append(h('p', { role: 'status', class: 'hive-warning' }, 'This request or route changed. Review the current questions; your answers are kept where they still apply.'), h('button', { type: 'button', class: 'hive-btn', onclick: () => { form.signature = sig; form.receipt = null; delete form.sent; pruneSteps(ui, r); rerender(ui, r); } }, 'Review current request'));
   } else if (r.state === 'open' && r.audience !== 'queen') {
     const options = r.options || [];
     const sendText = () => { const text = ui.draftFor(key).trim(); if (text) submit('hive-request-answer', { text }); else ctx.notice('Write an answer first.'); };
