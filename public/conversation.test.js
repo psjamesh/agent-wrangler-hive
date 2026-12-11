@@ -1702,6 +1702,56 @@ test('multi-question card steps one question at a time, never preselects, and su
   assert.match(answered.textContent, /Human answerWhich branch\?Choice: release-4\.2Behind a flag\?Answer: Only for beta usersRelease notes\?Skipped/);
 });
 
+test('multi-question review step submits on Ctrl or Cmd+Enter and stays on the review until the answer lands', t => {
+  const f = fixture(t);
+  const q = (id, labels) => ({ id, title: `${id}?`, options: labels.map((label, i) => ({ id: `${id}-${i}`, label })) });
+  const r = { id: 'hreq_aa11bb22cc33', title: 'Two', body: 'Two choices', state: 'open', audience: 'human', revision: 1, routeRevision: 1, contentRevision: 1, options: [], questions: [q('a', ['A (Recommended)', 'B']), q('b', ['C', 'D (Recommended)'])] };
+  const draw = request => requestCard(request, { cell: f.cell, graph: {}, api: {}, ui: f.ui, ctx: { busy: () => false, send: (frame, opts) => { f.sent.push(frame); f.replies.push(opts); }, notice() {} } });
+  const button = (card, text) => descendants(card).find(el => el.tagName === 'button' && el.textContent === text);
+  const review = card => card.querySelector('.hive-request-question');
+  const key = (card, props) => { const e = { prevented: false }; review(card).fire('keydown', { key: 'Enter', preventDefault() { e.prevented = true; }, stopPropagation() {}, ...props }); return e; };
+  let card = draw(r);
+  card.querySelectorAll('.hive-request-option')[1].fire('click'); card = draw(r);
+  button(card, 'Skip question').fire('click'); card = draw(r);
+  assert.match(card.textContent, /Review · 2 questions/);
+  assert.equal(key(card, {}).prevented, false);
+  assert.equal(f.sent.length, 0);
+  assert.equal(key(card, { ctrlKey: true }).prevented, true);
+  assert.equal(f.sent.length, 1);
+  assert.deepEqual(f.sent[0].answers, [{ question_id: 'a', option_id: 'a-1', text: null }, { question_id: 'b', option_id: null, text: null }]);
+  card = draw(r);
+  key(card, { metaKey: true });
+  assert.equal(f.sent.length, 1);
+  f.replies[0].onReply({ ok: true });
+  card = draw(r);
+  assert.doesNotMatch(card.textContent, /Question 1 of 2/);
+  assert.match(card.textContent, /Review · 2 questions/);
+  assert.match(card.textContent, /a\?ChangeChoice: Bb\?ChangeSkipped/);
+  assert.ok(button(card, 'Answers sent').attributes.disabled !== undefined);
+  assert.ok(button(card, '‹ Back').attributes.disabled !== undefined);
+  key(card, { metaKey: true });
+  assert.equal(f.sent.length, 1);
+  assert.equal(f.ui.requestSteps(r.id), null);
+  const answered = { ...r, state: 'answered', revision: 2, delivery: { state: 'delivered' }, answer: { author: 'human', optionId: null, text: null, answers: [{ questionId: 'a', optionId: 'a-1', text: null }, { questionId: 'b', optionId: null, text: null }] } };
+  card = draw(answered);
+  assert.match(card.textContent, /Human answera\?Choice: Bb\?Skipped/);
+  card = draw(r);
+  assert.match(card.textContent, /Question 1 of 2/);
+});
+
+test('multi-question review step on Cmd+Enter waits for at least one answer', t => {
+  const f = fixture(t);
+  const q = id => ({ id, title: `${id}?`, options: [{ id: 'y', label: 'Yes (Recommended)' }, { id: 'n', label: 'No' }] });
+  const r = { id: 'hreq_dd44ee55ff66', title: 'Two', body: 'Two choices', state: 'open', audience: 'human', revision: 1, routeRevision: 1, contentRevision: 1, options: [], questions: [q('a'), q('b')] };
+  const draw = request => requestCard(request, { cell: f.cell, graph: {}, api: {}, ui: f.ui, ctx: { busy: () => false, send: (frame, opts) => { f.sent.push(frame); f.replies.push(opts); }, notice() {} } });
+  const button = (card, text) => descendants(card).find(el => el.tagName === 'button' && el.textContent === text);
+  let card = draw(r);
+  button(card, 'Skip question').fire('click'); card = draw(r);
+  button(card, 'Skip question').fire('click'); card = draw(r);
+  card.querySelector('.hive-request-question').fire('keydown', { key: 'Enter', metaKey: true, preventDefault() {}, stopPropagation() {} });
+  assert.equal(f.sent.length, 0);
+});
+
 test('multi-question card requires one answer before submit and keeps valid picks after a revision', t => {
   const f = fixture(t);
   const q = (id, labels) => ({ id, title: `${id}?`, options: labels.map((label, i) => ({ id: `${id}-${i}`, label })) });
