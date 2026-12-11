@@ -6,6 +6,7 @@ import { applyClusterPalette } from './cluster-palette.js';
 import { createWatchdogNotifications } from './watchdog-notifications.js';
 import { createDrafts, DRAFT_PREFIX, DRAFT_TEXT_MAX } from './ui-drafts.js';
 import { capacityLimit } from './capacity-control.js';
+import { diffShow } from './cell-menu.js';
 import { createRequestNotifications, answerRequestOption } from './requests.js';
 import { installPanelSplit } from './panel-split.js';
 import { readScrollState, saveScrollState, conversationEpoch } from './view-state.js';
@@ -641,10 +642,10 @@ export function createUi() {
   };
 }
 
-function openInspector(sessionId, { view } = {}) {
-  const shown = view === 'diff' ? { view } : undefined;
+function openInspector(sessionId, opts) {
+  const shown = diffShow(opts);
   if (!state.api?.mountSession) {
-    if (shown && state.api?.openDiff) state.api.openDiff(sessionId);
+    if (shown && state.api?.openDiff) state.api.openDiff(sessionId, shown.mode ? { mode: shown.mode, ...(shown.prUrl ? { prUrl: shown.prUrl } : {}) } : undefined);
     else state.api?.openSession?.(sessionId);
     return;
   }

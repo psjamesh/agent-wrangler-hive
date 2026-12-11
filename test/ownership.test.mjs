@@ -2509,7 +2509,7 @@ for (const version of ['1.95.0', '2.0.0', '2.2.0', '3.0.0']) for (const holder o
   });
   const { createManifest } = await import('../server/manifest.js');
   const manifest = createManifest({ dir: '.' });
-  assert.equal(manifest.engines.wranglerApi, '^2.1.0');
+  assert.equal(manifest.engines.wranglerApi, '^2.6.0');
   const result = await manifest.hooks['session.launchContext']({ sid: 'worker-1', task: { id: 'task' }, reason: 'restore', host: f.host });
   assert.equal(result?.refuse, undefined);
   assert.equal(f.live.a.assignee, 'aw:worker-1');

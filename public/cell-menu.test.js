@@ -41,13 +41,29 @@ test('session ids are encoded in the link', () => {
   assert.equal(entry.href, '#session=a%20b');
 });
 
-test('View changes targets the worker and says where the PR and branch views are', () => {
-  const diff = by(cellMenuEntries({ graph, cell, bead, prs: [{ url: 'https://github.com/o/r/pull/7', state: 'OPEN' }] }), 'diff')[0];
+test('View changes targets the worker and the cell\'s open PR', () => {
+  const diff = by(cellMenuEntries({ graph, cell, bead, prs: [{ url: 'https://github.com/o/r/pull/7/files', state: 'OPEN' }] }), 'diff')[0];
   assert.equal(diff.sessionId, 'w1');
   assert.equal(diff.disabled, false);
-  assert.match(diff.note, /Full branch or the PR/);
+  assert.equal(diff.prUrl, 'https://github.com/o/r/pull/7');
+  assert.equal(diff.note, 'Opens on PR #7 if it is linked to the session, otherwise on uncommitted work.');
+});
+
+test('View changes without an open PR leaves the PR to the session\'s links', () => {
   const none = by(cellMenuEntries({ graph, cell, bead }), 'diff')[0];
-  assert.doesNotMatch(none.note, /PR/);
+  assert.equal(none.prUrl, null);
+  assert.equal(none.note, 'Opens on the session\'s linked PR, otherwise on uncommitted work.');
+  const merged = by(cellMenuEntries({ graph, cell, bead, prs: [{ url: 'https://github.com/o/r/pull/3', state: 'MERGED' }] }), 'diff')[0];
+  assert.equal(merged.prUrl, null);
+});
+
+test('View changes picks the first open PR when the cell has several', () => {
+  const prs = [
+    { url: 'https://github.com/o/r/pull/3', state: 'MERGED' },
+    { url: 'https://github.com/o/r/pull/9', state: 'OPEN' },
+    { url: 'https://github.com/o/r/pull/11', state: 'OPEN' },
+  ];
+  assert.equal(by(cellMenuEntries({ graph, cell, bead, prs }), 'diff')[0].prUrl, 'https://github.com/o/r/pull/9');
 });
 
 test('View changes falls back to a bound worker, and is disabled without one', () => {
