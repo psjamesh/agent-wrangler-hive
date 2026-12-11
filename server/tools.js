@@ -12,6 +12,7 @@ import { optionsSchema as buildOptionsSchema } from './request-options.js';
 import { questionsSchema as buildQuestionsSchema, questionRewriteSchema as buildQuestionRewriteSchema } from './request-questions.js';
 import * as requests from './requests.js';
 import { reportPrWait, waitingProjection } from './waiting.js';
+import { notifyMergeWaitHandoff } from './merge-wait.js';
 import { capacity, RESERVED_LAUNCH_STATES } from './admission.js';
 import { isUntracked, sleepingReason } from './tracking.js';
 import { OPEN_REVIEW_STATES, reviewFields } from './review-state.js';
@@ -399,6 +400,9 @@ export const createBeadsTool = hiveTool({
   }),
 }, ({ rt, actor, args }) => ops.createBeads(rt, actor, args));
 
+const mergeWaitWake = (rt, host, actor, beadId) => notifyMergeWaitHandoff(rt, host, actor, beadId)
+  .catch(err => rt.log?.(`hive: could not wake the queen about a merge-wait handoff on ${beadId}: ${err.message}`));
+
 export const updateBeadTool = hiveTool({
   name: 'hive_update_bead',
   description: 'Update a cell in your hive: title, kind, goal, acceptance, summary (replace it, do not append a log), next action, waiting reason, watch URL (external cells), status (open, in_progress, deferred) or parent, and add or remove evidence. Omitted fields are unchanged; an empty string clears a text field. Deferred requires an open blocks prerequisite or resume_after_bead/resume_review_at. Use hive_finish_bead to close work.',
@@ -421,10 +425,11 @@ export const updateBeadTool = hiveTool({
     remove_evidence_labels: z.array(z.string().max(200)).max(50).optional(),
     origin_thread_id: z.string().max(80).optional().describe('Queen, coordinator or claim holder: the conversation topic this work continues (thr_…), shown to its workers so their posts and requests pass it as thread_id. Empty string clears it. The topic may be anchored to another cell.'),
   }),
-}, async ({ rt, actor, args }) => {
+}, async ({ rt, host, actor, args }) => {
   const { origin_thread_id, ...rest } = args;
   const fields = Object.keys(rest).filter(k => !['bead_id', 'hive_id', 'cell_id'].includes(k) && rest[k] !== undefined);
   const updated = origin_thread_id === undefined || fields.length ? await ops.updateBead(rt, actor, rest) : null;
+  if (rest.add_evidence?.some(e => e?.kind?.toLowerCase?.() === 'merge-wait')) await mergeWaitWake(rt, host, actor, args.bead_id);
   if (origin_thread_id === undefined) return updated;
   const origin = setOriginTopic(rt, actor, args.bead_id, origin_thread_id);
   return { ...(updated && typeof updated === 'object' ? updated : {}), origin_topic: origin };
@@ -458,7 +463,11 @@ export const releaseBeadTool = hiveTool({
     force: z.boolean().optional(),
     status: z.enum(SETTABLE_STATUSES, { error: BLOCKED_STATUS_HELP }).optional().describe('Status after release. Omit to keep the current status.'),
   }),
-}, ({ rt, actor, args }) => ops.releaseBead(rt, actor, args));
+}, async ({ rt, host, actor, args }) => {
+  const out = await ops.releaseBead(rt, actor, args);
+  if (out?.released) await mergeWaitWake(rt, host, actor, out.bead_id);
+  return out;
+});
 
 export const bindSessionTool = hiveTool({
   name: 'hive_bind_session',

@@ -13,6 +13,7 @@ const fields = [
   ['pickupHeldMinutes', 'Automatic pickup held (minutes)', 5],
   ['queenResponseMinutes', 'Queen not responding (minutes)', 30],
   ['humanWaitMinutes', 'Waiting on the human with no open request (minutes)', 10],
+  ['mergeWaitMinutes', 'Approved merge-wait handoff with no merge request (minutes)', 10],
   ['escalateMinutes', 'Stalled worker toast after the queen is woken (minutes)', 30],
 ];
 

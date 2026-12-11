@@ -496,3 +496,99 @@ test('cells outside every cluster raise one orphan_cell item per hive until they
   f.beads.old.parentId = 'group';
   assert.deepEqual(f.flags(), []);
 });
+
+const MW_PR = 'https://github.com/example/repo/pull/9';
+const MW_HEAD = 'b'.repeat(40);
+function mergeWaitFixture(t, { verdict = 'approved' } = {}) {
+  const f = fixture(t);
+  f.bead('ship', { evidence: [{ kind: 'pr', label: 'PR', url: MW_PR, at: new Date(f.now() - MIN).toISOString() }, { kind: 'merge-wait', label: 'Waiting for merge', url: MW_PR, at: new Date(f.now()).toISOString() }] });
+  f.rt.metadata.mutate(d => {
+    d.reviews.r = { id: 'r', cellId: 'cell', workBeadId: 'ship', state: verdict, commit: MW_HEAD, createdAt: f.now() - 2 * MIN, verdict: { value: verdict, at: f.now() - MIN } };
+    d.prLabels = { [MW_PR]: { url: MW_PR, state: 'OPEN', headSha: MW_HEAD, associations: [{ cellId: 'cell', beadId: 'ship' }] } };
+  });
+  const merge = () => f.flags().filter(x => x.kind === 'merge_wait_unasked');
+  return { ...f, merge };
+}
+
+test('an approved merge-wait handoff flags after the grace period when no human merge request is open', t => {
+  const f = mergeWaitFixture(t);
+  assert.equal(WATCHDOG_DEFAULTS.mergeWaitMinutes, 10);
+  f.advance(10 * MIN - 1); assert.deepEqual(f.merge(), []);
+  f.advance(1);
+  const [flag] = f.merge();
+  assert.equal(flag.bead_id, 'ship'); assert.equal(flag.pr_url, MW_PR); assert.equal(flag.head_sha, MW_HEAD);
+  assert.ok(flag.reason.includes(MW_PR)); assert.ok(flag.reason.includes(MW_HEAD)); assert.match(flag.reason, /hive_request_input/);
+});
+
+test('only an open human-audience merge request clears the merge-wait flag', t => {
+  const f = mergeWaitFixture(t);
+  f.advance(10 * MIN);
+  f.rt.metadata.mutate(d => { d.requests = { q: { id: 'q', cellId: 'cell', beadId: 'ship', kind: 'approval', audience: 'queen', state: 'open' } }; });
+  assert.equal(f.merge().length, 1, 'a request still queued with the queen has not reached the human');
+  f.rt.metadata.mutate(d => { d.requests.q.audience = 'human'; });
+  assert.deepEqual(f.merge(), []);
+  f.rt.metadata.mutate(d => { d.requests.q.state = 'answered'; });
+  assert.equal(f.merge().length, 1);
+  f.rt.metadata.mutate(d => { d.requests.q = { id: 'q', cellId: 'cell', beadId: null, kind: 'approval', audience: 'human', state: 'open', subjectPin: { kind: 'pr', url: MW_PR, revision: MW_HEAD } }; });
+  assert.deepEqual(f.merge(), [], 'a pinned PR approval counts even without the bead id');
+  f.rt.metadata.mutate(d => { d.requests.q.subjectPin.revision = 'd'.repeat(40); d.requests.q.beadId = 'ship'; });
+  assert.equal(f.merge().length, 1, 'an approval pinned to an older head does not cover the approved head');
+  f.rt.metadata.mutate(d => { d.requests.q.subjectPin = { kind: 'pr', url: 'https://github.com/example/repo/pull/10', revision: MW_HEAD }; });
+  assert.equal(f.merge().length, 1, 'an approval pinned to another PR does not cover this one');
+  f.rt.metadata.mutate(d => { d.requests.q.subjectPin = { kind: 'pr', url: MW_PR, revision: MW_HEAD }; d.requests.q.subjectObservation = { revision: 'e'.repeat(40) }; });
+  assert.equal(f.merge().length, 1, 'an approval whose subject has drifted is stale');
+  f.rt.metadata.mutate(d => { delete d.requests.q.subjectObservation; });
+  assert.deepEqual(f.merge(), []);
+  f.rt.metadata.mutate(d => { d.requests.q = { id: 'q', cellId: 'cell', beadId: 'ship', kind: 'question', audience: 'human', state: 'open' }; });
+  assert.equal(f.merge().length, 1, 'an unrelated question is not a merge request');
+  f.rt.metadata.mutate(d => { d.requests.q.kind = 'decision'; });
+  assert.deepEqual(f.merge(), []);
+});
+
+test('the merge-wait flag clears when the cell closes, merges or defers', t => {
+  const f = mergeWaitFixture(t);
+  f.advance(10 * MIN); assert.equal(f.merge().length, 1);
+  f.beads.ship.status = 'closed'; assert.deepEqual(f.merge(), []);
+  f.beads.ship.status = 'open'; assert.equal(f.merge().length, 1);
+  f.beads.ship.status = 'deferred'; f.beads.ship.resume = { reviewAt: '2099-01-01' }; assert.deepEqual(f.merge(), []);
+  f.beads.ship.status = 'open'; f.beads.ship.resume = null;
+  f.beads.ship.evidence = [...f.beads.ship.evidence, { kind: 'merge', label: 'Merged', url: MW_PR, at: new Date(f.now()).toISOString() }];
+  assert.deepEqual(f.merge(), []);
+});
+
+test('no merge-wait flag without an approval, without a handoff, or with a stale approval', t => {
+  const unapproved = mergeWaitFixture(t, { verdict: 'changes_requested' });
+  unapproved.advance(10 * MIN); assert.deepEqual(unapproved.merge(), []);
+  const plain = mergeWaitFixture(t);
+  plain.beads.ship.evidence = plain.beads.ship.evidence.filter(e => e.kind !== 'merge-wait');
+  plain.advance(10 * MIN); assert.deepEqual(plain.merge(), []);
+  const stale = mergeWaitFixture(t);
+  stale.rt.metadata.mutate(d => { Object.assign(d.prLabels[MW_PR], { headSha: 'c'.repeat(40), stateCheckedAt: stale.now() }); });
+  stale.advance(10 * MIN);
+  assert.deepEqual(stale.merge(), []);
+  assert.ok(stale.flags().some(x => x.kind === 'stale_approval'), 'a moved head is left to the stale approval flag');
+});
+
+test('the merge-wait threshold is a per-hive setting and a new handoff re-anchors the flag', t => {
+  const f = mergeWaitFixture(t);
+  setWatchdogSettings(f.rt, { cellId: 'cell', settings: { mergeWaitMinutes: 30 } });
+  f.advance(29 * MIN); assert.deepEqual(f.merge(), []);
+  f.advance(MIN);
+  const [first] = f.merge();
+  f.beads.ship.evidence = [...f.beads.ship.evidence, { kind: 'merge-wait', label: 'Waiting for merge again', at: new Date(f.now()).toISOString() }];
+  assert.deepEqual(f.merge(), []);
+  f.advance(30 * MIN);
+  const [second] = f.merge();
+  assert.notEqual(first.id, second.id);
+});
+
+test('the merge-wait flag wakes the queen once with the PR to ask about', async t => {
+  const f = mergeWaitFixture(t);
+  f.advance(10 * MIN);
+  await f.watchdog.run();
+  const digests = f.sent.filter(m => /merge_wait_unasked/.test(m.text));
+  assert.equal(digests.length, 1); assert.equal(digests[0].id, 'queen');
+  assert.match(digests[0].text, /Bead ship/); assert.ok(digests[0].text.includes(MW_PR));
+  f.advance(MIN); await f.watchdog.run();
+  assert.equal(f.sent.filter(m => /merge_wait_unasked/.test(m.text)).length, 1);
+});
