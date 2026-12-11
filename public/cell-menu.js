@@ -52,11 +52,13 @@ export function cellMenuEntries({ graph, cell, bead, prs = [] }) {
   if (!bead) return [];
   const entries = cellSessions(cell, bead).map(({ sessionId, role }) => {
     const reason = sessionProblem(graph, sessionId);
+    const label = `Open ${roleLabel(role).toLowerCase()}: ${sessionLabel(graph, sessionId)}`;
     return {
       key: `session:${sessionId}`,
       kind: 'session',
       sessionId,
-      label: `Open ${roleLabel(role).toLowerCase()}: ${sessionLabel(graph, sessionId)}`,
+      label,
+      title: label,
       href: reason ? null : `#session=${encodeURIComponent(sessionId)}`,
       disabled: Boolean(reason),
       reason,

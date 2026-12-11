@@ -1067,6 +1067,7 @@ test('cell menu opens bound sessions, the worker diff and the PR, disabling what
   assert.equal(worker.tagName, 'a');
   assert.equal(worker.getAttribute('href'), '#session=w1');
   assert.match(worker.textContent, /Open worker: Builder/);
+  assert.equal(worker.getAttribute('title'), 'Open worker: Builder');
   const reviewer = menu.querySelector('[data-focus-key="wsmenu:session:r1"]');
   assert.equal(reviewer.getAttribute('aria-disabled'), 'true');
   assert.equal(reviewer.getAttribute('href'), null);

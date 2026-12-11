@@ -22,6 +22,7 @@ test('one session item per bound session, owner first and once, labelled by role
   assert.deepEqual(cellSessions(cell, bead).map(s => s.sessionId), ['w1', 'r1', 'h1']);
   const sessions = by(cellMenuEntries({ graph, cell, bead }), 'session');
   assert.deepEqual(sessions.map(s => s.label), ['Open worker: Builder', 'Open reviewer: Checker', 'Open helper: Helper one']);
+  assert.deepEqual(sessions.map(s => s.title), sessions.map(s => s.label));
   assert.equal(sessions[0].href, '#session=w1');
   assert.equal(sessions[0].disabled, false);
 });
