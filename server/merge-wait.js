@@ -38,9 +38,11 @@ export function mergeWaitSubject(doc, bead) {
   };
 }
 
-export function humanMergeAsk(request, bead, url) {
-  return request?.state === 'open' && request.audience === 'human' && ASK_KINDS.has(request.kind)
-    && (request.beadId === bead.id || (url && request.subjectPin?.kind === 'pr' && request.subjectPin.url === url));
+export function humanMergeAsk(request, bead, url, head) {
+  if (request?.state !== 'open' || request.audience !== 'human' || !ASK_KINDS.has(request.kind)) return false;
+  const pin = request.subjectPin?.kind === 'pr' ? request.subjectPin : null;
+  if (pin && head && pin.revision?.toLowerCase() !== head.toLowerCase()) return false;
+  return request.beadId === bead.id || Boolean(url && pin?.url === url);
 }
 
 export function mergeWaitNotice(doc, cellId, bead, subject, from) {
@@ -68,9 +70,14 @@ export async function notifyMergeWaitHandoff(rt, host, actor, beadId) {
   const subject = mergeWaitSubject(doc, bead);
   if (!subject) return null;
   const key = `${subject.evidence.at}|${subject.evidence.label}`;
-  if (cell.mergeWaitNotices?.[beadId]?.key === key) return null;
   const at = Date.now();
-  rt.metadata.mutate(d => { (d.cells[cell.id].mergeWaitNotices ||= {})[beadId] = { key, state: 'sending', at }; });
+  const claimed = rt.metadata.mutate(d => {
+    const notices = (d.cells[cell.id].mergeWaitNotices ||= {});
+    if (notices[beadId]?.key === key) return false;
+    notices[beadId] = { key, state: 'sending', at };
+    return true;
+  });
+  if (!claimed) return null;
   let result;
   try {
     result = await safeDeliver(host, cell.queenSessionId, mergeWaitNotice(doc, cell.id, bead, subject, actor.sessionId), rt);

@@ -88,3 +88,13 @@ test('a failed queen delivery never fails the handoff', async () => {
   assert.equal(released.isError, undefined);
   assert.equal(f.live.a.assignee, null);
 });
+
+test('concurrent handoff hooks deliver the notice once', async () => {
+  const f = fixture();
+  await f.call(updateBeadTool, 'builder', { bead_id: 'a', add_evidence: [handoff] });
+  f.live.a.assignee = null; f.live.a.status = 'open';
+  const { notifyMergeWaitHandoff } = await import('../server/merge-wait.js');
+  const actor = { sessionId: 'builder', role: 'worker', cell: f.doc().cells.cell };
+  await Promise.all([notifyMergeWaitHandoff(f.rt, f.host, actor, 'a'), notifyMergeWaitHandoff(f.rt, f.host, actor, 'a')]);
+  assert.equal(f.toQueen().length, 1);
+});

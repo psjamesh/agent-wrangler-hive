@@ -243,7 +243,7 @@ export function collectWatchdog(rt, host, cell, now = Date.now(), index = watchd
       add('human_wait_unasked', bead.id, [updated, bead.status, humanWait], updated, `Cell waits on the human but no hive_request_input is open for it: ${humanWait}`, { bead_id: bead.id, session_id: bead.ownerSessionId || null });
     }
     const mergeWait = bead.status !== 'deferred' ? mergeWaitSubject(doc, bead) : null;
-    if (mergeWait?.review && !mergeWait.stale && !(index.humanAsks.get(cell.id) || []).some(r => humanMergeAsk(r, bead, mergeWait.url))) {
+    if (mergeWait?.review && !mergeWait.stale && !(index.humanAsks.get(cell.id) || []).some(r => humanMergeAsk(r, bead, mergeWait.url, mergeWait.head))) {
       const since = Math.max(mergeWait.at, mergeWait.approvedAt) || updated;
       if (since && now - since >= settings.mergeWaitMinutes * 60000) {
         const pr = mergeWait.url ? `PR ${mergeWait.url}` : 'Its PR';

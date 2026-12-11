@@ -531,6 +531,8 @@ test('only an open human-audience merge request clears the merge-wait flag', t =
   assert.equal(f.merge().length, 1);
   f.rt.metadata.mutate(d => { d.requests.q = { id: 'q', cellId: 'cell', beadId: null, kind: 'approval', audience: 'human', state: 'open', subjectPin: { kind: 'pr', url: MW_PR, revision: MW_HEAD } }; });
   assert.deepEqual(f.merge(), [], 'a pinned PR approval counts even without the bead id');
+  f.rt.metadata.mutate(d => { d.requests.q.subjectPin.revision = 'd'.repeat(40); d.requests.q.beadId = 'ship'; });
+  assert.equal(f.merge().length, 1, 'an approval pinned to an older head does not cover the approved head');
   f.rt.metadata.mutate(d => { d.requests.q = { id: 'q', cellId: 'cell', beadId: 'ship', kind: 'question', audience: 'human', state: 'open' }; });
   assert.equal(f.merge().length, 1, 'an unrelated question is not a merge request');
   f.rt.metadata.mutate(d => { d.requests.q.kind = 'decision'; });
