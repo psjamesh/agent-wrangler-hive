@@ -11,7 +11,7 @@ import crypto from 'node:crypto';
 import { assertCurrent } from './lifetime.js';
 import { openReview } from './review-state.js';
 import { humanWaitText, hasOpenRequest, HUMAN_WAIT_WARNING } from './human-wait.js';
-import { ADMISSION_LOCK, checkAdmission, exportedGraph, capacity, RESERVED_LAUNCH_STATES } from './admission.js';
+import { ADMISSION_LOCK, checkAdmission, clusterWorkRefusal, exportedGraph, capacity, RESERVED_LAUNCH_STATES } from './admission.js';
 import { newId } from './metadata-store.js';
 import { archiveFenced, fencedMessage } from './archive-fence.js';
 import { assertAllowedReviewer } from './review-policy.js';
@@ -935,11 +935,13 @@ export async function createBeads(rt, actor, { beads = [], links = [] }) {
       n.parentId = needsCluster(n.kind) && fallback ? fallback : cell.rootBeadId;
     } else if (typeof p === 'string' && refs.has(p)) {
       if (p === n.key) throw new HiveError(`${p} cannot be its own parent.`);
+      requireFolderParent(nodes.find((m) => m.key === p), null, `New cell "${n.title}"`);
       n.parentKey = p;
     } else {
       beadIdArg(p, 'parent');
       const { cell: parentCell } = requireBeadAccess(rt, actor, p);
       if (parentCell.id !== cell.id) throw new HiveError(`Parent ${p} is in another hive; create cells from that hive instead.`);
+      requireFolderParent(rt.snapshots.graph.beads[p], cell.rootBeadId, `New cell "${n.title}"`);
       n.parentId = p;
     }
   }
@@ -1103,6 +1105,7 @@ export async function updateBead(rt, actor, input, { preflight } = {}) {
     beadIdArg(parentId, 'parent_id');
     const { cell: target } = requireBeadAccess(rt, actor, parentId);
     if (descendantIds(rt.snapshots.graph.beads, id).has(parentId)) throw new HiveError('That would make the cell its own ancestor.');
+    requireFolderParent(rt.snapshots.graph.beads[parentId], target.rootBeadId, `Cell ${id}`);
     if (target.id !== cell.id) requireCoordinator(actor.cells.find((p) => p.cell.id === target.id) || { role: null }, 'move work into another hive');
     patch.parentId = parentId;
     targetCell = target;
@@ -1260,12 +1263,18 @@ export async function linkBeads(rt, actor, { links }) {
   return { op_id: out.opId, changed: clean.length, cross_cell: touched.size > 1 };
 }
 
+function requireFolderParent(parent, rootId, subject) {
+  if (!parent || parent.id === rootId || GROUP_KINDS.has(parent.kind)) return;
+  throw new HiveError(`${subject} must sit inside a cluster, not under work cell ${parent.id ? `${parent.id} ` : ''}"${parent.title}". Only clusters (kind workstream) hold other cells: put it in a cluster by naming one as its parent, and link the cells with hive_link_beads if one depends on the other. Nothing was changed.`, 'refused');
+}
+
 export async function claimBead(rt, actor, { bead_id }, { launchId = null, revalidateCapacity = false, validate = () => {} } = {}) {
   actor = await waitForWritable(rt, actor);
   requireNonHelper(rt, actor, 'claim beads');
   const id = beadIdArg(bead_id, 'bead_id');
   const { cell, bead } = requireBeadAccess(rt, actor, id);
   if (cell.rootBeadId === id) throw new HiveError('The hive goal is not claimed; claim a piece of work under it.');
+  if (GROUP_KINDS.has(bead.kind)) throw new HiveError(clusterWorkRefusal(id), 'refused');
   if (bead.status === 'closed') throw new HiveError(`Cell ${id} is closed.`);
   const who = actorFor(actor.sessionId);
   const out = await withLocks([ADMISSION_LOCK, `bead:${id}`], () => journaled(rt, { kind: 'claim', cellId: cell.id, actor: who, summary: `Claim ${id}`, beadIds: [id], intent: { beadId: id, assignee: who } }, async (opId, phase) => {
@@ -1399,6 +1408,7 @@ async function bindSessionNow(rt, host, actor, { bead_id, session_id, role, unbi
   const cleanRole = storedRole(text(role, 'role', 40) || 'worker');
   if (!/^[a-z][a-z-]{0,39}$/.test(cleanRole)) throw new HiveError('role must be work, review, helper, or a short lowercase word such as coordinator.');
   const attachRole = ['reviewer', 'investigator'].includes(cleanRole);
+  if (beadId && !unbind && (attachRole || cleanRole === 'worker') && GROUP_KINDS.has(rt.snapshots.graph.beads[beadId]?.kind)) throw new HiveError(clusterWorkRefusal(beadId), 'refused');
   const holds = Boolean(beadId) && holdsBead(rt, host, actor.sessionId, beadId);
   if (cleanRole === 'reviewer' && !unbind && !beadId) throw new HiveError('A review session must be joined to a cell (bead_id).');
   if (target !== actor.sessionId) {

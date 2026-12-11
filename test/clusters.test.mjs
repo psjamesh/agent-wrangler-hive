@@ -76,9 +76,9 @@ test('a hive with no clusters says so and a new cluster with its work in one bat
   await createBeads(f.rt, f.actor(), { beads: [
     { ref: 'c', kind: 'workstream', title: 'Group' },
     { ref: 'mid', title: 'Step', parent: 'c' },
-    { title: 'Sub-step', kind: 'decision', parent: 'mid' },
+    { title: 'Sub-step', kind: 'decision', parent: 'c' },
   ] });
-  assert.deepEqual(f.created.map(n => [n.key, n.parentId ?? n.parentKey]), [['c', 'root'], ['mid', 'c'], ['n2', 'mid']]);
+  assert.deepEqual(f.created.map(n => [n.key, n.parentId ?? n.parentKey]), [['c', 'root'], ['mid', 'c'], ['n2', 'c']]);
 });
 
 test('the queen may file under a closed cluster; a worker may not', async () => {
@@ -104,11 +104,11 @@ test('the create result echoes each new cell’s enclosing cluster', async () =>
   under(f, 'ws', 'inner', 'ws', { title: 'Nested group' });
   await refresh(f);
   const out = await createBeads(f.rt, f.actor(), { beads: [
-    { ref: 'x', title: 'Under work', parent: 'a' },
+    { ref: 'x', title: 'Under cluster', parent: 'ws' },
     { ref: 'y', title: 'Under nested cluster', parent: 'inner' },
     { ref: 'c', kind: 'workstream', title: 'Group' },
     { ref: 'mid', title: 'Step', parent: 'c' },
-    { ref: 'sub', title: 'Sub-step', parent: 'mid' },
+    { ref: 'sub', title: 'Sub-step', parent: 'c' },
     { ref: 'z', kind: 'workstream', title: 'Inner group', parent: 'ws' },
   ] });
   assert.deepEqual(out.cells, [
@@ -274,11 +274,13 @@ test('creation rechecks closed clusters and parent hives against the store insid
 test('the create result echoes the cluster the store fence saw when the parent moved first', async () => {
   const f = fixture();
   under(f, 'ws', 'other', 'root', { title: 'Other cluster' });
+  under(f, 'ws', 'group', 'ws', { title: 'Group' });
   await refresh(f);
   fencedCreate(f);
-  f.live.a.dependencies = [{ issue_id: 'a', depends_on_id: 'other', type: 'parent-child' }];
-  const out = await createBeads(f.rt, f.actor(), { beads: [{ title: 'Follow-up', parent: 'a' }] });
-  assert.deepEqual(out.cells[0].cluster, { bead_id: 'other', title: 'Other cluster' });
+  f.live.group.dependencies = [{ issue_id: 'group', depends_on_id: 'other', type: 'parent-child' }];
+  f.live.group.title = 'Moved group';
+  const out = await createBeads(f.rt, f.actor(), { beads: [{ title: 'Follow-up', parent: 'group' }] });
+  assert.deepEqual(out.cells[0].cluster, { bead_id: 'group', title: 'Moved group' });
 });
 
 test('filing under a closed cluster needs queen authority in the destination hive', async () => {
@@ -294,9 +296,10 @@ test('filing under a closed cluster needs queen authority in the destination hiv
 test('the update fence refuses a parent that moved into another hive', async () => {
   const f = fixture();
   twoHives(f);
+  under(f, 'ws', 'group', 'ws', { title: 'Group' });
   await refresh(f);
-  f.live.b.dependencies = [{ issue_id: 'b', depends_on_id: 'other-ws', type: 'parent-child' }];
-  await assert.rejects(updateBead(f.rt, f.actor(), { bead_id: 'a', parent_id: 'b' }), err => err.code === 'conflict' && /Parent b is no longer in hive cell/.test(err.message));
+  f.live.group.dependencies = [{ issue_id: 'group', depends_on_id: 'other-ws', type: 'parent-child' }];
+  await assert.rejects(updateBead(f.rt, f.actor(), { bead_id: 'a', parent_id: 'group' }), err => err.code === 'conflict' && /Parent group is no longer in hive cell/.test(err.message));
 });
 
 test('the Beads adapter runs the create fence on a fresh export before creating', async t => {

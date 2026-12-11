@@ -22,7 +22,7 @@ import { HiveError, ensureWritable, ensureStoreWritable, waitForWritable, text, 
 import { applyLaunchPolicy, launchRestriction } from './launch-policy.js';
 import { launchExt } from './session-ext.js';
 import { withWorkerBranch } from './worker-branch.js';
-import { ADMISSION_LOCK, capacity, checkAdmission, exportedGraph, RESERVED_LAUNCH_STATES, RETIRED_LAUNCH_STATES } from './admission.js';
+import { ADMISSION_LOCK, capacity, checkAdmission, clusterWorkRefusal, exportedGraph, RESERVED_LAUNCH_STATES, RETIRED_LAUNCH_STATES } from './admission.js';
 
 const runFile = promisify(execFile);
 
@@ -385,6 +385,7 @@ export async function spawnWorker(rt, host, actor, input, { reviewId = null, rol
     actor = coordinator(rt, host, actor, as);
     const { bead, cell } = requireBeadAccess(rt, actor, input.bead_id);
     if (cell.id !== actor.cell.id || bead.id === cell.rootBeadId) throw new HiveError('Launch a worker for a cell in this hive, below its goal.');
+    if (GROUP_KINDS.has(bead.kind)) throw new HiveError(clusterWorkRefusal(bead.id), 'refused');
     requireLaunchScope(actor, graph, bead.id);
     beadTitle = bead.title;
     if (role === 'investigator') requireHelperHolder(host, graph, bead.id);
