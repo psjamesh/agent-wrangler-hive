@@ -244,6 +244,11 @@ const LUCIDE = {
     ['path', { d: 'M15 13v2' }],
     ['path', { d: 'M9 13v2' }],
   ],
+  job: [
+    ['path', { d: 'm7 11 2-2-2-2' }],
+    ['path', { d: 'M11 13h4' }],
+    ['rect', { width: '18', height: '18', x: '3', y: '3', rx: '2', ry: '2' }],
+  ],
   person: [
     ['circle', { cx: '12', cy: '7', r: '4' }],
     ['path', { d: 'M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2' }],

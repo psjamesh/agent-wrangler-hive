@@ -38,7 +38,9 @@ test('cached working, idle, input and dormant activity preserve retained claims 
     [{ status: 'working', dormant: true }, [0, 1], 'dormant'],
     [{ status: 'working', dormant: false, exitOutput: 'Exited' }, [0, 1], 'exited'],
     [{ status: 'errored', exitOutput: null }, [0, 1], 'errored'],
-    [{ status: 'working' }, [1, 0], 'working'],
+    [{ status: 'idle', exitOutput: null, hasBackgroundShell: true }, [1, 0], 'running a background job'],
+    [{ status: 'idle', hasBackgroundShell: true, dormant: true }, [0, 1], 'dormant'],
+    [{ status: 'working', dormant: false, hasBackgroundShell: false }, [1, 0], 'working'],
   ]) {
     Object.assign(f.sessions.builder, state[0]);
     assert.deepEqual(counts(f.cell()), state[1]);
@@ -48,12 +50,31 @@ test('cached working, idle, input and dormant activity preserve retained claims 
     assert.equal(f.beads.work.assignee, 'aw:builder');
     assert.equal(f.project(), f.project(), 'unchanged activity reuses projection');
   }
+  Object.assign(f.sessions.builder, { status: 'idle', hasBackgroundShell: true });
+  assert.equal(f.cell().workActivity[0].reason, 'Running a background job');
+  Object.assign(f.sessions.builder, { status: 'working', hasBackgroundShell: false });
   f.sessions.builder.archived = true;
   assert.deepEqual(counts(f.cell()), [0, 0]);
   f.sessions.builder.archived = false;
   assert.deepEqual(counts(f.cell()), [1, 0]);
   f.sessions.builder.status = 'exited';
   assert.deepEqual(counts(f.cell()), [0, 0]);
+});
+
+test('toggling only the background job flag refreshes cached activity and keeps capacity', t => {
+  const f = fixture(t);
+  const original = capacity(f.rt);
+  f.sessions.builder.status = 'idle';
+  assert.deepEqual(counts(f.cell()), [0, 1]);
+  f.sessions.builder.hasBackgroundShell = true;
+  assert.deepEqual(counts(f.cell()), [1, 0]);
+  assert.equal(f.cell().workActivity[0].reason, 'Running a background job');
+  assert.equal(f.cell().workActivity[0].participants[0].state, 'running a background job');
+  assert.deepEqual(capacity(f.rt), original);
+  f.sessions.builder.hasBackgroundShell = false;
+  assert.deepEqual(counts(f.cell()), [0, 1]);
+  assert.equal(f.cell().workActivity[0].reason, 'Held, not working');
+  assert.deepEqual(capacity(f.rt), original);
 });
 
 test('one slot with idle owner, open reviewer and helpers counts working once', t => {

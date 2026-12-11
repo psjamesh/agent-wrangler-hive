@@ -822,7 +822,7 @@ function signature(hive, graph) {
   for (const b of Object.values(hive.beads || {})) if (b.ownerSessionId) shown.add(b.ownerSessionId);
   const sessions = (graph?.sessions || [])
     .filter((s) => tasks.has(assignments[s.sessionId]) || shown.has(s.sessionId))
-    .map((s) => `${s.sessionId}:${s.status}:${s.waitingReason || ''}:${s.exitOutput ? 'x' : ''}:${s.archived ? 'a' : ''}:${s.name || s.label || ''}`)
+    .map((s) => `${s.sessionId}:${s.status}:${s.hasBackgroundShell ? 'j' : ''}:${s.waitingReason || ''}:${s.exitOutput ? 'x' : ''}:${s.archived ? 'a' : ''}:${s.name || s.label || ''}`)
     .join('|');
   const names = (graph?.tasks?.tasks || []).map((t) => `${t.id}:${t.name}`).join('|');
   return [hive.revision, hive.metaEpoch, hive.metaVersion, hive.backend.state, hive.backend.checkedAt, hive.metadataError || '', sessions, waitingGraphKey(graph), Object.values(hive.cells).some(c => c.pullRequests?.length || c.queenResponse?.pendingSince) ? Math.floor(Date.now() / 60000) : '', names, state.uiVersion, state.pending.size, state.placements.length, beeLevel(), JSON.stringify(hive.capacity), JSON.stringify(Object.values(hive.cells).map(c => [c.id, c.workingCount, c.heldCount, c.workActivity])), JSON.stringify([hive.agents, hive.agentsError]), capacityLimit(state.api), state.api?.settings?.()?.requestNotifications !== false, hive.backend.since, state.storeDismissed].join('#');

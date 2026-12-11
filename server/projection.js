@@ -166,7 +166,7 @@ export function projectForGraph({ runtime, snapshot }) {
     const cell = cells[item.cellId];
     if (!cell) continue;
     cell.workActivity.push(item);
-    if (item.occupiesCapacity) cell[item.working ? 'workingCount' : 'heldCount'] += 1;
+    if (item.occupiesCapacity) cell[item.working || item.job ? 'workingCount' : 'heldCount'] += 1;
   }
   const visibleBeads = {};
   const historyIndex = indexBeadHistory(doc);

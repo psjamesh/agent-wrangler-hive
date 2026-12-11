@@ -13,6 +13,11 @@ export function workingNow(host, sessionId) {
   return Boolean(session && !session.archived && !session.dormant && !session.exitOutput && session.status === 'working');
 }
 
+export function runningJob(host, sessionId) {
+  const session = sessionId ? host?.sessions?.get?.(sessionId) : null;
+  return Boolean(session && !session.archived && !session.dormant && !session.exitOutput && session.status === 'idle' && session.hasBackgroundShell);
+}
+
 export function sleepingReason(session) {
   if (!session || session.archived || session.status === 'exited') return null;
   if (session.dormant === true) return 'dormant';
@@ -36,7 +41,7 @@ export function trackingKey(rt) {
     ...activeWorkerRestores(rt).keys(),
   ].filter(Boolean));
   return JSON.stringify([
-    [...ids].sort().map(id => { const s = rt.host?.sessions?.get?.(id); return [id, Boolean(s), s?.status, s?.archived, s?.dormant, Boolean(s?.exitOutput)]; }),
+    [...ids].sort().map(id => { const s = rt.host?.sessions?.get?.(id); return [id, Boolean(s), s?.status, Boolean(s?.hasBackgroundShell), s?.archived, s?.dormant, Boolean(s?.exitOutput)]; }),
     [...(rt.spawnAdmissions || [])], [...activeWorkerRestores(rt)],
   ]);
 }
