@@ -175,7 +175,7 @@ test('--force for notes never rides along with a closing status', async (t) => {
   assert.ok(!f.spawned.at(-1).args.includes('--assignee'));
 });
 
-function upgradable(t) {
+function upgradable(t, { swapDuringCopy = false } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hive-bd-upgrade-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const exe = path.join(root, 'bd');
@@ -186,8 +186,11 @@ function upgradable(t) {
   fs.writeFileSync(path.join(workspaceDir, '.beads', 'embeddeddolt', 'data'), 'v66');
   const calls = [];
   let migrated = false;
+  const swapped = path.join(root, 'bd-swapped');
+  fs.writeFileSync(swapped, '#!/bin/sh\nexit 1\n', { mode: 0o700 });
+  const configuredPath = () => (swapDuringCopy && fs.readdirSync(root).some((n) => n.startsWith('beads-backup-')) ? swapped : exe);
   const beads = createBeadsAdapter({
-    workspaceDir, homeDir: path.join(root, 'home'), scratchDir: path.join(root, 'scratch'), configuredPath: () => exe, log() {},
+    workspaceDir, homeDir: path.join(root, 'home'), scratchDir: path.join(root, 'scratch'), configuredPath, log() {},
     execFile(file, argv, options, callback) {
       const args = argv.filter((a) => a !== '--readonly');
       calls.push(args);
@@ -218,4 +221,12 @@ test('upgrading is refused when the store does not need it', async (t) => {
   const { beads, calls } = adapter(t, { version: '1.4.0' });
   await assert.rejects(() => beads.upgradeStore(), /does not need an upgrade/);
   assert.ok(!calls.some((a) => a[0] === 'migrate'));
+});
+
+test('bd changing while the backup is copied stops the upgrade and discards that backup', async (t) => {
+  const { beads, calls, root } = upgradable(t, { swapDuringCopy: true });
+  assert.equal((await beads.probe()).state, 'migration-required');
+  await assert.rejects(() => beads.upgradeStore(), (err) => err.code === 'setup-required');
+  assert.ok(!calls.some((a) => a[0] === 'migrate'), 'the changed bd never migrates the store');
+  assert.ok(!fs.readdirSync(root).some((n) => n.startsWith('beads-backup-')));
 });

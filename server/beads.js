@@ -634,10 +634,15 @@ export function createBeadsAdapter({
     const checked = before.identity;
     const stamp = new Date(now()).toISOString().replace(/[:.]/g, '-');
     const backupDir = path.join(path.dirname(workspaceDir), `${path.basename(workspaceDir)}-backup-${stamp}`);
+    const unchanged = () => state.state === 'migration-required' && state.executable === exe && state.identity === checked
+      && (configuredPath() || null) === checked.configured && sameIdentity(identityOf(exe), checked.file);
     const res = await enqueue(async () => {
-      if (state.state !== 'migration-required' || state.executable !== exe || state.identity !== checked
-        || (configuredPath() || null) !== checked.configured || !sameIdentity(identityOf(exe), checked.file)) return STALE;
+      if (!unchanged()) return STALE;
       fs.cpSync(workspaceDir, backupDir, { recursive: true, errorOnExist: true, force: false, preserveTimestamps: true, verbatimSymlinks: true });
+      if (!unchanged()) {
+        fs.rmSync(backupDir, { recursive: true, force: true });
+        return STALE;
+      }
       return spawnOnce(exe, ['migrate', 'schema'], { cwd: workspaceDir, timeout: INIT_TIMEOUT_MS });
     }, { deadlineMs: WRITE_QUEUE_DEADLINE_MS });
     try {
