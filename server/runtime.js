@@ -9,7 +9,7 @@ import { reconcileInactiveBindings, trackingKey } from './tracking.js';
 import { cleanupOrphanAttachments } from './attachments.js';
 import { hivePaths } from './data-dir.js';
 import { MetadataStore } from './metadata-store.js';
-import { createBeadsAdapter } from './beads.js';
+import { createBeadsAdapter, attentionAt } from './beads.js';
 import { createSnapshotCache } from './snapshots.js';
 import { projectForGraph } from './projection.js';
 import { reconcileColours } from './colours.js';
@@ -262,6 +262,13 @@ export class HiveRuntime {
   async watchBd(now = Date.now()) {
     if (!this.host || !this.metadata.lifetime.isCurrent() || this.beads.setupBusy || this.watchingBd) return false;
     const status = this.beads.status;
+    // The board recomputes its rail badge only on a new graph, so one is sent
+    // when a state's prompt falls due after a grace period.
+    const prompt = attentionAt(status);
+    if (prompt && prompt > status.since && now >= prompt && this.promptedAt !== prompt) {
+      this.promptedAt = prompt;
+      this.changed();
+    }
     const due = this.beads.binaryChanged() || (status.state !== 'ready' && now - (status.checkedAt || 0) >= BD_RETRY_MS);
     if (!due) return false;
     this.watchingBd = true;

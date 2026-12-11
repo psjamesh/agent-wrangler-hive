@@ -3,8 +3,6 @@ import { HIVE_VIEW } from './deep-links.js';
 import { confirmHive } from './confirm-dialog.js';
 
 export const STORE_NOTICE_ID = 'hive-store';
-// bd is briefly missing while it is reinstalled; only a lasting absence is raised.
-export const MISSING_GRACE_MS = 60000;
 
 const STATES = {
   'migration-required': {
@@ -32,7 +30,7 @@ export function storeAttention(hive, now = Date.now()) {
   if (!b || hive.metadataError || !STATES[b.state]) return null;
   const since = Number(b.since) || 0;
   const episode = JSON.stringify([b.state, since, b.version || null, b.migration?.from ?? null, b.migration?.to ?? null]);
-  const due = b.state === 'missing-binary' ? since + MISSING_GRACE_MS : 0;
+  const due = Number(b.attentionAt) > since ? Number(b.attentionAt) : 0;
   return { state: b.state, episode, due, ready: due <= now, ...STATES[b.state], text: STATES[b.state].body(b) };
 }
 

@@ -1,12 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { installDom, byTag, press } from './helpers/dom.mjs';
-import { storeAttention, storeNeedsHuman, createStoreNotifications, storeModal, STORE_NOTICE_ID, MISSING_GRACE_MS } from '../public/store-attention.js';
+import { storeAttention, storeNeedsHuman, createStoreNotifications, storeModal, STORE_NOTICE_ID } from '../public/store-attention.js';
+import { MISSING_GRACE_MS, attentionAt } from '../server/beads.js';
 import { HIVE_VIEW } from '../public/deep-links.js';
 
 const T0 = 1_000_000_000;
 const migration = (over = {}) => ({ backend: { state: 'migration-required', version: '1.4.0', since: T0, detail: 'needs upgrade', migration: { from: 66, to: 74, command: 'bd migrate schema' }, ...over } });
-const backend = (state, over = {}) => ({ backend: { state, version: '1.3.4', since: T0, detail: `${state} detail`, ...over } });
+const backend = (state, over = {}) => {
+  const b = { state, version: '1.3.4', since: T0, detail: `${state} detail`, ...over };
+  return { backend: { ...b, attentionAt: attentionAt(b) } };
+};
 
 test('only states the human must act on need attention', () => {
   for (const state of ['ready', 'unknown', 'uninitialized', 'error']) assert.equal(storeAttention(backend(state), T0), null, state);

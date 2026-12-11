@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createBeadsAdapter } from '../server/beads.js';
+import { createBeadsAdapter, MISSING_GRACE_MS } from '../server/beads.js';
 import { HiveRuntime, BD_RETRY_MS } from '../server/runtime.js';
 
 const consentRefusal = 'Error: database is at v66, binary expects v74. Run "bd migrate schema" to upgrade.';
@@ -156,4 +156,17 @@ test('the watcher does nothing once Hive is detached', async (t) => {
   f.rt.host = null;
   assert.equal(await f.rt.watchBd(), false);
   assert.equal(f.beads.status.state, 'ready');
+});
+
+test('a missing bd sends the board one new graph when its prompt falls due', async (t) => {
+  const f = fixture(t, { installed: false });
+  await f.beads.probe();
+  let changes = 0;
+  f.rt.changed = () => { changes += 1; };
+  const since = f.beads.status.since;
+  await f.rt.watchBd(since + MISSING_GRACE_MS - 1);
+  assert.equal(changes, 0);
+  await f.rt.watchBd(since + MISSING_GRACE_MS);
+  await f.rt.watchBd(since + MISSING_GRACE_MS + 15000);
+  assert.equal(changes, 1);
 });

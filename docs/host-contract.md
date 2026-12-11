@@ -160,7 +160,7 @@ Hive notices bd being installed, removed, upgraded or reconfigured without **Rec
 - Every 15 s it compares the configured path, the file `bd` resolves to and that file's identity (real path, inode, size, modification time) with what the last probe checked. This only stats files. A difference starts a probe, and a probe that finds the store ready reloads it.
 - While the store is not ready, it also probes again every 60 s, so a store fixed by hand (for example with the shown `bd migrate schema` command) is picked up. A ready, unchanged bd is never started by this check.
 - Probes, store creation and upgrades run one at a time, and the check skips a tick while any of them runs, so it never replaces the state an upgrade has just checked.
-- The backend state carries `since`, the time it entered its current state; rechecks of the same state keep it.
+- The backend state carries `since`, the time it entered its current state; rechecks of the same state keep it. The projection adds `attentionAt`, when the human is first prompted: `since`, or 60 s later for `missing-binary`. Core recomputes the rail badge only on a new graph, so the check sends one rebuild when a delayed prompt falls due.
 
 ### Prompting the human
 

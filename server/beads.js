@@ -5,6 +5,15 @@ import { execFile as nodeExecFile } from 'node:child_process';
 import { buildGraph, parseExport, isBeadId, encodeMeta, HIVE_META, HUMAN_ACTOR } from './bead-model.js';
 import { newId } from './metadata-store.js';
 
+// bd is briefly missing while it is reinstalled; the human is told only once
+// it has stayed missing this long.
+export const MISSING_GRACE_MS = 60000;
+
+export function attentionAt(status) {
+  if (!status?.since) return null;
+  return status.since + (status.state === 'missing-binary' ? MISSING_GRACE_MS : 0);
+}
+
 export const SUPPORTED_BD = { major: 1, minMinor: 3, minPatch: 4, testedMinor: 4, schemaVersion: 1, label: '>=1.3.4 <1.5.0', accepted: '1.x from 1.3.4' };
 const READ_TIMEOUT_MS = 20000;
 const WRITE_TIMEOUT_MS = 30000;
