@@ -13,6 +13,7 @@ test('search ranks fields before substring position, without case sensitivity', 
 
 import { rankBeads } from '../public/bead-rank.js';
 import { renderHive } from '../public/hive-view.js';
+import { diffShow } from '../public/cell-menu.js';
 import client, { createUi, captureFocus, restoreFocus } from '../public/client.js';
 
 class Element {
@@ -1080,7 +1081,7 @@ test('cell menu opens bound sessions, the worker diff and the PR, disabling what
   const inspected = [];
   f.ui.inspect = (...args) => inspected.push(args);
   menu.querySelector('[data-focus-key="wsmenu:diff"]').fire('click');
-  assert.deepEqual(inspected, [['w1', { view: 'diff' }]]);
+  assert.deepEqual(inspected, [['w1', { view: 'diff', mode: 'auto', prUrl: 'https://github.com/o/r/pull/12' }]]);
   f.draw();
   assert.equal(f.top.querySelector('[data-focus-key="wsmenu:diff"]'), null);
 });
@@ -1109,12 +1110,38 @@ test('the inspector opens a session on its diff when asked', t => {
   const mounts = [], shows = [];
   client.register({ api: { storage: { get() {}, set() {}, remove() {} }, mountSession: (el, id, opts) => { mounts.push([id, opts]); return { sessionId: id, show: (sid, o) => shows.push([sid, o]), unmount() {} }; } }, register() {} });
   const ui = createUi();
-  ui.inspect('w1', { view: 'diff' });
+  ui.inspect('w1', { view: 'diff', mode: 'auto', prUrl: 'https://github.com/o/r/pull/12' });
   ui.inspect('w2');
+  ui.inspect('w2', { view: 'diff', mode: 'auto' });
   ui.inspect('w2', { view: 'diff' });
-  assert.deepEqual(mounts, [['w1', { view: 'diff' }]]);
-  assert.deepEqual(shows, [['w2', undefined], ['w2', { view: 'diff' }]]);
+  assert.deepEqual(mounts, [['w1', { view: 'diff', mode: 'auto', prUrl: 'https://github.com/o/r/pull/12' }]]);
+  assert.deepEqual(shows, [['w2', undefined], ['w2', { view: 'diff', mode: 'auto' }], ['w2', { view: 'diff' }]]);
   ui.closeInspector();
+});
+
+test('without an embed the diff opens through openDiff with its mode and PR', t => {
+  const opened = [];
+  client.register({ api: { storage: { get() {}, set() {}, remove() {} }, openDiff: (...args) => opened.push(args), openSession: (id) => opened.push(['session', id]) }, register() {} });
+  const ui = createUi();
+  ui.inspect('w1', { view: 'diff', mode: 'auto', prUrl: 'https://github.com/o/r/pull/12' });
+  ui.inspect('w1', { view: 'diff', mode: 'auto' });
+  ui.inspect('w1', { view: 'diff' });
+  ui.inspect('w1');
+  assert.deepEqual(opened, [
+    ['w1', { mode: 'auto', prUrl: 'https://github.com/o/r/pull/12' }],
+    ['w1', { mode: 'auto' }],
+    ['w1', undefined],
+    ['session', 'w1'],
+  ]);
+});
+
+test('a diff show passes only the scope core understands', () => {
+  assert.equal(diffShow(), undefined);
+  assert.equal(diffShow({ mode: 'auto', prUrl: 'https://github.com/o/r/pull/1' }), undefined);
+  assert.deepEqual(diffShow({ view: 'diff' }), { view: 'diff' });
+  assert.deepEqual(diffShow({ view: 'diff', prUrl: 'https://github.com/o/r/pull/1' }), { view: 'diff' });
+  assert.deepEqual(diffShow({ view: 'diff', mode: 'auto', prUrl: '' }), { view: 'diff', mode: 'auto' });
+  assert.deepEqual(diffShow({ view: 'diff', mode: 'auto', prUrl: 'https://github.com/o/r/pull/1' }), { view: 'diff', mode: 'auto', prUrl: 'https://github.com/o/r/pull/1' });
 });
 
 test('cell menu keeps wheel scrolling to itself and activates links with Space', t => {

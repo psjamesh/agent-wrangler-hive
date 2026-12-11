@@ -68,14 +68,16 @@ export function cellMenuEntries({ graph, cell, bead, prs = [] }) {
   const shownPrs = menuPrs(prs);
   const worker = workerSession(cell, bead);
   const workerProblem = worker ? sessionProblem(graph, worker) : 'No worker session on this cell';
+  const diffPr = shownPrs.find(pr => !prSuffix(pr.state)) || null;
   entries.push({
     key: 'diff',
     kind: 'diff',
     sessionId: workerProblem ? null : worker,
+    prUrl: diffPr?.url || null,
     label: 'View changes',
     disabled: Boolean(workerProblem),
     reason: workerProblem && worker ? `Worker ${workerProblem.toLowerCase()}` : workerProblem,
-    note: workerProblem ? null : `Opens on uncommitted work; pick Full branch${shownPrs.some(pr => !prSuffix(pr.state)) ? ' or the PR' : ''} at the top of the diff.`,
+    note: workerProblem ? null : diffPr ? `Opens on PR #${diffPr.number} if it is linked to the session, otherwise on uncommitted work.` : 'Opens on the session\'s linked PR, otherwise on uncommitted work.',
   });
   if (!shownPrs.length) {
     entries.push({ key: 'pr', kind: 'pr', label: 'Open PR on GitHub', disabled: true, reason: 'No PR linked to this cell' });
@@ -94,4 +96,12 @@ export function cellMenuEntries({ graph, cell, bead, prs = [] }) {
 
 export function hasCellMenuEntries(entries) {
   return entries.some(e => !e.disabled);
+}
+
+export function diffShow({ view, mode, prUrl } = {}) {
+  if (view !== 'diff') return undefined;
+  const shown = { view };
+  if (mode) shown.mode = mode;
+  if (mode && typeof prUrl === 'string' && prUrl) shown.prUrl = prUrl;
+  return shown;
 }

@@ -35,7 +35,7 @@
       "agents:read"
     ],
     "engines": {
-      "wranglerApi": "^2.1.0"
+      "wranglerApi": "^2.6.0"
     }
   }
 }
