@@ -7,10 +7,13 @@ const STALE_PENDING_MS = 60000;
 // Notices are Agent Wrangler toasts, which cannot be withdrawn when the
 // condition clears, so an incomplete snapshot is the one state shown here.
 export function noticesEl(ctx) {
-  const snapshotError = ctx.hive?.backend?.snapshotError;
-  if (!snapshotError) return null;
-  return h('div', { class: 'hive-notices hive-warning', role: 'status', 'aria-live': 'polite' },
-    `Some work could not be refreshed. Showing available work. ${snapshotError}`);
+  const backend = ctx.hive?.backend;
+  const lines = [
+    backend?.state === 'ready' && backend.warning ? backend.warning : '',
+    backend?.snapshotError ? `Some work could not be refreshed. Showing available work. ${backend.snapshotError}` : '',
+  ].filter(Boolean);
+  if (!lines.length) return null;
+  return h('div', { class: 'hive-notices hive-warning', role: 'status', 'aria-live': 'polite' }, ...lines.map((line) => h('p', {}, line)));
 }
 
 export function attentionEl(ctx, { cellId = null } = {}) {

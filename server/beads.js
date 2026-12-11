@@ -5,7 +5,7 @@ import { execFile as nodeExecFile } from 'node:child_process';
 import { buildGraph, parseExport, isBeadId, encodeMeta, HIVE_META, HUMAN_ACTOR } from './bead-model.js';
 import { newId } from './metadata-store.js';
 
-export const SUPPORTED_BD = { major: 1, minor: 3, minPatch: 4, schemaVersion: 1, label: '>=1.3.4 <1.4.0' };
+export const SUPPORTED_BD = { major: 1, minMinor: 3, minPatch: 4, testedMinor: 4, schemaVersion: 1, label: '>=1.3.4 <1.5.0', accepted: '1.x from 1.3.4' };
 const READ_TIMEOUT_MS = 20000;
 const WRITE_TIMEOUT_MS = 30000;
 const INIT_TIMEOUT_MS = 120000;
@@ -97,8 +97,14 @@ export function parseVersion(stdout) {
   return { major: Number(m[1]), minor: Number(m[2]), patch: Number(m[3]), text: `${m[1]}.${m[2]}.${m[3]}` };
 }
 
+export function versionSupport(v) {
+  if (!v || v.major !== SUPPORTED_BD.major) return 'unsupported';
+  if (v.minor < SUPPORTED_BD.minMinor || (v.minor === SUPPORTED_BD.minMinor && v.patch < SUPPORTED_BD.minPatch)) return 'unsupported';
+  return v.minor <= SUPPORTED_BD.testedMinor ? 'tested' : 'untested';
+}
+
 export function versionSupported(v) {
-  return Boolean(v && v.major === SUPPORTED_BD.major && v.minor === SUPPORTED_BD.minor && v.patch >= SUPPORTED_BD.minPatch);
+  return versionSupport(v) !== 'unsupported';
 }
 
 function nearestExisting(dir) {
@@ -141,6 +147,56 @@ function failureText(res) {
     ? [json.error, ...(Array.isArray(json.failed) ? json.failed.map((f) => f?.error) : [])].filter(Boolean).join('; ')
     : '';
   return clip(fromJson || String(res.stderr || '').trim() || String(res.stdout || '').trim() || `bd exited with code ${res.code}`, 1000);
+}
+
+// A backup must not share data with the store it backs up, so links are
+// followed and their targets copied; a directory reached twice (a link cycle)
+// is refused rather than copied forever.
+// dst already exists for the top level, reserved by the caller.
+function copyIndependent(src, dst, seen = new Set()) {
+  const st = fs.statSync(src);
+  if (st.isDirectory()) {
+    const real = fs.realpathSync(src);
+    if (seen.has(real)) throw new BeadsError('refused', `The store contains a link cycle at ${src}; it was not backed up or upgraded.`, { noWrite: true });
+    if (seen.size) fs.mkdirSync(dst);
+    seen.add(real);
+    fs.chmodSync(dst, st.mode & 0o777);
+    for (const name of fs.readdirSync(src)) copyIndependent(path.join(src, name), path.join(dst, name), seen);
+    seen.delete(real);
+  } else if (st.isFile()) {
+    fs.copyFileSync(src, dst, fs.constants.COPYFILE_EXCL);
+    fs.chmodSync(dst, st.mode & 0o777);
+  } else {
+    return;
+  }
+  fs.utimesSync(dst, st.atime, st.mtime);
+}
+
+function containsSymlink(dir) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isSymbolicLink()) return true;
+    if (entry.isDirectory() && containsSymlink(path.join(dir, entry.name))) return true;
+  }
+  return fs.lstatSync(dir).isSymbolicLink();
+}
+
+function schemaRefusal(res) {
+  const text = `${res.stderr || ''}\n${res.stdout || ''}`;
+  const behind = /database is at v(\d+), binary expects v(\d+)/.exec(text);
+  if (behind && Number(behind[1]) < Number(behind[2])) return { migrate: true, from: Number(behind[1]), to: Number(behind[2]) };
+  const ahead = /database is at v(\d+), binary knows up to v(\d+)/.exec(text);
+  if (ahead && Number(ahead[1]) > Number(ahead[2])) return { skew: true, from: Number(ahead[1]), to: Number(ahead[2]) };
+  const json = parseJson(res.stderr) ?? parseJson(res.stdout);
+  if (!json || typeof json !== 'object') return null;
+  const consent = json.migrate_consent;
+  if (consent && typeof consent === 'object' && Number.isInteger(consent.current_version) && Number.isInteger(consent.required_version)) {
+    return { migrate: true, from: consent.current_version, to: consent.required_version };
+  }
+  const skew = json.schema_skew;
+  if (skew && typeof skew === 'object' && Number.isInteger(skew.current_version) && Number.isInteger(skew.required_version) && skew.current_version > skew.required_version) {
+    return { skew: true, from: skew.current_version, to: skew.required_version };
+  }
+  return null;
 }
 
 function firstIssue(json) {
@@ -529,10 +585,14 @@ export function createBeadsAdapter({
       setState({ state: 'missing-binary', executable: exe, version: null, detail: `${exe} did not report a bd version: ${clip(ver.stderr || ver.stdout, 300)}`, checkedAt: at });
       return state;
     }
-    if (!versionSupported(version)) {
-      setState({ state: 'incompatible', executable: exe, version: version.text, detail: `bd ${version.text} is outside the supported range ${SUPPORTED_BD.label}. Hive will not read or write the store with it.`, checkedAt: at });
+    const support = versionSupport(version);
+    if (support === 'unsupported') {
+      setState({ state: 'incompatible', executable: exe, version: version.text, detail: `bd ${version.text} is not supported. Hive accepts bd ${SUPPORTED_BD.accepted} and is tested with ${SUPPORTED_BD.label}. Hive will not read or write the store with it.`, checkedAt: at });
       return state;
     }
+    const warning = support === 'untested'
+      ? `Untested bd version ${version.text}. Hive is tested with bd ${SUPPORTED_BD.label} and is using this newer version anyway; if something fails, install a tested version.`
+      : '';
     const schema = await run(['schema'], { raw: true, probing: true, exe, cwd: neutralCwd, withBeadsDir: false });
     const schemaVersion = schema.code === 0 && !schema.timedOut ? parseJson(schema.stdout)?.schema_version : undefined;
     if (schemaVersion !== SUPPORTED_BD.schemaVersion) {
@@ -553,11 +613,24 @@ export function createBeadsAdapter({
     }
     const info = await run(['info', '--json'], { exe, probing: true });
     if (info.code !== 0 || info.timedOut) {
+      const refusal = !info.timedOut && schemaRefusal(info);
+      if (refusal?.migrate) {
+        setState({ state: 'migration-required', executable: exe, version: version.text, checkedAt: at, migration: { from: refusal.from, to: refusal.to, command: `BEADS_DIR=${beadsDir} ${exe} migrate schema` },
+          identity: { configured: configuredPathArg || null, file: fileIdentity },
+          detail: `bd ${version.text} needs Hive's store upgraded from schema v${refusal.from} to v${refusal.to} before it will read or write it. The upgrade is one-way: older bd releases cannot open the store afterwards. Hive upgrades it only when you ask, after copying the store to a backup folder.` });
+        return state;
+      }
+      if (refusal?.skew) {
+        setState({ state: 'incompatible', executable: exe, version: version.text, checkedAt: at,
+          detail: `Hive's store was upgraded by a newer bd (store schema v${refusal.from}; bd ${version.text} knows up to v${refusal.to}). Use the newer bd again; Hive will not open the store with an older one.` });
+        return state;
+      }
       setState({ state: 'error', executable: exe, version: version.text, detail: `bd could not open the store: ${failureText(info)}`, checkedAt: at });
       return state;
     }
     setState({
       state: 'ready', executable: exe, version: version.text, detail: `bd ${version.text}, embedded store at ${workspaceDir}.`, checkedAt: at,
+      ...(warning ? { warning } : {}),
       identity: { configured: configuredPathArg || null, file: fileIdentity },
     });
     return state;
@@ -580,6 +653,46 @@ export function createBeadsAdapter({
       await probe({ configuredPath: configuredPathArg });
     }
     return { initialized: true, state };
+  }
+
+  // Only on the human's request: copy the whole workspace to a new backup
+  // folder, then let bd migrate the store. Both run in one queued job, so no
+  // other bd command touches the store between the copy and the migration.
+  async function upgradeStore({ configuredPath: configuredPathArg = configuredPath() } = {}) {
+    const before = await probe({ configuredPath: configuredPathArg });
+    if (before.state !== 'migration-required') throw new BeadsError('refused', before.state === 'ready' ? 'Hive\'s store does not need an upgrade.' : before.detail);
+    const exe = before.executable;
+    const checked = before.identity;
+    const stamp = new Date(now()).toISOString().replace(/[:.]/g, '-');
+    let backupDir = null;
+    const unchanged = () => state.state === 'migration-required' && state.executable === exe && state.identity === checked
+      && (configuredPath() || null) === checked.configured && sameIdentity(identityOf(exe), checked.file);
+    const res = await enqueue(async () => {
+      if (!unchanged()) return STALE;
+      backupDir = fs.mkdtempSync(path.join(path.dirname(workspaceDir), `${path.basename(workspaceDir)}-backup-${stamp}-`));
+      try {
+        copyIndependent(workspaceDir, backupDir);
+      } catch (err) {
+        fs.rmSync(backupDir, { recursive: true, force: true });
+        throw err;
+      }
+      if (containsSymlink(backupDir)) {
+        fs.rmSync(backupDir, { recursive: true, force: true });
+        throw new BeadsError('refused', `The backup of ${workspaceDir} still contained a symbolic link, so it would not be independent of the store. Nothing was upgraded.`, { noWrite: true });
+      }
+      if (!unchanged()) {
+        fs.rmSync(backupDir, { recursive: true, force: true });
+        return STALE;
+      }
+      return spawnOnce(exe, ['migrate', 'schema'], { cwd: workspaceDir, timeout: INIT_TIMEOUT_MS });
+    }, { deadlineMs: WRITE_QUEUE_DEADLINE_MS });
+    try {
+      writeOutcome(res, 'Upgrading the Beads store');
+    } finally {
+      await probe({ configuredPath: configuredPathArg });
+    }
+    log(`hive: upgraded the Beads store with bd ${before.version}; backup at ${backupDir}`);
+    return { backupDir, state };
   }
 
   async function loadSnapshot({ all = false } = {}) {
@@ -718,13 +831,24 @@ export function createBeadsAdapter({
     return firstIssue(parseJson(res.stdout));
   }
 
+  // bd 1.4 refuses --notes over different notes without --force and refuses
+  // --notes "" in favour of --clear-notes. --force there also lets a status
+  // move to closed past open children, so it is never combined with one.
+  function notesArgs(patch) {
+    const v = parseVersion(`bd version ${state.version}`);
+    if (!v || (v.major === 1 && v.minor < 4)) return ['--notes', patch.summary];
+    if (patch.summary === '') return ['--clear-notes'];
+    if (patch.status === 'closed' || patch.assignee !== undefined) throw new BeadsError('invalid', 'A summary change cannot be combined with closing or assigning.');
+    return ['--notes', patch.summary, '--force'];
+  }
+
   function updateArgs(id, patch, actor) {
     checkId(id);
     const args = ['update', id, '--json', '--actor', actor || HUMAN_ACTOR];
     if (patch.title !== undefined) args.push('--title', patch.title);
     if (patch.goal !== undefined) args.push('--description', patch.goal);
     if (patch.acceptance !== undefined) args.push('--acceptance', patch.acceptance);
-    if (patch.summary !== undefined) args.push('--notes', patch.summary);
+    if (patch.summary !== undefined) args.push(...notesArgs(patch));
     if (patch.status !== undefined) args.push('--status', patch.status);
     if (patch.issueType !== undefined) args.push('--type', patch.issueType);
     if (patch.parentId !== undefined) {
@@ -986,6 +1110,7 @@ export function createBeadsAdapter({
     },
     workspaceDir,
     probe,
+    upgradeStore,
     initialize,
     loadSnapshot,
     show,

@@ -28,7 +28,7 @@ export const behave = {
   },
 };
 
-export async function hardenedAdapter(t, { clock = fakeTimers(), script = () => behave.ok() } = {}) {
+export async function hardenedAdapter(t, { clock = fakeTimers(), script = () => behave.ok(), version = '1.3.4' } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hive-hardening-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const exe = path.join(root, 'bd');
@@ -60,7 +60,7 @@ export async function hardenedAdapter(t, { clock = fakeTimers(), script = () => 
       };
       const rec = { args, argv, options, child, at: clock.now(), finish: (stdout = '') => { child.emit('exit', 0, null); close(null, stdout, ''); } };
       spawned.push(rec);
-      if (args[0] === '--version') setImmediate(() => close(null, 'bd version 1.3.4', ''));
+      if (args[0] === '--version') setImmediate(() => close(null, `bd version ${version}`, ''));
       else if (args[0] === 'schema') setImmediate(() => close(null, '{"schema_version":1}', ''));
       else if (args[0] === 'info') setImmediate(() => close(null, '{}', ''));
       else state.script(args, rec)(child, close);

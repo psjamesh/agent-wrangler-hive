@@ -270,3 +270,20 @@ test('capacity shortcut opens General and focuses its limit despite remembered A
   assert.equal(f.control('settings-section-all-general').attrs['aria-selected'], 'true');
   assert.equal(globalThis.document.activeElement.attrs['data-focus-key'], 'capacity-limit');
 });
+
+test('setup offers a confirmed store upgrade when bd needs a one-way migration', t => {
+  const f = fixture(t);
+  f.ctx.hive.backend = { state: 'migration-required', version: '1.4.0', supported: '>=1.3.4 <1.5.0', detail: 'needs upgrade', migration: { from: 66, to: 74, command: 'BEADS_DIR=/data/beads/.beads /usr/bin/bd migrate schema' } };
+  const setup = renderSetup(f.ctx);
+  assert.match(text(setup), /one-way upgrade of Hive's store/);
+  assert.match(text(setup), /schema v66 until it is upgraded to v74/);
+  assert.match(text(setup), /BEADS_DIR=\/data\/beads\/\.beads \/usr\/bin\/bd migrate schema/);
+  assert.ok(walk(setup).some(el => el.tag === 'button' && /Back up and upgrade store/.test(text(el))));
+  assert.deepEqual(f.sent, [], 'nothing is sent until the human confirms');
+});
+
+test('no upgrade is offered for other setup states', t => {
+  const f = fixture(t);
+  f.ctx.hive.backend = { state: 'incompatible', version: '2.0.0', supported: '>=1.3.4 <1.5.0', detail: 'not supported' };
+  assert.ok(!walk(renderSetup(f.ctx)).some(el => /upgrade store/.test(text(el))));
+});

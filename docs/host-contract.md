@@ -143,7 +143,17 @@ While Hive work is active, Hive holds one `/usr/bin/caffeinate -i -w <service pi
 
 ## Beads (`bd`)
 
-Hive supports bd **>=1.3.4 <1.4.0** with `bd schema` reporting `schema_version: 1`, on an embedded Dolt store (`metadata.json` with `backend: dolt` and `dolt_mode: embedded`). Anything else shows the setup screen, and every write is refused.
+Hive needs `bd schema` to report `schema_version: 1` and an embedded Dolt store (`metadata.json` with `backend: dolt` and `dolt_mode: embedded`). Its version policy:
+
+- **Tested, bd >=1.3.4 <1.5.0:** used silently. The `Beads compatibility` workflow runs the native suite against the minimum (1.3.4) and against the latest Beads release on every pull request, on main and weekly.
+- **Newer 1.x:** used, with a non-blocking "Untested bd version" notice in the Hive view and `snapshot.backend_warning` in `hive_context`.
+- **Older than 1.3.4, 2.x and later, or any other JSON schema:** refused.
+
+A refused bd shows the setup screen, and every write is refused.
+
+bd 1.4 refuses a store made by bd 1.3 until it is migrated with `bd migrate schema`, and bd 1.3 cannot open the store afterwards. Hive never runs the migration and strips `BD_ALLOW_MIGRATE`. It reads bd's refusal and shows `migration-required` with the command to run. An older bd on a store that a newer bd has migrated shows as `incompatible`.
+
+bd 1.4 also refuses `--notes` over different existing notes and `--notes ""`. From 1.4, Hive replaces a summary with `--notes <text> --force` and clears it with `--clear-notes`. It never combines that `--force` with a closing status or an assignee.
 
 ### Process rules
 

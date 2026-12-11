@@ -8,7 +8,7 @@ Expect changes to workflows and compatibility. Try a throwaway task first and ba
 
 - Agent Wrangler host API **>=2.0.0 <3.0.0** (`^2.0.0`). Follow the host repository's installation instructions; the API version is separate from its application version.
 - **Node.js >=20** and Git.
-- [Beads (`bd`)](https://github.com/gastownhall/beads) **>=1.3.4 <1.4.0**, JSON schema 1, with the embedded Dolt engine. Install a compatible release using its installation guide; no separate Dolt server is needed. Check `bd --version` rather than assuming the latest release is compatible.
+- [Beads (`bd`)](https://github.com/gastownhall/beads) 1.x from 1.3.4, JSON schema 1, with the embedded Dolt engine. Hive is tested with **>=1.3.4 <1.5.0**. A newer 1.x works with an "untested bd version" notice, and 2.x is refused. No separate Dolt server is needed. Moving a store from bd 1.3 to 1.4 needs a one-way `bd migrate schema`; see [the host contract](docs/host-contract.md#beads-bd).
 - Optional: authenticated [GitHub CLI](https://cli.github.com/) for PR tracking and labels. On macOS, `sips` produces conversation image thumbnails; other platforms use a placeholder that opens the original.
 
 ## Install
