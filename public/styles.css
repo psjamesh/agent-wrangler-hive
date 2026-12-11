@@ -1418,7 +1418,7 @@ span.hive-bead-reference { text-decoration: underline dotted; text-underline-off
 .hive-root[data-view^="cell"] .hive-cellhead { grid-area: head; min-width: 0; }
 .hive-root[data-view^="cell"] .hive-stage { grid-area: map; min-height: 0; }
 .hive-root[data-view^="cell"] .hive-dock { grid-area: rail; padding: 0; }
-.hive-root[data-view^="cell"] .hive-tabs { grid-area: tabs; display: flex; }
+.hive-root[data-view^="cell"] .hive-tabs { grid-area: tabs; display: flex; align-self: end; }
 .hive-dock > [data-pane] { flex: 1 1 0; }
 .hive-root:not([data-pane="details"]) .hive-dock > [data-pane="details"],
 .hive-root[data-pane="details"] .hive-dock > [data-pane="conversation"] { display: none; }
