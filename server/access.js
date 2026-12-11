@@ -1,3 +1,4 @@
+import { storeWaitAdvice } from './beads.js';
 import { assertCurrent } from './lifetime.js';
 import { isSessionId } from './bead-model.js';
 import { RETIRED_LAUNCH_STATES } from './admission.js';
@@ -121,7 +122,7 @@ export async function waitForHierarchy(rt, { read, refresh = false, timeoutMs = 
   }
   while (true) {
     assertCurrent(rt);
-    if (rt.beads.status.state !== 'ready') throw Object.assign(new AccessError(`Hive's Beads store is not ready (${rt.beads.status.state}). Finish setup in the Hive view before retrying.`), { code: 'setup-required', noWrite: true });
+    if (rt.beads.status.state !== 'ready') throw Object.assign(new AccessError(`Hive's Beads store is not ready (${rt.beads.status.state}). ${storeWaitAdvice(rt.beads.status.state)}`), { code: 'setup-required', noWrite: true });
     if (rt.snapshots.current?.error) requireCompleteHierarchy(rt);
     if ((refresh || rt.snapshots.hierarchyCurrent === false) && !rt.beads.hierarchy?.writing) {
       await bounded(() => rt.snapshots.refresh());

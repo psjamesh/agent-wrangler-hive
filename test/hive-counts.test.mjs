@@ -40,13 +40,13 @@ class Element {
   getBoundingClientRect() { return { left: 0, top: 0, right: 1000, bottom: 700, width: 1000, height: 700 }; }
 }
 
-function fixture(t) {
+function fixture(t, { notify = null, withdraw = null } = {}) {
   const saved = Object.fromEntries(['Node', 'document', 'requestAnimationFrame', 'cancelAnimationFrame', 'CSS', 'window'].map(k => [k, globalThis[k]]));
   Object.assign(globalThis, { Node: Element, document: { createElement: t => new Element(t), createElementNS: (_, t) => new Element(t), createTextNode: t => Object.assign(new Element('#text'), { text: t }), body: new Element('body'), addEventListener() {}, removeEventListener() {} }, requestAnimationFrame: () => 1, cancelAnimationFrame() {}, CSS: { escape: s => s } });
   document.querySelectorAll = s => document.body.querySelectorAll(s);
   t.after(() => Object.assign(globalThis, saved));
   let view;
-  client.register({ api: { state: () => ({ hive: graph.hive || hive }), settings: () => ({ beeLevel: 0, showBees: false }), storage: { get() {}, set() {}, remove() {} } }, register(kind, value) { if (kind === 'view') view = value; } });
+  client.register({ api: { state: () => ({ hive: graph.hive || hive }), settings: () => ({ beeLevel: 0, showBees: false }), storage: { get() {}, set() {}, remove() {} }, ...(notify ? { ui: { notify, withdraw } } : {}) }, register(kind, value) { if (kind === 'view') view = value; } });
   const cell = { id: 'cell_test', taskId: 'Test hive', enabled: true, rootBeadId: 'root', queenSessionId: 'queen', position: {q:0,r:0} };
   const beads = { root: { id:'root', title:'Test hive', kind:'goal', status:'in_progress' }, work: {id:'work', title:'Work', parentId:'root', status:'in_progress', assignee:'aw:worker'}, done: {id:'done', title:'Done', parentId:'root', status:'closed'}, other: {id:'other', title:'Other hive', status:'in_progress'} };
   const doc = { cells: { [cell.id]: cell }, conversation: {}, threads: {}, inbox: {}, bindings: {}, beadLayout: {}, arrangeAspect: {}, restoreNotices: {}, operations: {}, launches: {}, requests: {} };
@@ -555,6 +555,38 @@ test('a store needing the human opens a dismissable modal over Hive that returns
     f.graph.hive = { ...f.graph.hive, backend: { ...f.graph.hive.backend, state: 'ready', since: Date.now() } };
     f.view.update(root, null, f.graph);
     assert.equal(root.querySelector('.hive-store-modal'), null, 'it closes once the store is ready');
+    assert.equal(f.view.badge(f.graph), 0);
+  } finally { f.view.unmount(root); host.remove(); }
+});
+
+test('with several hives a store needing the human raises one card and one modal, and counts once on the badge', t => {
+  const cards = [], withdrawn = [];
+  const f = fixture(t, { notify: card => { cards.push(card); return new Promise(() => {}); }, withdraw: id => withdrawn.push(id) });
+  for (const id of ['b', 'c']) {
+    f.doc.cells[`cell_${id}`] = { id: `cell_${id}`, taskId: `Hive ${id}`, enabled: true, rootBeadId: `root_${id}`, queenSessionId: `queen_${id}`, position: { q: id === 'b' ? 2 : 4, r: 0 } };
+    f.beads[`root_${id}`] = { id: `root_${id}`, title: `Hive ${id}`, kind: 'goal', status: 'in_progress' };
+  }
+  f.draw();
+  assert.equal(Object.keys(f.hive.cells).length, 3);
+  const host = new Element('div');
+  host.setAttribute('class', 'ext-view');
+  document.body.append(host);
+  const root = new Element('div');
+  host.append(root);
+  f.view.mount(root);
+  try {
+    const at = Date.now();
+    f.graph.hive = { ...f.hive, backend: { ...f.hive.backend, state: 'migration-required', version: '1.4.0', since: at, attentionAt: at, checkedAt: at, migration: { from: 66, to: 74, command: 'bd migrate schema' } } };
+    f.view.update(root, null, f.graph);
+    f.view.update(root, null, { ...f.graph, hive: { ...f.graph.hive, backend: { ...f.graph.hive.backend, checkedAt: at + 60000 } } });
+    assert.equal(cards.length, 1);
+    assert.equal(cards[0].id, 'hive-store');
+    assert.equal(root.querySelectorAll('.hive-store-modal').length, 1);
+    assert.equal(f.view.badge(f.graph), 1);
+    f.graph.hive = { ...f.graph.hive, backend: { ...f.graph.hive.backend, state: 'ready', since: at + 1 } };
+    f.view.update(root, null, f.graph);
+    assert.deepEqual(withdrawn, ['hive-store']);
+    assert.equal(root.querySelector('.hive-store-modal'), null);
     assert.equal(f.view.badge(f.graph), 0);
   } finally { f.view.unmount(root); host.remove(); }
 });

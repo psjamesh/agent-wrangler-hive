@@ -12,6 +12,7 @@ import { newId } from './metadata-store.js';
 import { participation, requireBeadAccess } from './access.js';
 import { isSessionId } from './bead-model.js';
 import { HiveError } from './ops.js';
+import { STORE_PROMPT_STATES } from './beads.js';
 import { safeDeliver } from './sessions.js';
 import { hiveLink } from '../public/deep-links.js';
 import { noteNewTopic } from './thread-drift.js';
@@ -223,6 +224,7 @@ export async function createRequest(rt, host, id, args) {
   try {
     actor = member(rt, host, id, actor.cell.id);
     const q = queenRoute(host, actor.cell);
+    const storeOutage = storeNeedsHuman(rt) ? { state: rt.beads.status.state, since: rt.beads.status.since || null } : null;
     if (key && values(rt).some(r => r.cellId === actor.cell.id && r.requesterSessionId === id && r.dedupeKey === key && r.state === 'open')) fail('A request with this dedupe key was created while reading images. Retry the request.', 'conflict');
     const active = values(rt).filter(r => r.state === 'open' || (r.state === 'answered' && r.delivery?.state !== 'delivered'));
     if (active.filter(r => r.requesterSessionId === id).length >= OPEN_PER_SESSION || active.length >= OPEN_TOTAL) fail('Native request limit reached. Settle existing requests before creating more.', 'refused');
@@ -235,6 +237,7 @@ export async function createRequest(rt, host, id, args) {
       ...(pin ? { subjectPin: pin } : {}),
       id: rid, cellId: actor.cell.id, requesterSessionId: id, ...(sessionLink ? { sessionLink } : {}), title, body, kind, options, ...(questions.length ? { questions } : {}), allowFreeText: true, blocking: args.blocking === true, dedupeKey: key || null,
       beadId: bead?.id || topic?.beadId || target?.beadId || null, ...(replyTo ? { replyTo } : {}), threadId: tid, messageId: mid, createdAt: at, updatedAt: at, expiresAt: args.expires_at || null,
+      ...(storeOutage ? { storeOutage } : {}),
       state: 'open', audience: !q || q === id ? 'human' : 'queen', routeReason: q ? null : 'no-queen', warning: q ? null : 'No queen in this hive',
       queenSessionId: q, queenGeneration: actor.cell.queenGeneration || 0, routeRevision: 1, contentRevision: 1, revision: 1, answer: null,
       queenNotification: { state: 'pending', attempts: [] }, delivery: null,
@@ -274,7 +277,8 @@ export async function createRequest(rt, host, id, args) {
   ready(rt);
   if (r.audience === 'queen') await notifyQueen(rt, host, rid);
   await reconcileRequestSubjects(rt, host);
-  return present(rt.metadata.read().requests?.[rid] || r);
+  const out = present(rt.metadata.read().requests?.[rid] || r);
+  return r.storeOutage ? { ...out, store_notice: STORE_NOTICE } : out;
 }
 async function send(rt, host, id, field, target, body) {
   if (!deliveries.has(runtimeKey(rt))) deliveries.set(runtimeKey(rt), new Set());
@@ -483,6 +487,21 @@ export function requestContext(rt, actor, { bead_id } = {}) {
   };
 }
 
+const storeNeedsHuman = rt => STORE_PROMPT_STATES.has(rt.beads?.status?.state);
+const STORE_NOTICE = 'Hive\'s Beads store needs the human. It is shared by every hive, and the human already has one board notice for it. If this request is about the store, withdraw it now with hive_withdraw_request; Hive resumes by itself once the store is ready.';
+export async function notifyStoreReady(rt, host, id) {
+  const r = get(rt, id);
+  if (!r.storeOutage || r.state !== 'open' || rt.beads?.status?.state !== 'ready' || r.storeReadyNotice?.attempts?.length) return r;
+  const target = session(host, r.requesterSessionId);
+  if (!target || target.archived) return update(rt, id, x => { x.storeReadyNotice = { state: 'failed', attempts: [], error: 'Requester unavailable.' }; });
+  return send(rt, host, id, 'storeReadyNotice', r.requesterSessionId, `[Hive request ${r.id}] ${r.title}\nYou raised this while Hive's Beads store needed the human. The store is ready again and its board notice is gone. If this request was about the store, withdraw it with hive_withdraw_request; otherwise leave it open.\n${link(r)}`);
+}
+export async function notifyStoreReadyAll(rt, host) {
+  for (const r of values(rt)) {
+    if (!r.storeOutage || r.state !== 'open') continue;
+    try { await notifyStoreReady(rt, host, r.id); } catch (err) { rt.log?.(`hive: store-ready notice for ${r.id} failed: ${err.message}`); }
+  }
+}
 export async function notifyResolution(rt, host, id) {
   const r = get(rt, id);
   if (r.state !== 'resolved' || r.resolutionDelivery?.state !== 'pending' || r.resolutionDelivery.attempts.length) return r;

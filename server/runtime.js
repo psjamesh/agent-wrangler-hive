@@ -4,7 +4,7 @@ import { createPickupDispatcher } from './pickup.js';
 import { createWatchdog } from './watchdog.js';
 import { workLimit, helperSlots, hiveWorkIds, eligibleWorkCell } from './admission.js';
 import { OPEN_REVIEW_STATES } from './review-state.js';
-import { reconcileRequests, notifyQueen, notifyResolution, startRequestSubjects, reconcileRequestSubjects } from './requests.js';
+import { reconcileRequests, notifyQueen, notifyResolution, notifyStoreReady, notifyStoreReadyAll, startRequestSubjects, reconcileRequestSubjects } from './requests.js';
 import { reconcileInactiveBindings, trackingKey } from './tracking.js';
 import { cleanupOrphanAttachments } from './attachments.js';
 import { hivePaths } from './data-dir.js';
@@ -185,6 +185,7 @@ export class HiveRuntime {
       for (const r of Object.values(this.metadata.read().requests || {})) {
         await notifyQueen(this, this.host, r.id);
         await notifyResolution(this, this.host, r.id);
+        await notifyStoreReady(this, this.host, r.id);
       }
       await reconcileRequestSubjects(this, this.host);
     }
@@ -247,6 +248,9 @@ export class HiveRuntime {
     this._backendReady = next.state === 'ready';
     this.changed();
     if (wasReady && !this._backendReady && !fromRefresh) this.snapshots?.invalidate();
+    if (!wasReady && this._backendReady && this.host && this.metadata.available) {
+      notifyStoreReadyAll(this, this.host).catch((err) => this.log(`hive: store-ready notices failed: ${err.message}`));
+    }
   }
 
   async recheck() {

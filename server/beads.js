@@ -9,6 +9,14 @@ import { newId } from './metadata-store.js';
 // it has stayed missing this long.
 export const MISSING_GRACE_MS = 60000;
 
+export const STORE_PROMPT_STATES = new Set(['migration-required', 'missing-binary', 'incompatible', 'damaged']);
+
+export function storeWaitAdvice(state) {
+  return STORE_PROMPT_STATES.has(state)
+    ? 'The store is shared by every hive and the human already has one board notice for it: do not ask them about it. Retry once the store is ready.'
+    : 'Retry once the store is ready; the human finishes setup in the Hive view.';
+}
+
 export function attentionAt(status) {
   if (!status?.since) return null;
   return status.since + (status.state === 'missing-binary' ? MISSING_GRACE_MS : 0);
