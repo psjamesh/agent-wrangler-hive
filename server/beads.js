@@ -149,6 +149,35 @@ function failureText(res) {
   return clip(fromJson || String(res.stderr || '').trim() || String(res.stdout || '').trim() || `bd exited with code ${res.code}`, 1000);
 }
 
+// A backup must not share data with the store it backs up, so links are
+// followed and their targets copied; a directory reached twice (a link cycle)
+// is refused rather than copied forever.
+function copyIndependent(src, dst, seen = new Set()) {
+  const st = fs.statSync(src);
+  if (st.isDirectory()) {
+    const real = fs.realpathSync(src);
+    if (seen.has(real)) throw new BeadsError('refused', `The store contains a link cycle at ${src}; it was not backed up or upgraded.`, { noWrite: true });
+    seen.add(real);
+    fs.mkdirSync(dst, { mode: st.mode & 0o777 });
+    for (const name of fs.readdirSync(src)) copyIndependent(path.join(src, name), path.join(dst, name), seen);
+    seen.delete(real);
+  } else if (st.isFile()) {
+    fs.copyFileSync(src, dst, fs.constants.COPYFILE_EXCL);
+    fs.chmodSync(dst, st.mode & 0o777);
+  } else {
+    return;
+  }
+  fs.utimesSync(dst, st.atime, st.mtime);
+}
+
+function containsSymlink(dir) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isSymbolicLink()) return true;
+    if (entry.isDirectory() && containsSymlink(path.join(dir, entry.name))) return true;
+  }
+  return fs.lstatSync(dir).isSymbolicLink();
+}
+
 function schemaRefusal(res) {
   const text = `${res.stderr || ''}\n${res.stdout || ''}`;
   const behind = /database is at v(\d+), binary expects v(\d+)/.exec(text);
@@ -638,7 +667,17 @@ export function createBeadsAdapter({
       && (configuredPath() || null) === checked.configured && sameIdentity(identityOf(exe), checked.file);
     const res = await enqueue(async () => {
       if (!unchanged()) return STALE;
-      fs.cpSync(workspaceDir, backupDir, { recursive: true, errorOnExist: true, force: false, preserveTimestamps: true, verbatimSymlinks: true });
+      if (fs.existsSync(backupDir)) throw new BeadsError('refused', `${backupDir} already exists; nothing was upgraded. Try again in a moment.`, { noWrite: true });
+      try {
+        copyIndependent(workspaceDir, backupDir);
+      } catch (err) {
+        fs.rmSync(backupDir, { recursive: true, force: true });
+        throw err;
+      }
+      if (containsSymlink(backupDir)) {
+        fs.rmSync(backupDir, { recursive: true, force: true });
+        throw new BeadsError('refused', `The backup of ${workspaceDir} still contained a symbolic link, so it would not be independent of the store. Nothing was upgraded.`, { noWrite: true });
+      }
       if (!unchanged()) {
         fs.rmSync(backupDir, { recursive: true, force: true });
         return STALE;

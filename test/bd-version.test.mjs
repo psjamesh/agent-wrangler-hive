@@ -175,13 +175,19 @@ test('--force for notes never rides along with a closing status', async (t) => {
   assert.ok(!f.spawned.at(-1).args.includes('--assignee'));
 });
 
-function upgradable(t, { swapDuringCopy = false } = {}) {
+function upgradable(t, { swapDuringCopy = false, linkedData = false } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hive-bd-upgrade-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const exe = path.join(root, 'bd');
   fs.writeFileSync(exe, '#!/bin/sh\nexit 1\n', { mode: 0o700 });
   const workspaceDir = path.join(root, 'beads');
-  fs.mkdirSync(path.join(workspaceDir, '.beads', 'embeddeddolt'), { recursive: true });
+  if (linkedData) {
+    fs.mkdirSync(path.join(root, 'elsewhere'), { recursive: true });
+    fs.mkdirSync(path.join(workspaceDir, '.beads'), { recursive: true });
+    fs.symlinkSync(path.join(root, 'elsewhere'), path.join(workspaceDir, '.beads', 'embeddeddolt'));
+  } else {
+    fs.mkdirSync(path.join(workspaceDir, '.beads', 'embeddeddolt'), { recursive: true });
+  }
   fs.writeFileSync(path.join(workspaceDir, '.beads', 'metadata.json'), JSON.stringify({ backend: 'dolt', dolt_mode: 'embedded' }));
   fs.writeFileSync(path.join(workspaceDir, '.beads', 'embeddeddolt', 'data'), 'v66');
   const calls = [];
@@ -228,5 +234,25 @@ test('bd changing while the backup is copied stops the upgrade and discards that
   assert.equal((await beads.probe()).state, 'migration-required');
   await assert.rejects(() => beads.upgradeStore(), (err) => err.code === 'setup-required');
   assert.ok(!calls.some((a) => a[0] === 'migrate'), 'the changed bd never migrates the store');
+  assert.ok(!fs.readdirSync(root).some((n) => n.startsWith('beads-backup-')));
+});
+
+test('a symlinked store is backed up as independent data, so the migration cannot change the backup', async (t) => {
+  const { beads, calls } = upgradable(t, { linkedData: true });
+  assert.equal((await beads.probe()).state, 'migration-required');
+  const out = await beads.upgradeStore();
+  assert.equal(out.state.state, 'ready');
+  const copied = path.join(out.backupDir, '.beads', 'embeddeddolt');
+  assert.equal(fs.lstatSync(copied).isSymbolicLink(), false);
+  assert.equal(fs.readFileSync(path.join(copied, 'data'), 'utf8'), 'v66');
+  assert.ok(calls.some((a) => a[0] === 'migrate'));
+});
+
+test('a link cycle stops the upgrade and leaves no partial backup', async (t) => {
+  const { beads, calls, root, workspaceDir } = upgradable(t);
+  fs.symlinkSync(workspaceDir, path.join(workspaceDir, '.beads', 'loop'));
+  assert.equal((await beads.probe()).state, 'migration-required');
+  await assert.rejects(() => beads.upgradeStore(), /link cycle/);
+  assert.ok(!calls.some((a) => a[0] === 'migrate'));
   assert.ok(!fs.readdirSync(root).some((n) => n.startsWith('beads-backup-')));
 });
