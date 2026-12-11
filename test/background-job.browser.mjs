@@ -16,7 +16,7 @@ const builder={sessionId:'builder',name:'Builder',status:'idle',hasBackgroundShe
 const graph={hive,sessions:[{sessionId:'queen',name:'Queen',status:'idle'},builder],tasks:{tasks:[{id:'task',name:'Demo hive'}]}};
 client.register({api:{state:()=>graph,act:async(type,args)=>({ok:true,data:type==='hive-bead-detail'?{ok:true,bead:{...hive.beads[args.beadId],evidence:[],goal:'Keep the suite running in the background while the worker waits.'}}:{ok:true}}),settings:()=>({beeLevel:0,showBees:false}),storage:{get:k=>store.get(k),set:(k,v)=>store.set(k,v),remove:k=>store.delete(k)}},register(kind,v){if(kind==='view')view=v}});
 const root=document.getElementById('root');
-window.t={job:(on)=>{builder.hasBackgroundShell=on;hive.metaVersion++;view.update(root,null,{...graph,sessions:graph.sessions.map(s=>({...s}))});}};
+window.t={job:(on)=>{builder.hasBackgroundShell=on;view.update(root,null,{...graph,sessions:graph.sessions.map(s=>({...s}))});}};
 view.mount(root,null);t.job(false);
 </script></body></html>`;
 
