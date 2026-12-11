@@ -25,7 +25,7 @@ Hive reads and creates tasks, reads and launches sessions, delivers messages and
 
 ## Quick start
 
-1. Open **Hive** on the rail. Install a compatible `bd` if prompted, then press **Recheck**. If the server cannot find it, configure **Hive → Settings → bd executable**.
+1. Open **Hive** on the rail. Install a compatible `bd` if prompted; Hive notices within a minute, or press **Recheck**. If the server cannot find it, configure **Hive → Settings → bd executable**.
 2. Press **Create Hive store**. Hive requires this explicit action before initializing its local Beads workspace.
 3. Choose **New hive**, give it a name and an optional goal, and launch a fresh queen. **Add existing task** also launches a fresh queen. Each form offers one optional handover source and **Archive source after handover**, checked by default; clearing the source requests no handover and archives nobody.
 4. Ask the queen to map the work, define acceptance criteria and assign bounded items to workers. The included `hive-queen` and `hive-worker` skills describe the workflow.

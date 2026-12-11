@@ -13,7 +13,7 @@ import { readScrollState, saveScrollState, conversationEpoch } from './view-stat
 import { createReadTracker, afterFrame } from './auto-read.js';
 import { waitingGraphKey } from './waiting-model.js';
 import { refreshWaitingMenu, disposeWaitingMenu } from './waiting-view.js';
-import { installHiveLinks, revealMessage, cancelMessageReveal, syncHiveSelection, hiveLink, openHiveLink } from './deep-links.js';
+import { installHiveLinks, revealMessage, cancelMessageReveal, syncHiveSelection, hiveLink, openHiveLink, HIVE_VIEW } from './deep-links.js';
 import { createToaster, announceRestoreNotices } from './toasts.js';
 import { disposeConfirm } from './confirm-dialog.js';
 import { refreshCellPopover, disposeCellPopover } from './cell-popover.js';
@@ -24,6 +24,7 @@ import { h, clear, syncChildren, visibleBand, HIVE_ICON, setSessionLinkGuard, se
 import { disposeAllExtLaunch, refreshExtLaunch, sweepExtLaunch } from './ext-launch-fields.js';
 import { sessionLinkProblem } from './session-links.js';
 import { renderSetup, setupNeeded } from './setup.js';
+import { createStoreNotifications, storeAttention, storeModal, storeNeedsHuman } from './store-attention.js';
 import { renderHive, disposeHiveView, menuRenderStart, menuRenderEnd, disposeMenuWatch } from './hive-view.js';
 import { reducedMotion } from './hex-grid.js';
 import {
@@ -40,6 +41,9 @@ const state = {
   api: null,
   requestNotifications: null,
   watchdogNotifications: null,
+  storeNotifications: null,
+  storeDismissed: null,
+  viewVisible: false,
   bees: null,
   beePending: null,
   graph: null,
@@ -821,7 +825,13 @@ function signature(hive, graph) {
     .map((s) => `${s.sessionId}:${s.status}:${s.waitingReason || ''}:${s.exitOutput ? 'x' : ''}:${s.archived ? 'a' : ''}:${s.name || s.label || ''}`)
     .join('|');
   const names = (graph?.tasks?.tasks || []).map((t) => `${t.id}:${t.name}`).join('|');
-  return [hive.revision, hive.metaEpoch, hive.metaVersion, hive.backend.state, hive.backend.checkedAt, hive.metadataError || '', sessions, waitingGraphKey(graph), Object.values(hive.cells).some(c => c.pullRequests?.length || c.queenResponse?.pendingSince) ? Math.floor(Date.now() / 60000) : '', names, state.uiVersion, state.pending.size, state.placements.length, beeLevel(), JSON.stringify(hive.capacity), JSON.stringify(Object.values(hive.cells).map(c => [c.id, c.workingCount, c.heldCount, c.workActivity])), JSON.stringify([hive.agents, hive.agentsError]), capacityLimit(state.api), state.api?.settings?.()?.requestNotifications !== false].join('#');
+  return [hive.revision, hive.metaEpoch, hive.metaVersion, hive.backend.state, hive.backend.checkedAt, hive.metadataError || '', sessions, waitingGraphKey(graph), Object.values(hive.cells).some(c => c.pullRequests?.length || c.queenResponse?.pendingSince) ? Math.floor(Date.now() / 60000) : '', names, state.uiVersion, state.pending.size, state.placements.length, beeLevel(), JSON.stringify(hive.capacity), JSON.stringify(Object.values(hive.cells).map(c => [c.id, c.workingCount, c.heldCount, c.workActivity])), JSON.stringify([hive.agents, hive.agentsError]), capacityLimit(state.api), state.api?.settings?.()?.requestNotifications !== false, hive.backend.since, state.storeDismissed].join('#');
+}
+
+function storeModalEl(ctx) {
+  const att = storeAttention(ctx.hive);
+  if (!att?.ready || state.storeDismissed === att.episode) return null;
+  return storeModal(ctx, { dismiss: () => { state.storeDismissed = att.episode; rerender(); } });
 }
 
 export function captureFocus(root) {
@@ -1125,6 +1135,15 @@ function settleShown(el) {
 
 // Read marks advance only while the page is in view; returning to the tab
 // checks again.
+function onHashVisit(e) {
+  let was = '';
+  try { was = new URL(e.oldURL).hash; } catch { }
+  if (!globalThis.location?.hash?.startsWith(HIVE_VIEW) || was.startsWith(HIVE_VIEW)) return;
+  state.storeDismissed = null;
+  state.lastSig = '';
+  rerender();
+}
+
 function onVisible() {
   announceRestores(state.graph?.hive);
   if (document.visibilityState === 'visible' && state.root) for (const el of state.root.querySelectorAll('[data-on-shown]')) el.hiveShown?.();
@@ -1196,7 +1215,7 @@ export function rerender() {
   const l = layoutOf(root);
   watchSize(root);
   setView(root, out.view || null);
-  syncChildren(l.top, [out.top], captureScroll);
+  syncChildren(l.top, [out.top, storeModalEl(ctx)], captureScroll);
   syncChildren(l.bottom, [out.bottom], captureScroll);
   sweepExtLaunch((key) => Boolean(state.ui.form(key)));
   releaseFollowers(false);
@@ -1363,7 +1382,7 @@ const overview = {
   badge(graph) {
     const hive = state.api?.state()?.hive;
     if (!hive || hive.metadataError) return 0;
-    return overviewCells(graph, hive).reduce((total, cell) => total + cellMetrics({ hive, graph }, cell).needs, 0);
+    return (storeNeedsHuman(hive) ? 1 : 0) + overviewCells(graph, hive).reduce((total, cell) => total + cellMetrics({ hive, graph }, cell).needs, 0);
   },
   mount(el, api) {
     state.api = api || state.api;
@@ -1371,6 +1390,7 @@ const overview = {
     el.classList.add('hive-root');
     document.addEventListener('visibilitychange', onVisible);
     globalThis.window?.addEventListener('focus', onVisible);
+    globalThis.window?.addEventListener('hashchange', onHashVisit);
     state.lastSig = '';
     clearInterval(state.responseClock);
     state.responseClock = setInterval(rerender, 30000);
@@ -1388,9 +1408,15 @@ const overview = {
       if ('history' in graph) state.history = graph.history || [];
       state.requestNotifications?.(state.graph.hive);
       state.watchdogNotifications?.(state.graph.hive);
+      state.storeNotifications?.(state.graph.hive);
       settlePlacements();
     }
     state.root = el;
+    // A new visit is the view becoming visible again: the store prompt
+    // dismissed on the last visit shows again while the store needs action.
+    const visible = Boolean(el?.isConnected) && !el.closest?.('.hidden');
+    if (visible && !state.viewVisible) state.storeDismissed = null;
+    state.viewVisible = visible;
     if (state.ui.retryRelations()) state.lastSig = '';
     rerender();
     state.bees?.mount(el);
@@ -1400,9 +1426,12 @@ const overview = {
     if (state.root === el) {
       clearInterval(state.responseClock);
       state.watchdogNotifications?.stop?.();
+      state.storeDismissed = null;
+      state.viewVisible = false;
       cancelDeepLink();
       document.removeEventListener('visibilitychange', onVisible);
       globalThis.window?.removeEventListener('focus', onVisible);
+      globalThis.window?.removeEventListener('hashchange', onHashVisit);
       disposeConfirm();
       disposeWaitingMenu();
       disposeCellPopover();
@@ -1437,6 +1466,8 @@ export default {
     state.api = registrar.api;
     state.watchdogNotifications?.dispose?.();
     state.watchdogNotifications = createWatchdogNotifications(state.api, { read: () => load('watchdogEpisodes', []), write: v => save('watchdogEpisodes', v) });
+    state.storeNotifications?.dispose?.();
+    state.storeNotifications = createStoreNotifications(state.api, { read: () => load('storeEpisodes', []), write: v => save('storeEpisodes', v), onDue: () => { state.lastSig = ''; rerender(); } });
     state.requestNotifications = createRequestNotifications(state.api, { read: () => load('requestEpisodes', []), write: v => save('requestEpisodes', v), answer: (r, optionId) => answerRequestOption(r, optionId, { ui: state.ui, ctx: { send, notice, onError: () => { openHiveLink(globalThis.window, hiveLink(r.cellId, r.threadId, r.state === 'answered' ? r.messageId : null)); } } }) });
     state.ui = createUi();
     const saved = readScrollState(globalThis.window?.location?.hash);

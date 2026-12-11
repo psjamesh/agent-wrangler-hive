@@ -303,6 +303,8 @@ body.light .hive-root { --hive-unread-bg: #edf3fc; }
 }
 
 .hive-dialog-lead { margin: 0; font-size: 12.5px; }
+.hive-store-dialog .hive-dialog-body p { margin: 0; }
+.hive-store-dialog .hive-dialog-body code { font-family: var(--mono, ui-monospace, monospace); }
 .hive-dialog-body .hive-field { flex: 0 0 auto; }
 
 .hive-queen-summary {

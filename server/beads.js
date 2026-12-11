@@ -5,6 +5,15 @@ import { execFile as nodeExecFile } from 'node:child_process';
 import { buildGraph, parseExport, isBeadId, encodeMeta, HIVE_META, HUMAN_ACTOR } from './bead-model.js';
 import { newId } from './metadata-store.js';
 
+// bd is briefly missing while it is reinstalled; the human is told only once
+// it has stayed missing this long.
+export const MISSING_GRACE_MS = 60000;
+
+export function attentionAt(status) {
+  if (!status?.since) return null;
+  return status.since + (status.state === 'missing-binary' ? MISSING_GRACE_MS : 0);
+}
+
 export const SUPPORTED_BD = { major: 1, minMinor: 3, minPatch: 4, testedMinor: 4, schemaVersion: 1, label: '>=1.3.4 <1.5.0', accepted: '1.x from 1.3.4' };
 const READ_TIMEOUT_MS = 20000;
 const WRITE_TIMEOUT_MS = 30000;
@@ -295,7 +304,27 @@ export function createBeadsAdapter({
       }
     }
   }
-  let state = { state: 'unknown', executable, version: null, detail: 'Not checked yet.', checkedAt: null };
+  let state = { state: 'unknown', executable, version: null, detail: 'Not checked yet.', checkedAt: null, since: null };
+  let probedFingerprint = null;
+  let setupChain = Promise.resolve();
+  let setupBusy = 0;
+
+  // What the binary looks like without starting it: the configured path, the
+  // file bd resolves to and that file's identity. A change means bd was
+  // installed, removed, upgraded or reconfigured since it was last probed.
+  function binaryFingerprint(configuredPathArg = configuredPath()) {
+    const found = resolveExecutable(configuredPathArg, env);
+    return JSON.stringify([configuredPathArg || null, found.executable, found.executable ? identityOf(found.executable) : null]);
+  }
+
+  // Probes, store creation and upgrades run one at a time, so a background
+  // recheck never replaces the state an upgrade has just checked.
+  function exclusive(fn) {
+    setupBusy += 1;
+    const out = setupChain.then(fn);
+    setupChain = out.then(() => {}, () => {});
+    return out.finally(() => { setupBusy -= 1; });
+  }
 
   function childEnv({ withBeadsDir = true } = {}) {
     const out = {};
@@ -477,7 +506,7 @@ export function createBeadsAdapter({
   }
 
   function setState(next, { fromRefresh = false } = {}) {
-    state = next;
+    state = { ...next, since: next.state === state.state && state.since ? state.since : Date.now() };
     try { onStateChange(state, { fromRefresh }); } catch (err) { log(`hive: state listener failed: ${err.message}`); }
   }
 
@@ -560,8 +589,9 @@ export function createBeadsAdapter({
     }
   }
 
-  async function probe({ configuredPath: configuredPathArg = configuredPath() } = {}) {
+  async function probeNow({ configuredPath: configuredPathArg = configuredPath() } = {}) {
     const at = Date.now();
+    probedFingerprint = binaryFingerprint(configuredPathArg);
     if (state.state === 'ready') {
       setState({ state: 'unknown', executable: null, version: null, detail: 'Checking bd again…', checkedAt: at }, { fromRefresh: true });
     }
@@ -636,8 +666,8 @@ export function createBeadsAdapter({
     return state;
   }
 
-  async function initialize({ configuredPath: configuredPathArg = configuredPath() } = {}) {
-    const before = await probe({ configuredPath: configuredPathArg });
+  async function initializeNow({ configuredPath: configuredPathArg = configuredPath() } = {}) {
+    const before = await probeNow({ configuredPath: configuredPathArg });
     if (before.state === 'ready') return { initialized: false, state: before };
     if (before.state !== 'uninitialized') throw new BeadsError('setup-required', before.detail);
     if (await insideGitWorkTree(workspaceDir, execFile)) {
@@ -650,7 +680,7 @@ export function createBeadsAdapter({
     try {
       writeOutcome(res, 'Initializing the Beads store');
     } finally {
-      await probe({ configuredPath: configuredPathArg });
+      await probeNow({ configuredPath: configuredPathArg });
     }
     return { initialized: true, state };
   }
@@ -658,8 +688,8 @@ export function createBeadsAdapter({
   // Only on the human's request: copy the whole workspace to a new backup
   // folder, then let bd migrate the store. Both run in one queued job, so no
   // other bd command touches the store between the copy and the migration.
-  async function upgradeStore({ configuredPath: configuredPathArg = configuredPath() } = {}) {
-    const before = await probe({ configuredPath: configuredPathArg });
+  async function upgradeNow({ configuredPath: configuredPathArg = configuredPath() } = {}) {
+    const before = await probeNow({ configuredPath: configuredPathArg });
     if (before.state !== 'migration-required') throw new BeadsError('refused', before.state === 'ready' ? 'Hive\'s store does not need an upgrade.' : before.detail);
     const exe = before.executable;
     const checked = before.identity;
@@ -689,11 +719,15 @@ export function createBeadsAdapter({
     try {
       writeOutcome(res, 'Upgrading the Beads store');
     } finally {
-      await probe({ configuredPath: configuredPathArg });
+      await probeNow({ configuredPath: configuredPathArg });
     }
     log(`hive: upgraded the Beads store with bd ${before.version}; backup at ${backupDir}`);
     return { backupDir, state };
   }
+
+  const probe = (opts) => exclusive(() => probeNow(opts));
+  const initialize = (opts) => exclusive(() => initializeNow(opts));
+  const upgradeStore = (opts) => exclusive(() => upgradeNow(opts));
 
   async function loadSnapshot({ all = false } = {}) {
     requireReady();
@@ -1102,6 +1136,8 @@ export function createBeadsAdapter({
 
   return {
     get status() { return state; },
+    get setupBusy() { return setupBusy > 0; },
+    binaryChanged: () => binaryFingerprint() !== probedFingerprint,
     get recentCommands() { return recent.slice(); },
     get hierarchy() { return { generation: hierarchyGeneration, writing: hierarchyWrites > 0 }; },
     onHierarchySettled(listener) {

@@ -151,7 +151,26 @@ Hive needs `bd schema` to report `schema_version: 1` and an embedded Dolt store 
 
 A refused bd shows the setup screen, and every write is refused.
 
-bd 1.4 refuses a store made by bd 1.3 until it is migrated with `bd migrate schema`, and bd 1.3 cannot open the store afterwards. Hive never runs the migration and strips `BD_ALLOW_MIGRATE`. It reads bd's refusal and shows `migration-required` with the command to run. An older bd on a store that a newer bd has migrated shows as `incompatible`.
+bd 1.4 refuses a store made by bd 1.3 until it is migrated with `bd migrate schema`, and bd 1.3 cannot open the store afterwards. Hive strips `BD_ALLOW_MIGRATE`, reads bd's refusal and shows `migration-required` with the command to run. It migrates only when the human presses **Back up and upgrade store** and confirms, after copying the store to a backup folder beside it. An older bd on a store that a newer bd has migrated shows as `incompatible`.
+
+### Noticing bd changes
+
+Hive notices bd being installed, removed, upgraded or reconfigured without **Recheck**:
+
+- Every 15 s it compares the configured path, the file `bd` resolves to and that file's identity (real path, inode, size, modification time) with what the last probe checked. This only stats files. A difference starts a probe, and a probe that finds the store ready reloads it.
+- While the store is not ready, it also probes again every 60 s, so a store fixed by hand (for example with the shown `bd migrate schema` command) is picked up. A ready, unchanged bd is never started by this check.
+- Probes, store creation and upgrades run one at a time, and the check skips a tick while any of them runs, so it never replaces the state an upgrade has just checked.
+- The backend state carries `since`, the time it entered its current state; rechecks of the same state keep it. The projection adds `attentionAt`, when the human is first prompted: `since`, or 60 s later for `missing-binary`. Core recomputes the rail badge only on a new graph, so the check sends one rebuild when a delayed prompt falls due.
+
+### Prompting the human
+
+While the store is `migration-required`, `missing-binary`, `incompatible` or `damaged`, the human is prompted. `missing-binary` waits until bd has been missing for 60 s, so a reinstall that briefly removes bd raises nothing.
+
+- **Modal over the Hive view.** It explains the state and offers the primary action: **Back up and upgrade store** (through the same confirmation as the setup screen) for a migration, otherwise **Recheck now**. **Not now** or Escape dismisses it. It shows again on the next visit to the Hive view (the view becoming visible again, or a reload) while the state persists, and closes once the store is ready.
+- **Board card.** One persistent `api.ui.notify` card (id `hive-store`, action **Open Hive**) is raised once per state change, updated in place when the state changes, and withdrawn when the store is ready. Board cards do not survive a reload, so a card left unanswered is raised again on the next board load; one the human closed or used is not raised again for the same state. It never runs the upgrade.
+- **Rail badge.** The Hive badge counts one more while the store needs the human.
+
+Core offers extensions no way to raise a Needs you item: its items come only from `request_human_input` and session status. The card, modal and badge are browser-side, so with no board tab open nothing is shown until one opens.
 
 bd 1.4 also refuses `--notes` over different existing notes and `--notes ""`. From 1.4, Hive replaces a summary with `--notes <text> --force` and clears it with `--clear-notes`. It never combines that `--force` with a closing status or an assignee.
 

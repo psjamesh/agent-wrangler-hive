@@ -9,7 +9,7 @@ import { indexBeadHistory } from './bead-history.js';
 import { layoutCell } from '../public/cell-layout.js';
 import { stackable } from '../public/layout-base.js';
 import { descendantIds } from './bead-model.js';
-import { SUPPORTED_BD } from './beads.js';
+import { SUPPORTED_BD, attentionAt } from './beads.js';
 import { archivedHere, archiveHidden, activeKids } from '../public/archive-layout.js';
 import { awaitingQueen, humanConversationDoc, threadIndex, threadSummary, threadRecords, ownThreads, byRecent, inboxSlice, linkedTargets, THREAD_PAGE, INBOX_BACKLOG } from './conversation.js';
 import { DRIFT_KINDS } from './thread-drift.js';
@@ -191,6 +191,8 @@ export function projectForGraph({ runtime, snapshot }) {
       warning: status.warning || '',
       migration: status.migration || null,
       checkedAt: status.checkedAt,
+      since: status.since || null,
+      attentionAt: attentionAt(status),
       supported: SUPPORTED_BD.label,
       workspaceDir: runtime.paths.beadsWorkspace,
       snapshotError: snapshot.error,
