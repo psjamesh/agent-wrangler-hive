@@ -23,8 +23,9 @@ import { humanWaitText } from './human-wait.js';
 import { observedWorkerActivityIndex, workerActivityIndex, workerLastActivity, saveWorkerActivity } from './worker-activity.js';
 import { closeoutAttention, syncCloseouts } from './closeouts.js';
 import { DRIFT_KINDS, driftFlags, markDriftNotice, syncThreadDrift } from './thread-drift.js';
+import { humanMergeAsk, mergeWaitSubject } from './merge-wait.js';
 
-export const WATCHDOG_DEFAULTS = Object.freeze({ workerMinutes: 30, idleMinutes: 30, reviewMinutes: 60, messageMinutes: 30, queenResponseMinutes: 30, waitHours: 24, deferredDays: 7, untrackedMinutes: 30, waitGraceMinutes: 30, humanWaitMinutes: 10, pickupHeldMinutes: 5, idleReadyMinutes: 15, escalateMinutes: 30 });
+export const WATCHDOG_DEFAULTS = Object.freeze({ workerMinutes: 30, idleMinutes: 30, reviewMinutes: 60, messageMinutes: 30, queenResponseMinutes: 30, waitHours: 24, deferredDays: 7, untrackedMinutes: 30, waitGraceMinutes: 30, humanWaitMinutes: 10, mergeWaitMinutes: 10, pickupHeldMinutes: 5, idleReadyMinutes: 15, escalateMinutes: 30 });
 const DAY_MS = 86400000;
 const FOLLOW_GRACE_MS = 15 * 60000;
 const stamp = value => typeof value === 'number' && Number.isFinite(value) ? value : typeof value === 'string' ? Date.parse(value) || 0 : 0;
@@ -80,7 +81,7 @@ export function setWatchdogSettings(rt, { cellId, settings }) {
   refuseSnapshot(cell);
   if (!settings || typeof settings !== 'object' || Array.isArray(settings) || !Object.keys(settings).length
     || Object.entries(settings).some(([key, value]) => !Object.hasOwn(WATCHDOG_DEFAULTS, key) || !Number.isFinite(value) || value <= 0 || value > 525600)) {
-    throw new HiveError('Work monitoring thresholds must be positive numbers up to 525600, using workerMinutes, idleMinutes, reviewMinutes, messageMinutes, queenResponseMinutes, waitHours, deferredDays, untrackedMinutes, waitGraceMinutes, humanWaitMinutes, pickupHeldMinutes, idleReadyMinutes and escalateMinutes.');
+    throw new HiveError('Work monitoring thresholds must be positive numbers up to 525600, using workerMinutes, idleMinutes, reviewMinutes, messageMinutes, queenResponseMinutes, waitHours, deferredDays, untrackedMinutes, waitGraceMinutes, humanWaitMinutes, mergeWaitMinutes, pickupHeldMinutes, idleReadyMinutes and escalateMinutes.');
   }
   rt.metadata.mutate(d => { d.cells[cellId].watchdogSettings = { ...watchdogSettings(cell), ...settings }; });
   return { cellId, settings: watchdogSettings(rt.metadata.cell(cellId)) };
@@ -88,7 +89,7 @@ export function setWatchdogSettings(rt, { cellId, settings }) {
 
 function watchdogIndex(rt, host = rt.host) {
   const doc = rt.metadata.read();
-  const children = new Map(), reviews = new Map(), requesters = new Map(), asked = new Map();
+  const children = new Map(), reviews = new Map(), requesters = new Map(), asked = new Map(), humanAsks = new Map();
   for (const bead of Object.values(rt.snapshots.graph.beads)) {
     if (!children.has(bead.parentId)) children.set(bead.parentId, []);
     children.get(bead.parentId).push(bead.id);
@@ -104,6 +105,10 @@ function watchdogIndex(rt, host = rt.host) {
       if (!asked.has(request.cellId)) asked.set(request.cellId, new Set());
       asked.get(request.cellId).add(request.beadId);
     }
+    if (request.audience === 'human') {
+      if (!humanAsks.has(request.cellId)) humanAsks.set(request.cellId, []);
+      humanAsks.get(request.cellId).push(request);
+    }
   }
   const blockers = new Map();
   for (const edge of rt.snapshots.graph.edges || []) {
@@ -111,7 +116,7 @@ function watchdogIndex(rt, host = rt.host) {
     if (edge.blocking && prerequisite && prerequisite.status !== 'closed') blockers.set(edge.dependent, true);
   }
   const observedActivity = observedWorkerActivityIndex(rt, host);
-  return { children, reviews, requesters, blockers, asked, observedActivity, activity: workerActivityIndex(rt, host, observedActivity) };
+  return { children, reviews, requesters, blockers, asked, humanAsks, observedActivity, activity: workerActivityIndex(rt, host, observedActivity) };
 }
 
 export function collectWatchdog(rt, host, cell, now = Date.now(), index = watchdogIndex(rt, host)) {
@@ -236,6 +241,16 @@ export function collectWatchdog(rt, host, cell, now = Date.now(), index = watchd
     const humanWait = humanWaitText(bead);
     if (humanWait && updated && now - updated >= settings.humanWaitMinutes * 60000 && !index.asked.get(cell.id)?.has(bead.id)) {
       add('human_wait_unasked', bead.id, [updated, bead.status, humanWait], updated, `Cell waits on the human but no hive_request_input is open for it: ${humanWait}`, { bead_id: bead.id, session_id: bead.ownerSessionId || null });
+    }
+    const mergeWait = bead.status !== 'deferred' ? mergeWaitSubject(doc, bead) : null;
+    if (mergeWait?.review && !mergeWait.stale && !(index.humanAsks.get(cell.id) || []).some(r => humanMergeAsk(r, bead, mergeWait.url))) {
+      const since = Math.max(mergeWait.at, mergeWait.approvedAt) || updated;
+      if (since && now - since >= settings.mergeWaitMinutes * 60000) {
+        const pr = mergeWait.url ? `PR ${mergeWait.url}` : 'Its PR';
+        add('merge_wait_unasked', bead.id, [mergeWait.review.commit, mergeWait.at], since,
+          `${pr}${mergeWait.head ? ` at head ${mergeWait.head}` : ''} is approved and was handed off at merge-wait, but no merge request to the human is open for it. Claim the cell for delivery and ask the human to merge it with hive_request_input (kind "approval", bead_id ${bead.id}), or defer the cell if the human said to hold.`,
+          { bead_id: bead.id, session_id: bead.ownerSessionId || null, pr_url: mergeWait.url, head_sha: mergeWait.head });
+      }
     }
     if (!session) continue;
     const activity = workerLastActivity(session, bead, index.activity);
