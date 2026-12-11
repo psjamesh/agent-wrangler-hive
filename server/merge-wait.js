@@ -41,7 +41,13 @@ export function mergeWaitSubject(doc, bead) {
 export function humanMergeAsk(request, bead, url, head) {
   if (request?.state !== 'open' || request.audience !== 'human' || !ASK_KINDS.has(request.kind)) return false;
   const pin = request.subjectPin?.kind === 'pr' ? request.subjectPin : null;
-  if (pin && head && pin.revision?.toLowerCase() !== head.toLowerCase()) return false;
+  if (request.subjectPin && !pin) return false;
+  if (pin) {
+    const revision = pin.revision?.toLowerCase();
+    if (url && pin.url !== url) return false;
+    if (head && revision !== head.toLowerCase()) return false;
+    if (request.subjectObservation?.revision && request.subjectObservation.revision.toLowerCase() !== revision) return false;
+  }
   return request.beadId === bead.id || Boolean(url && pin?.url === url);
 }
 

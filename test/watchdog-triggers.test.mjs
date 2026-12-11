@@ -533,6 +533,12 @@ test('only an open human-audience merge request clears the merge-wait flag', t =
   assert.deepEqual(f.merge(), [], 'a pinned PR approval counts even without the bead id');
   f.rt.metadata.mutate(d => { d.requests.q.subjectPin.revision = 'd'.repeat(40); d.requests.q.beadId = 'ship'; });
   assert.equal(f.merge().length, 1, 'an approval pinned to an older head does not cover the approved head');
+  f.rt.metadata.mutate(d => { d.requests.q.subjectPin = { kind: 'pr', url: 'https://github.com/example/repo/pull/10', revision: MW_HEAD }; });
+  assert.equal(f.merge().length, 1, 'an approval pinned to another PR does not cover this one');
+  f.rt.metadata.mutate(d => { d.requests.q.subjectPin = { kind: 'pr', url: MW_PR, revision: MW_HEAD }; d.requests.q.subjectObservation = { revision: 'e'.repeat(40) }; });
+  assert.equal(f.merge().length, 1, 'an approval whose subject has drifted is stale');
+  f.rt.metadata.mutate(d => { delete d.requests.q.subjectObservation; });
+  assert.deepEqual(f.merge(), []);
   f.rt.metadata.mutate(d => { d.requests.q = { id: 'q', cellId: 'cell', beadId: 'ship', kind: 'question', audience: 'human', state: 'open' }; });
   assert.equal(f.merge().length, 1, 'an unrelated question is not a merge request');
   f.rt.metadata.mutate(d => { d.requests.q.kind = 'decision'; });
