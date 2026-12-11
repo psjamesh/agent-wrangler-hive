@@ -93,6 +93,7 @@ If restore is refused, the queen should check `hive_context` and reconcile any s
 - If you can't finish, leave the summary and next action accurate and release your claim with `hive_release_bead` and a reason, so someone else can pick it up. Stopping without finishing leaves the cell open; it never counts as done.
 - Only the session holding a claimed cell can finish it. If you hold it, finish it yourself, except when the delivery handoff applies; release that claim to `open` and let the queen claim it for delivery. If someone else holds it, ask them, or ask the queen to coordinate. Don't try to close it.
 - If a Hive write reports an unclear or partial outcome, don't repeat it. Hive checks the store for it, and the queen settles anything still unclear.
+- If a Hive write is refused with `setup-required`, the shared Beads store needs the human, and Hive already shows them one notice for it. Don't ask the queen or the human about it; wait and retry once the store is ready.
 
 ## Review and merge
 

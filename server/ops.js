@@ -15,7 +15,7 @@ import { ADMISSION_LOCK, checkAdmission, clusterWorkRefusal, exportedGraph, capa
 import { newId } from './metadata-store.js';
 import { archiveFenced, fencedMessage } from './archive-fence.js';
 import { assertAllowedReviewer } from './review-policy.js';
-import { BeadsError } from './beads.js';
+import { BeadsError, storeWaitAdvice } from './beads.js';
 import {
   BLOCKED_STATUS_HELP, actorFor, issueTypeForKind, GROUP_KINDS, isBeadId, isSessionId, SETTABLE_STATUSES, LINK_TYPES, OUTCOMES, OPEN_STATUSES, descendantIds, normalizeIssue, buildGraph,
 } from './bead-model.js';
@@ -55,7 +55,7 @@ export function ensureStoreWritable(rt) {
   assertCurrent(rt);
   if (rt.metadata.error) throw new HiveError(rt.metadata.error, 'metadata-unavailable');
   if (rt.beads.status.state !== 'ready') {
-    throw new HiveError(`Hive's Beads store is not ready (${rt.beads.status.state}). Nothing was changed. ${rt.beads.status.detail || ''} The human can finish setup in the Hive view.`, 'setup-required');
+    throw new HiveError(`Hive's Beads store is not ready (${rt.beads.status.state}). Nothing was changed. ${rt.beads.status.detail || ''} ${storeWaitAdvice(rt.beads.status.state)}`, 'setup-required');
   }
 }
 
