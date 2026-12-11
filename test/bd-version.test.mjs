@@ -256,3 +256,15 @@ test('a link cycle stops the upgrade and leaves no partial backup', async (t) =>
   assert.ok(!calls.some((a) => a[0] === 'migrate'));
   assert.ok(!fs.readdirSync(root).some((n) => n.startsWith('beads-backup-')));
 });
+
+test('a workspace that is itself a symlink is backed up as independent data', async (t) => {
+  const { beads, root, workspaceDir } = upgradable(t);
+  const actual = path.join(root, 'actual-beads');
+  fs.renameSync(workspaceDir, actual);
+  fs.symlinkSync(actual, workspaceDir, 'dir');
+  assert.equal((await beads.probe()).state, 'migration-required');
+  const out = await beads.upgradeStore();
+  assert.equal(fs.lstatSync(out.backupDir).isSymbolicLink(), false);
+  assert.equal(fs.readFileSync(path.join(out.backupDir, '.beads', 'embeddeddolt', 'data'), 'utf8'), 'v66');
+  assert.equal(fs.readFileSync(path.join(actual, '.beads', 'embeddeddolt', 'data'), 'utf8'), 'v74');
+});
