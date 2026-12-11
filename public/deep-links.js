@@ -181,7 +181,7 @@ function fitsBelow(list, item, panes) {
   const last = list.children[list.children.length - 1];
   if (!last) return false;
   const below = bottomOf(last.getBoundingClientRect()) - item.getBoundingClientRect().top;
-  return below <= Math.max(...panes.map(el => el.clientHeight || 0));
+  return below <= Math.min(...panes.map(el => el.clientHeight || Infinity));
 }
 
 export function cancelMessageReveal(root) {

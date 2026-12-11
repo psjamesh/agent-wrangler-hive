@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createUi } from './client.js';
 import { revealMessage, cancelMessageReveal } from './deep-links.js';
 
-function layout(t, { after = 0 } = {}) {
+function layout(t, { after = 0, outer = 0 } = {}) {
   const before = { ResizeObserver: globalThis.ResizeObserver, MutationObserver: globalThis.MutationObserver };
   const observers = [];
   globalThis.ResizeObserver = class {
@@ -14,28 +14,39 @@ function layout(t, { after = 0 } = {}) {
   globalThis.MutationObserver = undefined;
   t.after(() => Object.assign(globalThis, before));
   const events = {};
-  let top = 0, offset = 700;
+  let top = 0, offset = 700, panelTop = 0;
+  const panel = outer ? {
+    dataset: { scrollKey: 'panel:c' }, clientHeight: outer, parentElement: null,
+    getBoundingClientRect: () => ({ top: 0, bottom: outer, width: 400 }),
+    get scrollTop() { return panelTop; },
+    set scrollTop(n) { panelTop = Math.max(0, Math.min(n, 700 - outer)); },
+  } : null;
   const list = {
     dataset: { scrollKey: 'messages:c:t' }, style: { space: '', getPropertyValue() { return this.space; }, setProperty(_key, value) { this.space = value; } }, clientHeight: 500, clientWidth: 400,
-    children: [], parentElement: null,
-    getBoundingClientRect: () => ({ top: 100, width: 400 }),
+    children: [], parentElement: panel,
+    getBoundingClientRect: () => ({ top: 100 - panelTop, bottom: 600 - panelTop, width: 400 }),
     get scrollHeight() { return Math.max(this.clientHeight, offset + 100 + after + (parseFloat(this.style.space) || 0)); },
     get scrollTop() { return top; },
     set scrollTop(n) { top = Math.max(0, Math.min(n, this.scrollHeight - this.clientHeight)); },
   };
   const item = {
     dataset: { id: 'request' }, parentElement: list,
-    getBoundingClientRect: () => ({ top: 100 + offset - top, width: 400, height: 100 }),
+    getBoundingClientRect: () => ({ top: 100 - panelTop + offset - top, bottom: 200 - panelTop + offset - top, width: 400, height: 100 }),
     scrollIntoView() { list.scrollTop = offset; },
   };
-  const tail = { dataset: { id: 'tail' }, parentElement: list, getBoundingClientRect: () => ({ top: 200 + offset - top, width: 400, height: after }) };
+  const tail = { dataset: { id: 'tail' }, parentElement: list, getBoundingClientRect: () => ({ top: 200 - panelTop + offset - top, bottom: 200 - panelTop + offset - top + after, width: 400, height: after }) };
   list.children = [item, tail];
   const root = {
     clientWidth: 800, querySelectorAll: () => [item],
     addEventListener(type, fn) { (events[type] ||= new Set()).add(fn); },
     removeEventListener(type, fn) { events[type]?.delete(fn); },
   };
-  return { root, list, item, grow(n) { after += n; }, shift(n) { offset += n; }, resize() { for (const o of observers) if (!o.disconnected) o.fn([]); }, fire(type, props = {}) { for (const fn of events[type] || []) fn({ type, ...props }); } };
+  if (panel) panel.parentElement = root;
+  const shown = () => {
+    const r = item.getBoundingClientRect(), l = list.getBoundingClientRect();
+    return r.top >= Math.max(l.top, 0) && r.bottom <= Math.min(l.bottom, outer || Infinity);
+  };
+  return { root, list, item, panel, shown, grow(n) { after += n; }, shift(n) { offset += n; }, resize() { for (const o of observers) if (!o.disconnected) o.fn([]); }, fire(type, props = {}) { for (const fn of events[type] || []) fn({ type, ...props }); } };
 }
 
 test('a message with more below it than the view holds is aligned at the pane top', t => {
@@ -174,3 +185,20 @@ test('a topic shorter than its viewport stays where it is', t => {
   assert.equal(f.list.scrollTop, 0);
   assert.equal(f.item.getBoundingClientRect().top, 100);
 });
+
+for (const [name, outer] of [['taller', 700], ['shorter', 300]]) {
+  test(`with a ${name} scrolling panel around the list, a message with more below it than the list shows is aligned at the top`, t => {
+    const f = layout(t, { after: 500, outer });
+    revealMessage(f.root, 'request');
+    assert.equal(f.item.getBoundingClientRect().top, Math.max(f.list.getBoundingClientRect().top, 0));
+    assert.ok(f.shown());
+  });
+
+  test(`with a ${name} scrolling panel around the list, the last message is shown at the bottom of the list`, t => {
+    const f = layout(t, { after: name === 'shorter' ? 150 : 0, outer });
+    revealMessage(f.root, 'request');
+    assert.equal(f.list.scrollTop, f.list.scrollHeight - f.list.clientHeight);
+    assert.ok(f.shown(), 'the message stays fully in view');
+    if (name === 'shorter') assert.equal(f.list.getBoundingClientRect().bottom, outer, 'the panel shows the end of the list');
+  });
+}

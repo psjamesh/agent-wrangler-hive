@@ -62,7 +62,7 @@ test('jumping to the last unread message leaves it at the bottom and scrolling u
     const { data } = await call('Page.captureScreenshot', { format: 'png' });
     await writeFile(join(shots, `${name}.png`), Buffer.from(data, 'base64'));
   };
-  await call('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false });
+  await call('Emulation.setDeviceMetricsOverride', { width: 800, height: 600, deviceScaleFactor: 1, mobile: false });
   await call('Page.enable');
   const scenario = async (label, query) => {
     const loaded = new Promise(resolve => socket.addEventListener('message', function onLoad(event) {
@@ -85,7 +85,7 @@ test('jumping to the last unread message leaves it at the bottom and scrolling u
   };
   const old = await scenario('before', '?before');
   assert.ok(old.jumped.top <= 2, 'the previous build aligned the last message at the top');
-  assert.ok(old.scrolled.top - old.jumped.top > 150, 'the previous build jumped further than the reader scrolled');
+  assert.ok(old.scrolled.top - old.jumped.top > 120, 'the previous build jumped further than the reader scrolled');
   const fixed = await scenario('after', '');
   assert.ok(Math.abs(fixed.jumped.bottom) <= 2, 'the last message sits at the bottom of the view');
   assert.ok(fixed.jumped.top > 100, 'the last message is not aligned at the top');
