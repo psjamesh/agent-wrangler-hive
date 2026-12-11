@@ -138,7 +138,8 @@ test('the watcher stays out of the way of an upgrade, which completes', async (t
   await f.beads.probe();
   f.world.hold = [];
   const upgrade = f.beads.upgradeStore();
-  while (!f.world.hold.length) await new Promise(setImmediate);
+  for (let i = 0; i < 1000 && !f.world.hold.length; i += 1) await new Promise(setImmediate);
+  assert.equal(f.world.hold.length, 1, 'the upgrade reached bd migrate');
   assert.equal(f.beads.setupBusy, true);
   assert.equal(await f.rt.watchBd(Date.now() + BD_RETRY_MS * 2), false, 'no recheck during the upgrade');
   const concurrent = f.beads.probe();

@@ -65,12 +65,14 @@ export function createStoreNotifications(api, { read = () => [], write = () => {
     if (shown?.episode === att.episode || seen.has(att.episode) || !api.ui?.notify) return;
     const token = { episode: att.episode };
     shown = token;
-    seen.add(att.episode);
-    write([...seen].slice(-50));
     try {
       Promise.resolve(api.ui.notify({ id: STORE_NOTICE_ID, title: att.title, body: att.text, actions: [{ id: 'open', label: 'Open Hive', primary: true }] })).then(action => {
         if (shown !== token) return;
         shown = null;
+        // Board cards do not survive a reload, so only an answered card
+        // keeps this state from being raised again.
+        seen.add(token.episode);
+        write([...seen].slice(-50));
         if (action === 'open') open(HIVE_VIEW);
       }).catch(() => {});
     } catch {}

@@ -37,9 +37,9 @@ function notifier({ seen = [], clock = T0 } = {}) {
   const opened = [];
   const timers = [];
   let stored = seen;
-  let resolveLast = null;
+  const resolvers = [];
   const api = { ui: {
-    notify(card) { calls.push(card); return new Promise((resolve) => { resolveLast = resolve; }); },
+    notify(card) { calls.push(card); return new Promise((resolve) => { resolvers.push(resolve); }); },
     withdraw(id) { withdrawn.push(id); },
   } };
   const t = { now: clock };
@@ -47,7 +47,7 @@ function notifier({ seen = [], clock = T0 } = {}) {
     read: () => stored, write: (v) => { stored = v; }, open: (href) => opened.push(href), now: () => t.now,
     schedule: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, cancel() {},
   });
-  return { run, calls, withdrawn, opened, timers, t, stored: () => stored, answer: (v) => resolveLast(v) };
+  return { run, calls, withdrawn, opened, timers, t, stored: () => stored, answer: (v) => resolvers.at(-1)(v), resolvers };
 }
 
 test('the card is raised on first sight of a store needing action, even on a fresh board load', () => {
@@ -91,6 +91,24 @@ test('a card the human closed is not raised again for the same state, even after
   const reloaded = notifier({ seen: n.stored() });
   reloaded.run(migration());
   assert.equal(reloaded.calls.length, 0);
+});
+
+test('a card left unanswered is raised again after a reload, since board cards do not survive one', () => {
+  const n = notifier();
+  n.run(migration());
+  assert.deepEqual(n.stored(), []);
+  const reloaded = notifier({ seen: n.stored() });
+  reloaded.run(migration());
+  assert.equal(reloaded.calls.length, 1);
+});
+
+test('a card replaced by a newer state does not mark the newer state as answered', async () => {
+  const n = notifier();
+  n.run(migration());
+  n.run(backend('incompatible', { since: T0 - 1 }));
+  n.resolvers[0](null);
+  await new Promise(setImmediate);
+  assert.equal(n.stored().length, 0);
 });
 
 test('Open Hive opens the Hive view', async () => {
