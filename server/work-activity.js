@@ -1,7 +1,7 @@
 import { eligibleWorkCell, RESERVED_LAUNCH_STATES } from './admission.js';
 import { OPEN_REVIEW_STATES } from './review-state.js';
 import { activeWorkerRestores } from './worker-restores.js';
-import { workingNow } from './tracking.js';
+import { workingNow, runningJob } from './tracking.js';
 
 export function sessionActivity(host, sessionId) {
   const session = sessionId ? host?.sessions?.get?.(sessionId) : null;
@@ -38,24 +38,26 @@ export function workActivity(rt, graph, slots) {
   const item = id => {
     const cell = eligibleWorkCell(rt, graph, id);
     if (!cell) return null;
-    if (!items.has(id)) items.set(id, { beadId: id, cellId: cell.id, occupiesCapacity: occupied.has(id), sources: [], participants: [], working: false, reconciliationNeeded: false, waitingFor: graph.beads[id].waitingFor || '' });
+    if (!items.has(id)) items.set(id, { beadId: id, cellId: cell.id, occupiesCapacity: occupied.has(id), sources: [], participants: [], working: false, job: false, reconciliationNeeded: false, waitingFor: graph.beads[id].waitingFor || '' });
     return items.get(id);
   };
   const add = (id, source, sid, actualWork) => {
     const row = item(id);
     if (!row) return;
     if (!row.sources.includes(source)) row.sources.push(source);
-    const state = sessionActivity(rt.host, sid);
+    const job = runningJob(rt.host, sid);
+    const state = job ? 'running a background job' : sessionActivity(rt.host, sid);
     if (!row.participants.some(p => p.sessionId === (sid || null) && p.source === source)) row.participants.push({ sessionId: sid || null, source, state });
     row.working ||= actualWork && workingNow(rt.host, sid);
+    row.job ||= actualWork && job;
     row.reconciliationNeeded ||= ['missing', 'unknown', 'archived', 'exited', 'error', 'errored'].includes(state);
   };
   for (const id of occupied) item(id);
   for (const id of slots.claimed) add(id, 'claim', graph.beads[id]?.ownerSessionId, true);
   for (const r of workReservations(rt, graph)) add(r.beadId, r.source, r.sessionId, ['review', 'helper'].includes(r.source));
   for (const row of items.values()) {
-    row.state = row.working ? 'working' : row.reconciliationNeeded ? 'reconciliation' : 'held';
-    row.reason = [row.working ? 'Working now' : 'Held, not working', row.waitingFor, row.reconciliationNeeded ? 'Queen reconciliation needed' : ''].filter(Boolean).join('; ');
+    row.state = row.working || row.job ? 'working' : row.reconciliationNeeded ? 'reconciliation' : 'held';
+    row.reason = [row.working ? 'Working now' : row.job ? 'Running a background job' : 'Held, not working', row.waitingFor, row.reconciliationNeeded ? 'Queen reconciliation needed' : ''].filter(Boolean).join('; ');
   }
   return [...items.values()];
 }

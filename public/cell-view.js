@@ -35,8 +35,8 @@ const BEAD_SIZE = 60;
 // map to the hexagon's real width at each line, with metadata kept to marks.
 const TITLE_PX = 9.5;
 // One primary mark per item, by priority: an attached agent waiting for
-// someone's input, then a recorded closure, then an agent busy on open work,
-// then review activity, untracked started work, waiting on prerequisites, then deferred. Anything
+// someone's input, then a recorded closure, then an agent busy on open work
+// (or calmly running a background job after its turn ended), then review activity, untracked started work, waiting on prerequisites, then deferred. Anything
 // else (open or started, idle or unassigned) is deliberately quiet. Agent
 // states come only from live AW sessions; captured sessions pass none, so a
 // snapshot never shows current activity or a request for input.
@@ -47,6 +47,7 @@ export function primaryKind(bead, waits, agentDots, humanWaits = 0, ownerDot = n
   if (['open', 'in_progress'].includes(bead.status) && bead.reviewState === 'stale') return 'review-stale';
   if (bead.untracked) return 'untracked';
   if (agentDots.includes('working')) return 'busy';
+  if (agentDots.includes('job')) return 'job';
   if (['open', 'in_progress'].includes(bead.status) && bead.reviewState === 'approved') return 'approved';
   if (waits.length) return 'waiting';
   if (bead.status === 'deferred') return 'deferred';
@@ -66,6 +67,7 @@ const MARK_WORDS = {
   done: 'Done',
   untracked: 'No active owner: started work has no live claimant or open blocker',
   busy: 'An agent is working on it',
+  job: 'Running a background job',
   approved: 'Review approved; delivery pending',
   'in-progress': 'In progress; agent idle',
   deferred: 'Deferred',
@@ -243,8 +245,8 @@ export function legend(snapshot = false) {
       class: 'hive-legend-item hive-legend-marks',
       title: snapshot
         ? 'One mark per item, from its recorded work status. Captured sessions describe the capture, not now, so this hive never shows an agent working or waiting for input; their states are in each tooltip.'
-        : 'A person icon marks agent input, a Hive decision or action request or a PR needing general help. A red pull-request badge marks a PR explicitly ready for your review or merge. Both marks appear when both kinds of wait exist. Unread messages stay in Topics and Inbox. Several waits get a count badge. Worker-handled failing checks stay quiet. The most urgent mark comes first. Waiting for input means an attached agent is asking someone something; the cross means the work itself waits on a prerequisite. Plain magnifier badges show review: green while the reviewer works, blue while pending. The prerequisite cross is grey; amber marks work with no active owner. A green outlined triangle means ready for automatic pickup. A chain-link glyph marks an external prerequisite. Review marks remain visible alongside them. A recorded wait uses an hourglass unless the primary mark is a waiting cross; then its reason is included in the cross tooltip. The outlined progress arc means in-progress work with an idle live owner. Items with no mark have no activity or recorded wait. Each tooltip names every agent and its state.',
-    }, [...(snapshot ? [] : [['person', 'waiting for you (count when several)'], ['pr', 'PR needs review or merge'], ['busy', 'agent working'], ['review-working', 'in review: reviewer working'], ['review-pending', 'in review: review pending'], ['review-stale', 'approval stale: PR head moved, re-review needed'], ['in-progress', 'in progress; agent idle']]), ['approved', MARK_WORDS.approved], ['pickup', 'ready for automatic pickup'], ['external', 'external: outside this hive (teammate PR, release, vendor)'], ['recorded-wait', 'recorded wait (cross carries reason when waiting)'], ['untracked', 'No active owner'], ['waiting', 'waiting on prerequisites'], ['waiting', 'Waiting on design (decision or investigation needed first)'], ['deferred', 'deferred'], ['done', 'done'], ['closed', 'closed otherwise']].map(([k, label]) => h('span', { class: 'hive-legend-st' },
+        : 'A person icon marks agent input, a Hive decision or action request or a PR needing general help. A red pull-request badge marks a PR explicitly ready for your review or merge. Both marks appear when both kinds of wait exist. Unread messages stay in Topics and Inbox. Several waits get a count badge. Worker-handled failing checks stay quiet. The most urgent mark comes first. Waiting for input means an attached agent is asking someone something; the cross means the work itself waits on a prerequisite. Plain magnifier badges show review: green while the reviewer works, blue while pending. The prerequisite cross is grey; amber marks work with no active owner. A green outlined triangle means ready for automatic pickup. A chain-link glyph marks an external prerequisite. Review marks remain visible alongside them. A recorded wait uses an hourglass unless the primary mark is a waiting cross; then its reason is included in the cross tooltip. The green robot also marks an agent whose turn has ended while a background job still runs; its tooltip says so. The outlined progress arc means in-progress work with an idle live owner. Items with no mark have no activity or recorded wait. Each tooltip names every agent and its state.',
+    }, [...(snapshot ? [] : [['person', 'waiting for you (count when several)'], ['pr', 'PR needs review or merge'], ['busy', 'agent working'], ['job', 'running a background job'], ['review-working', 'in review: reviewer working'], ['review-pending', 'in review: review pending'], ['review-stale', 'approval stale: PR head moved, re-review needed'], ['in-progress', 'in progress; agent idle']]), ['approved', MARK_WORDS.approved], ['pickup', 'ready for automatic pickup'], ['external', 'external: outside this hive (teammate PR, release, vendor)'], ['recorded-wait', 'recorded wait (cross carries reason when waiting)'], ['untracked', 'No active owner'], ['waiting', 'waiting on prerequisites'], ['waiting', 'Waiting on design (decision or investigation needed first)'], ['deferred', 'deferred'], ['done', 'done'], ['closed', 'closed otherwise']].map(([k, label]) => h('span', { class: 'hive-legend-st' },
       h('svg:svg', { viewBox: '-8 -8 16 16', width: '14', height: '14', 'aria-hidden': 'true' }, primaryMark(k, label)), label))),
     h('span', { class: 'hive-legend-item hive-legend-note' }, 'No mark: no activity or recorded wait'),
     swatch('is-done', 'Closed work'),
@@ -525,7 +527,7 @@ function queenPill(ctx, cell, openQueen) {
     title: `Queen: ${sessionLabel(graph, cell.queenSessionId)}, ${STATUS_TEXT[dot]}. Manage the queen.`,
   },
   h('span', { class: `hive-dot-inline hive-dot-${dot}`, 'aria-hidden': 'true' }),
-  `Queen${['working', 'idle'].includes(dot) ? '' : ` ${STATUS_TEXT[dot]}`}`, brief ? ` · ${brief}` : '');
+  `Queen${['working', 'job', 'idle'].includes(dot) ? '' : ` ${STATUS_TEXT[dot]}`}`, brief ? ` · ${brief}` : '');
 }
 
 function headProgress(counts) {

@@ -249,6 +249,7 @@ const LUCIDE = {
     ['path', { d: 'M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2' }],
   ],
 };
+LUCIDE.job = LUCIDE.busy;
 const PRIMARY_SHAPES = {
   external: [
     ['path', { d: 'M-1.4,-2.8 L0,-4.2 A3,3 0 0,1 4.2,0 L2.8,1.4', class: 'hive-pm-line' }],

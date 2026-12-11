@@ -13,6 +13,11 @@ export function workingNow(host, sessionId) {
   return Boolean(session && !session.archived && !session.dormant && !session.exitOutput && session.status === 'working');
 }
 
+export function runningJob(host, sessionId) {
+  const session = sessionId ? host?.sessions?.get?.(sessionId) : null;
+  return Boolean(session && !session.archived && !session.dormant && !session.exitOutput && session.status === 'idle' && session.hasBackgroundShell);
+}
+
 export function sleepingReason(session) {
   if (!session || session.archived || session.status === 'exited') return null;
   if (session.dormant === true) return 'dormant';

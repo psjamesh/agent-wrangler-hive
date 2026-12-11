@@ -2,7 +2,7 @@ import { queenNeedsAttention, queenNotResponding, queenStopped, queenSuspended }
 import { cellWaitingItems } from './waiting-model.js';
 import { closedKey } from './workstream-view.js';
 
-const names = graph => (graph?.sessions || []).map(s => [s.sessionId, s.name, s.label, s.lastLabel, s.status, s.archived, s.dormant, Boolean(s.exitOutput)]);
+const names = graph => (graph?.sessions || []).map(s => [s.sessionId, s.name, s.label, s.lastLabel, s.status, Boolean(s.hasBackgroundShell), s.archived, s.dormant, Boolean(s.exitOutput)]);
 const beadNames = hive => Object.values(hive.beads).map(b => [b.id, b.title, b.parentId, b.status, b.outcome, b.reviewState]);
 const cellNames = ctx => [Object.values(ctx.hive.cells || {}).map(c => [c.id, c.rootBeadId, c.taskId]), (ctx.graph?.tasks?.tasks || []).map(t => [t.id, t.name])];
 
@@ -29,7 +29,7 @@ export function mapInputs(ctx, cell) {
       b.occupiesCapacity, b.createdAt, b.pickup?.state, b.pickup?.armToken, b.pickup?.reason, b.outcome, b.assignee, b.untracked, b.waitingFor, b.reviewState, b.reviewStale?.text, b.reviewWorking, b.closeReason, b.closedReason, cell ? null : b.goal]),
     cell ? cellWaitingItems(ctx, cell) : null,
     hive.edges, cell ? null : hive.launches, hive.backend?.snapshotComplete, hive.backend?.snapshotError, hive.backend?.snapshotBeadIds,
-    (ctx.graph?.sessions || []).map(s => [s.sessionId, s.status, s.dormant, s.exitOutput ? true : false, s.archived, s.name, s.label, s.lastLabel]),
+    (ctx.graph?.sessions || []).map(s => [s.sessionId, s.status, Boolean(s.hasBackgroundShell), s.dormant, s.exitOutput ? true : false, s.archived, s.name, s.label, s.lastLabel]),
     ctx.graph?.tasks, cell ? ui.selectedBeadId() : ui.highlightedCell?.(), ui.placements(),
     cell ? ui.hideDoneForHive(cell.id) : null, cell ? [...ui.detachedRegions(cell.id)] : null,
     ui.showRetired?.(), ui.form('mapSearchReveal'), ui.form('wsMenu'), ui.form('key'), ctx.busy('hive-bead-move'),

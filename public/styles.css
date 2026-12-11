@@ -780,8 +780,10 @@ body.light .hive-root { --hive-unread-bg: #edf3fc; }
 .hive-pm-pr .hive-pr-glyph { fill: var(--hive-pm-person-ink); stroke: none; }
 .hive-pm-person .hive-pm-glyph { stroke: var(--hive-pm-person-ink); }
 .hive-pm-review-working .hive-pm-bg,
+.hive-pm-job .hive-pm-bg,
 .hive-pm-busy .hive-pm-bg { fill: var(--hive-pm-busy); stroke: var(--hive-pm-busy); }
 .hive-pm-review-working .hive-pm-glyph,
+.hive-pm-job .hive-pm-glyph,
 .hive-pm-busy .hive-pm-glyph { stroke: var(--hive-pm-busy-ink); }
 .hive-pm-waiting .hive-pm-line { stroke: var(--hive-pm-waiting); }
 .hive-pm-done .hive-pm-line { stroke: var(--hive-pm-done); }
@@ -819,7 +821,8 @@ body.light .hive-root { --hive-unread-bg: #edf3fc; }
   background: var(--border);
 }
 
-.hive-dot-inline.hive-dot-working { background: var(--green); }
+.hive-dot-inline.hive-dot-working,
+.hive-dot-inline.hive-dot-job { background: var(--green); }
 .hive-dot-inline.hive-dot-needs { background: var(--red); }
 .hive-dot-inline.hive-dot-idle { background: var(--fg-subtle, var(--border)); }
 

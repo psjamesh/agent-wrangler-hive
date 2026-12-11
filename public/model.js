@@ -61,11 +61,13 @@ export function statusDot(graph, sessionId) {
   if (s.status === 'working') return 'working';
   if (s.status === 'needs-you') return 'needs';
   if (s.exitOutput || s.status === 'exited') return 'exited';
+  if (s.status === 'idle' && s.hasBackgroundShell) return 'job';
   return 'idle';
 }
 
 export const STATUS_TEXT = {
   working: 'working',
+  job: 'running a background job',
   needs: 'waiting for input',
   idle: 'idle',
   exited: 'stopped',
@@ -75,21 +77,22 @@ export const STATUS_TEXT = {
 
 // What the robot marker says about the sessions attached to an item: its
 // owner and any bound sessions, each counted once. `busy` only when AW
-// reports one of them working right now; an archived session counts as
+// reports one of them working right now, `job` when one has ended its turn
+// with a background job still running; an archived session counts as
 // stopped whatever status it last had. The text names each session's state.
 export function agentSummary(graph, sessionIds, role = 'Agent') {
   const ids = [...new Set(sessionIds.filter(Boolean))];
   if (!ids.length) return null;
   const states = ids.map((sid) => ({ sid, dot: statusDot(graph, sid) }));
   const has = (d) => states.some((s) => s.dot === d);
-  const state = has('working') ? 'busy' : has('needs') ? 'needs' : has('idle') ? 'idle' : 'stopped';
+  const state = has('working') ? 'busy' : has('needs') ? 'needs' : has('job') ? 'job' : has('idle') ? 'idle' : 'stopped';
   let text;
   if (ids.length === 1) {
     text = `${role} ${sessionLabel(graph, ids[0])}: ${STATUS_TEXT[states[0].dot]}`;
   } else {
     const counts = {};
     for (const s of states) counts[s.dot] = (counts[s.dot] || 0) + 1;
-    const parts = ['working', 'needs', 'idle', 'exited', 'archived', 'gone'].filter((d) => counts[d]).map((d) => `${counts[d]} ${STATUS_TEXT[d]}`);
+    const parts = ['working', 'job', 'needs', 'idle', 'exited', 'archived', 'gone'].filter((d) => counts[d]).map((d) => `${counts[d]} ${STATUS_TEXT[d]}`);
     text = `${ids.length} agents attached (${parts.join(', ')}): ${states.map((s) => `${sessionLabel(graph, s.sid)} ${STATUS_TEXT[s.dot]}`).join('; ')}`;
   }
   return { state, count: ids.length, text, dots: states.map((s) => s.dot) };
