@@ -10,6 +10,10 @@ export const ADMISSION_LOCK = 'hive:admission';
 export const RESERVED_LAUNCH_STATES = new Set(['reserved', 'binding', 'claimed', 'uncertain']);
 export const RETIRED_LAUNCH_STATES = new Set(['archived', 'cancelled', 'abandoned', 'refused', 'review-ended']);
 
+export function clusterWorkRefusal(beadId) {
+  return `${beadId} is a cluster. Clusters are folders: nothing is claimed, launched, reviewed or bound on them. Use a work cell inside it.`;
+}
+
 export function workLimit(rt) {
   const value = rt.host?.settings?.get?.(WORK_LIMIT_SETTING) ?? rt.settings?.get?.(WORK_LIMIT_SETTING);
   return Number.isSafeInteger(value) && value >= 0 ? value : DEFAULT_WORK_LIMIT;
@@ -108,6 +112,7 @@ export function checkAdmission(rt, graph, beadId, { sessionId, launchId = null, 
   const bead = graph.beads[beadId];
   if (!bead || bead.status === 'closed') throw new HiveError(`Bead ${beadId} is missing or closed.`, 'conflict');
   if (bead.kind === 'external') throw new HiveError(`External prerequisite ${beadId} is never claimable work. Close it when the outside prerequisite is met.`, 'refused');
+  if (GROUP_KINDS.has(bead.kind)) throw new HiveError(clusterWorkRefusal(beadId), 'refused');
   for (const launch of Object.values(rt.metadata.read().workerLaunches || {})) {
     if (launch.beadId === beadId && RESERVED_LAUNCH_STATES.has(launch.state) && launch.id !== launchId) throw new HiveError(`Bead ${beadId} is reserved by launch ${launch.id}. Reconcile that launch first.`, 'conflict');
   }

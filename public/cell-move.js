@@ -52,9 +52,11 @@ export function pieces(points) {
   return n;
 }
 
-// The workstream a bead sits directly in: its parent, unless that is the
-// hive goal, where it sits outside any workstream (null).
+// The workstream a bead sits in: the cluster region the layout gave it, or
+// its parent, unless that is the hive goal, where it sits outside any
+// workstream (null).
 function containerOf(layout, kids, id) {
+  if (layout.parentHead && Object.hasOwn(layout.parentHead, id) && !layout.groupHeads?.includes(id)) return layout.parentHead[id] ?? null;
   for (const [parent, list] of kids) {
     if (list.some((c) => c.id === id)) return parent === layout.rootId ? null : parent;
   }

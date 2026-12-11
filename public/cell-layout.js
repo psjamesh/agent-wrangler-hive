@@ -7,6 +7,8 @@ import { nearestFree, inRange } from './hex-search.js';
 
 export { WORKSTREAM_COLOURS, workstreamColour, workstreamClasses } from './workstream-colours.js';
 
+export const CLUSTER_KINDS = new Set(['goal', 'workstream']);
+
 const byCreated = (a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')) || a.id.localeCompare(b.id);
 
 const layouts = new Map();
@@ -44,8 +46,7 @@ export function layoutCell({ kids, rootId, saved = {}, aspect, yieldIds = new Se
     const children = (kids.get(parentId) || []).filter((c) => !seen.has(c.id)).sort(byCreated);
     for (const c of children) seen.add(c.id);
     for (const c of children) {
-      const isHead = c.kind === 'workstream' || (kids.get(c.id) || []).some((k) => !seen.has(k.id));
-      if (isHead) {
+      if (CLUSTER_KINDS.has(c.kind)) {
         groupHeads.push(c.id);
         parents[c.id] = regionId;
         group[c.id] = c.id;
@@ -57,6 +58,7 @@ export function layoutCell({ kids, rootId, saved = {}, aspect, yieldIds = new Se
         group[c.id] = regionId;
         if (regionId) byHead.get(regionId).push(c.id);
         else loose.push(c.id);
+        visit(c.id, regionId);
       }
     }
   };

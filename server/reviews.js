@@ -1,11 +1,11 @@
 import { readReviewerFront } from './reviewer-front.js';
 import { readAgentCatalog } from './agent-catalog.js';
 import { newId } from './metadata-store.js';
-import { actorFor, normalizeIssue, descendantIds } from './bead-model.js';
+import { actorFor, normalizeIssue, descendantIds, GROUP_KINDS } from './bead-model.js';
 import { isHelper, COORDINATING_ROLES, requireBeadAccess, requireCoordinator, resolveCaller, waitForHierarchy } from './access.js';
 import { assertAllowedReviewer, chooseReviewer } from './review-policy.js';
 import { HiveError, waitForWritable, text, withLock, withLocks, journaled, isRunning } from './ops.js';
-import { ADMISSION_LOCK, checkAdmission, exportedGraph, RESERVED_LAUNCH_STATES } from './admission.js';
+import { ADMISSION_LOCK, checkAdmission, clusterWorkRefusal, exportedGraph, RESERVED_LAUNCH_STATES } from './admission.js';
 import { OPEN_REVIEW_STATES, openReview, pinnedPr } from './review-state.js';
 import { coordinator, spawnWorker } from './workers.js';
 import { safeDeliver } from './sessions.js';
@@ -138,6 +138,7 @@ export async function requestReview(rt, host, actor, input) {
       const { bead, cell } = requireBeadAccess(rt, actor, input.bead_id);
       cellOf = cell;
       if (cell.id !== actor.cell.id || bead.status === 'closed' || bead.id === cell.rootBeadId) throw new HiveError('Request a review for open work in this hive.');
+      if (GROUP_KINDS.has(bead.kind)) throw new HiveError(clusterWorkRefusal(bead.id), 'refused');
       if (reviewerSessionId) {
         const launchOptions = ['agent', 'model', 'effort', 'override_reason', 'codex_approval'].filter(k => input[k] !== undefined);
         if (launchOptions.length) throw new HiveError(`Cannot use ${launchOptions.join(', ')} with reviewer_session_id; a retained reviewer keeps its existing configuration.`, 'refused');

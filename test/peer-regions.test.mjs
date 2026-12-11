@@ -351,8 +351,8 @@ for (const detached of [false, true]) test(`hive hide/show preserves done origin
 test('global reveal cannot enclose an attached open region inside a family ring', async () => {
   const { planHide, planHiveReveal } = await import('../public/cell-move.js');
   const graph = Object.fromEntries([
-    ['root', null, 'goal', 'open'], ['n0', 'root', 'work', 'open'], ['n1', 'n0', 'work', 'closed'],
-    ['n2', 'n0', 'work', 'open'], ['n4', 'n2', 'workstream', 'open'], ['n5', 'n1', 'work', 'closed'],
+    ['root', null, 'goal', 'open'], ['n0', 'root', 'workstream', 'open'], ['n1', 'n0', 'workstream', 'closed'],
+    ['n2', 'n0', 'workstream', 'open'], ['n4', 'n2', 'workstream', 'open'], ['n5', 'n1', 'work', 'closed'],
     ['n10', 'n0', 'workstream', 'open'], ['n11', 'n4', 'workstream', 'closed'], ['block', 'root', 'work', 'open'],
   ].map(([id, parentId, kind, status]) => [id, { id, parentId, kind, status }]));
   const positions = { n0: p(0), n1: p(0, -1), n2: p(-1, 1), n4: p(-2, 1), n5: p(1, -1), n10: p(-1), n11: p(-2), block: p(20, 20) };

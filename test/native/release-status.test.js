@@ -334,8 +334,8 @@ test('R1 compound creation fences existing link endpoints and parents before nat
     { beads: [{ ref: 'new', title: 'Dependent endpoint' }], links: [{ dependent: f.id, prerequisite: 'new' }] },
     { beads: [{ ref: 'new', title: 'Prerequisite endpoint' }], links: [{ dependent: 'new', prerequisite: f.id }] },
     { beads: [{ ref: 'new', title: 'Existing endpoints' }], links: [{ dependent: f.id, prerequisite: f.actor.cell.rootBeadId }] },
-    { beads: [{ ref: 'new', title: 'Existing parent', parent: f.id }] },
   ]) await assert.rejects(createBeads(f.rt, f.actor, input), { code: 'busy' });
+  await assert.rejects(createBeads(f.rt, f.actor, { beads: [{ ref: 'new', title: 'Existing parent', parent: f.id }] }), { code: 'refused' });
   assert.equal(f.control.calls.length, calls);
   assert.deepEqual(await f.rt.beads.loadSnapshot(), before);
   assert.equal(Object.values(f.rt.metadata.read().operations).length, 1);
@@ -349,7 +349,7 @@ test('R1 reparenting fences both the old and new existing parent', async (t) => 
   ] }, who, 'op_children');
   await f.rt.snapshots.refresh();
   pendingRelease(f);
-  await assert.rejects(updateBead(f.rt, f.actor, { bead_id: ids.outside, parent_id: f.id }), { code: 'busy' });
+  await assert.rejects(updateBead(f.rt, f.actor, { bead_id: ids.outside, parent_id: f.id }), { code: 'refused' });
   await assert.rejects(updateBead(f.rt, f.actor, { bead_id: ids.inside, parent_id: f.cluster }), { code: 'busy' });
   assert.equal((await f.rt.beads.loadSnapshot()).beads[ids.inside].parentId, f.id);
   await f.rt.beads.update(ids.outside, { parentId: f.id }, who);
