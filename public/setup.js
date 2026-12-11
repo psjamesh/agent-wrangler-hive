@@ -59,13 +59,13 @@ export function renderSetup(ctx) {
       : null,
     b.state === 'missing-binary'
       ? h('div', { class: 'hive-help' },
-        h('p', {}, 'Install Beads, then press Recheck. With Homebrew: '), h('code', {}, 'brew install beads'),
+        h('p', {}, 'Install Beads; Hive notices within a minute, or press Recheck. With Homebrew: '), h('code', {}, 'brew install beads'),
         h('p', {}, 'Other platforms: follow the Beads installation guide. If bd is installed somewhere the server cannot see, set its absolute path in Hive → Settings.'))
       : null,
     b.state === 'migration-required' && b.migration
       ? h('div', { class: 'hive-help' },
         h('p', {}, `bd ${b.version} will not read or write a store at schema v${b.migration.from} until it is upgraded to v${b.migration.to}. The upgrade is one-way: older bd releases cannot open the store afterwards.`),
-        h('p', {}, 'Back up and upgrade copies the store to a dated backup folder beside it, then runs bd\'s own upgrade. To go back later, put the backup in place and reinstall the older bd. To keep the store as it is, install a bd release that matches it and press Recheck.'),
+        h('p', {}, 'Back up and upgrade copies the store to a dated backup folder beside it, then runs bd\'s own upgrade. To go back later, put the backup in place and reinstall the older bd. To keep the store as it is, install a bd release that matches it; Hive notices within a minute.'),
         h('p', {}, 'The same upgrade by hand:'), h('code', {}, b.migration.command))
       : null,
     h('div', { class: 'hive-actions' }, actions),

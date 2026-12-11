@@ -24,6 +24,8 @@ import { createExternalWatch } from './external-watch.js';
 
 export const BD_PATH_SETTING = 'bdPath';
 const KEEP_AWAKE_TICK_MS = 30000;
+export const BD_WATCH_MS = 15000;
+export const BD_RETRY_MS = 60000;
 const STARTING_LAUNCH_STATES = new Set(['reserved', 'binding']);
 const LAUNCH_WINDOW_MS = 10 * 60 * 1000;
 
@@ -165,6 +167,8 @@ export class HiveRuntime {
     this.keepAwakeTimer = setInterval(() => this.evaluateKeepAwake(), KEEP_AWAKE_TICK_MS);
     this.keepAwakeTimer.unref?.();
     this.evaluateKeepAwake();
+    this.bdWatchTimer = setInterval(() => { this.watchBd().catch((err) => this.log(`hive: bd recheck failed: ${err.message}`)); }, BD_WATCH_MS);
+    this.bdWatchTimer.unref?.();
     this.recheck()
       .then(() => (this.metadata.lifetime.isCurrent(host) ? recover(this, host) : null))
       .then((recovered) => {
@@ -207,6 +211,8 @@ export class HiveRuntime {
     this.watchdog?.stop();
     clearInterval(this.keepAwakeTimer);
     this.keepAwakeTimer = null;
+    clearInterval(this.bdWatchTimer);
+    this.bdWatchTimer = null;
     this.keepAwake.dispose();
     this.host = null;
   }
@@ -248,6 +254,28 @@ export class HiveRuntime {
     await this.beads.probe();
     this.metadata.lifetime.assertCurrent();
     return this.snapshots.refresh();
+  }
+
+  // Notices bd being installed, removed, upgraded or reconfigured without a
+  // Recheck. While ready and unchanged it only stats files; while not ready it
+  // also probes again every BD_RETRY_MS, which catches a store fixed by hand.
+  async watchBd(now = Date.now()) {
+    if (!this.host || !this.metadata.lifetime.isCurrent() || this.beads.setupBusy || this.watchingBd) return false;
+    const status = this.beads.status;
+    const due = this.beads.binaryChanged() || (status.state !== 'ready' && now - (status.checkedAt || 0) >= BD_RETRY_MS);
+    if (!due) return false;
+    this.watchingBd = true;
+    try {
+      const next = await this.beads.probe();
+      if (!this.metadata.lifetime.isCurrent()) return true;
+      if (next.state === 'ready') {
+        await this.snapshots.refresh();
+        this.pickup?.schedule();
+      }
+      return true;
+    } finally {
+      this.watchingBd = false;
+    }
   }
 
   async initializeStore() {

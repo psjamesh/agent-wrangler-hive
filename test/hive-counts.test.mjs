@@ -522,3 +522,39 @@ test('overview splits working and held counters with exact tooltips and the cell
     }
   }
 });
+
+test('a store needing the human opens a dismissable modal over Hive that returns on the next visit, and counts on the badge', t => {
+  const f = fixture(t);
+  f.draw();
+  const host = new Element('div');
+  host.setAttribute('class', 'ext-view');
+  document.body.append(host);
+  const root = new Element('div');
+  host.append(root);
+  f.graph.hive = f.hive;
+  f.view.mount(root);
+  try {
+    f.view.update(root, null, f.graph);
+    assert.equal(root.querySelector('.hive-store-modal'), null);
+    assert.equal(f.view.badge(f.graph), 0);
+    f.graph.hive = { ...f.hive, backend: { ...f.hive.backend, state: 'migration-required', version: '1.4.0', since: Date.now(), checkedAt: Date.now(), migration: { from: 66, to: 74, command: 'bd migrate schema' } } };
+    f.view.update(root, null, f.graph);
+    const modal = root.querySelector('.hive-store-modal');
+    assert.ok(modal, 'the modal opens over the Hive view');
+    assert.match(modal.textContent, /Back up and upgrade store/);
+    assert.equal(f.view.badge(f.graph), 1);
+    modal.querySelector('[data-focus-key="store-modal-later"]').fire('click');
+    assert.equal(root.querySelector('.hive-store-modal'), null, 'Not now dismisses it');
+    f.view.update(root, null, { ...f.graph, hive: { ...f.graph.hive, backend: { ...f.graph.hive.backend, checkedAt: Date.now() + 60000 } } });
+    assert.equal(root.querySelector('.hive-store-modal'), null, 'a recheck of the same state does not reopen it');
+    host.classList.add('hidden');
+    f.view.update(root, null, f.graph);
+    host.classList.remove('hidden');
+    f.view.update(root, null, f.graph);
+    assert.ok(root.querySelector('.hive-store-modal'), 'the next visit shows it again');
+    f.graph.hive = { ...f.graph.hive, backend: { ...f.graph.hive.backend, state: 'ready', since: Date.now() } };
+    f.view.update(root, null, f.graph);
+    assert.equal(root.querySelector('.hive-store-modal'), null, 'it closes once the store is ready');
+    assert.equal(f.view.badge(f.graph), 0);
+  } finally { f.view.unmount(root); host.remove(); }
+});
