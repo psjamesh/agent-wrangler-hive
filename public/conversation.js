@@ -11,7 +11,7 @@ import { imageDraft, imageComposer, messageImages } from './attachments.js';
 import { composerResizeHandle } from './composer-resize.js';
 import { conversationInputs } from './view-inputs.js';
 import { h, syncChildren, markdown, relativeTime, sessionReference, linkBeads } from './dom.js';
-import { hiveLink } from './deep-links.js';
+import { hiveLink, openHiveLink } from './deep-links.js';
 import { reactionGlyph } from './reaction-glyphs.js';
 
 const WINDOW = 40;
@@ -144,10 +144,14 @@ export function ackControls(m, cell, ui, ctx) {
     s?.kind === 'reply' ? h('span', { class: 'hive-badge' }, 'Answered by your reply') : null);
 }
 
-function messageItem({ m, cell, hive, beads, graph, api, ui, ctx, target, replyKey }) {
+function messageItem({ m, cell, hive, beads, graph, api, ui, ctx, target, replyKey, inline = null, jump = null }) {
   const links = beadLinkOptions({ hive: hive || ctx.hive || graph?.hive, graph, cell, ui, ctx });
   const controls = [
-    cell.enabled && !cell.snapshot ? h('button', { type: 'button', class: 'hive-link-btn', onclick: () => ui.setReplyFor(replyKey, m.id) }, 'Reply') : null,
+    cell.enabled && !cell.snapshot ? h('button', {
+      type: 'button', class: 'hive-link-btn', 'data-focus-key': `reply:${cell.id}:${m.id}`,
+      ...(inline ? { 'aria-expanded': String(inline.open) } : {}),
+      onclick: () => inline ? inline.toggle() : ui.setReplyFor(replyKey, m.id),
+    }, 'Reply') : null,
     m.author === 'session' ? ackControls(m, cell, ui, ctx) : null,
     m.author === 'human' && !cell.snapshot && answerState(m, cell) === 'waiting' ? withdrawButton(m, cell, ctx, 'hive-withdraw', 'Withdraw') : null,
     m.author === 'human' && !cell.snapshot && answerState(m, cell) === 'withdrawn' ? withdrawButton(m, cell, ctx, 'hive-withdraw-undo', 'Undo') : null,
@@ -177,7 +181,11 @@ function messageItem({ m, cell, hive, beads, graph, api, ui, ctx, target, replyK
       h('strong', {}, authorName(graph, cell, m)),
       h('span', { class: 'hive-muted' }, relativeTime(m.at)),
       m.beadId ? h('button', { type: 'button', class: 'hive-chip', onclick: () => ui.selectBead(m.beadId) }, beads[m.beadId]?.title || m.beadId) : null),
-    target && !reaction ? h('div', { class: 'hive-quote' }, `↪ ${target.text.slice(0, 160)}`) : null,
+    m.replyTo && !reaction && jump ? h('button', {
+      type: 'button', class: 'hive-quote hive-quote-jump', 'data-focus-key': `quote:${cell.id}:${m.id}`,
+      title: 'Show the message this replies to', onclick: e => { e.stopPropagation?.(); jump(m.replyTo); },
+    }, `↪ ${target ? target.text.slice(0, 160) : 'An earlier message'}`)
+      : target && !reaction ? h('div', { class: 'hive-quote' }, `↪ ${target.text.slice(0, 160)}`) : null,
     m.requestId ? requestCard(cell.requests?.[m.requestId], { cell, graph, api, ui, ctx, links }) : reaction ? h('a', { class: 'hive-reaction-reply', href: hiveLink(cell.id, m.threadId, m.replyTo), 'aria-label': `${reactionLabel} — view source message`, title: target?.text || 'View source message' }, reactionGlyph(reaction), reactionLabel) : markdown(api, m.text, {
       sessions: graph?.sessions || [],
       ...links,
@@ -191,8 +199,86 @@ function messageItem({ m, cell, hive, beads, graph, api, ui, ctx, target, replyK
       if (!control.dataset.focusKey) control.dataset.focusKey = `message:${cell.id}:${m.id}:${tag}:${index}`;
     });
   }
-  item.hiveRevision = JSON.stringify([m, ui.ackOf(cell.id, m), cell.requests?.[m.requestId]]);
+  item.hiveRevision = JSON.stringify([m, ui.ackOf(cell.id, m), cell.requests?.[m.requestId], inline?.open ?? null]);
   return item;
+}
+
+// One reply composer opens under the message it answers, so replying keeps
+// the reader's place. It sends through the topic's send path with that
+// message as the reply target, and its text is kept as its own draft.
+const inlineReplies = new WeakMap();
+
+export const inlineReplyKey = key => `${key}:inline`;
+
+function inlineReply({ cell, t, key, target, ui, ctx, warning }) {
+  const draftKey = inlineReplyKey(key);
+  let saved = inlineReplies.get(ui);
+  if (!saved || saved.key !== draftKey) {
+    saved = { key: draftKey, textarea: h('textarea'), li: h('li', { class: 'hive-inline-reply' }) };
+    inlineReplies.set(ui, saved);
+  }
+  const { textarea, li } = saved;
+  const replyFocus = `reply:${cell.id}:${target.id}`;
+  for (const [name, value] of Object.entries({
+    class: 'hive-composer-input hive-inline-reply-input', rows: '3', placeholder: 'Reply to this message…',
+    'aria-label': `Reply to: ${target.text.slice(0, 80)}`, 'data-focus-key': `inline-reply:${key}`, 'data-focus-fallback': replyFocus,
+  })) textarea.setAttribute(name, value);
+  const value = ui.draftFor(draftKey);
+  if (textarea.value !== value) textarea.value = value;
+  const hint = h('p', { class: 'hive-topic-decision-hint hive-warning' }, warning);
+  const updateHint = () => { hint.hidden = !warning || !textarea.value.trim(); };
+  textarea.oninput = () => { ui.setDraftFor(draftKey, textarea.value); updateHint(); };
+  updateHint();
+  const close = () => {
+    ui.setReplyFor(draftKey, null);
+    globalThis.requestAnimationFrame?.(() => document.querySelector(`[data-focus-key="${CSS.escape(replyFocus)}"]`)?.focus({ preventScroll: true }));
+  };
+  const submit = () => {
+    const raw = textarea.value;
+    if (!raw.trim() || guard.over() || ctx.busy('hive-send')) return;
+    ui.holdMessages?.(key);
+    sendTopicMessage({
+      cell, t, ui, ctx, draftKey, raw, target, readThrough: null,
+      onSent: () => {},
+      sentNotice: frame => ({ text: 'Reply sent.', opts: { severity: 'success', actions: frame.messageId ? [{ label: 'Show reply', onClick: () => openHiveLink(globalThis.window, hiveLink(cell.id, t.id, frame.messageId)) }] : undefined } }),
+    });
+  };
+  textarea.onkeydown = e => {
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); e.stopPropagation?.(); submit(); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation?.(); close(); }
+  };
+  const busy = ctx.busy('hive-send');
+  const row = h('div', { class: 'hive-composer-row hive-inline-reply-row' },
+    h('span'),
+    h('div', { class: 'hive-composer-send' },
+      h('button', { type: 'button', class: 'hive-link-btn', 'data-focus-key': `inline-reply-cancel:${key}`, onclick: close }, 'Cancel'),
+      h('button', { type: 'button', class: 'hive-btn hive-btn-primary', 'data-focus-key': `inline-reply-send:${key}`, 'data-focus-fallback': replyFocus, disabled: busy, onclick: submit }, busy ? 'Sending…' : 'Send reply')));
+  const guard = lengthGuard(ui, ctx, textarea, row, null);
+  li.dataset.replyTo = target.id;
+  li.onkeydown = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation?.(); close(); } };
+  li.onclick = e => e.stopPropagation?.();
+  return syncChildren(li, [textarea, warning ? hint : null, guard.note, row]);
+}
+
+// The topic's one way of sending: the message composer and an inline reply
+// both post through it.
+function sendTopicMessage({ cell, t, ui, ctx, draftKey, raw, target, images = null, readThrough, onSent, sentNotice = null }) {
+  ui.setDraftFor(draftKey, raw);
+  const rev = ui.draftRev(draftKey);
+  const sentImages = images ? images.snapshot() : [];
+  const ackRev = target ? ui.ackOf(cell.id, target)?.rev ?? null : null;
+  ctx.send({ type: 'hive-send', ...(images ? { images: images.frames() } : {}), cellId: cell.id, threadId: t.id, text: raw.trim(), replyTo: target ? target.id : null, ackRev, readThrough: readThrough?.id || null }, {
+    onReply: (frame) => {
+      if (!frame.ok) { ctx.notice(frame.error || 'Could not send.', { severity: 'error' }); return; }
+      onSent(frame);
+      ui.clearDraftIf(draftKey, rev);
+      images?.clear(sentImages);
+      const done = sentNotice?.(frame);
+      if (frame.delivery?.state === 'failed') ctx.notice(`Saved, but not delivered: ${frame.delivery.error || 'delivery failed'}.`, { severity: 'error', ...(done?.opts?.actions ? { actions: done.opts.actions } : {}) });
+      else if (frame.ackSettled === false) ctx.notice('Sent. The message you replied to changed since you saw it, so it was not marked answered.', done?.opts?.actions ? { actions: done.opts.actions } : undefined);
+      else if (done) ctx.notice(done.text, done.opts);
+    },
+  });
 }
 
 // The beads a selection covers: none means the whole hive; an item covers
@@ -397,7 +483,7 @@ const conversationViews = new WeakMap();
 const composers = new WeakMap();
 const messageLists = new WeakMap();
 
-export function disposeConversation(ui) { conversationViews.delete(ui); composers.delete(ui); messageLists.delete(ui); }
+export function disposeConversation(ui) { conversationViews.delete(ui); composers.delete(ui); messageLists.delete(ui); inlineReplies.delete(ui); }
 
 export function keepMessageList(ui, key, next, ctx) {
   const saved = messageLists.get(ui);
@@ -850,7 +936,41 @@ function threadView({ cell, hive, beads, graph, api, ui, ctx, t, window, epoch }
   const byId = new Map(msgs.map((m) => [m.id, m]));
   const renaming = ui.form('renameTopic');
   const isRenaming = cell.enabled && renaming?.cellId === cell.id && renaming.threadId === t.id;
-  const focusLater = target => globalThis.requestAnimationFrame?.(() => document.querySelector(`[data-focus-key="${CSS.escape(target)}"]`)?.focus({ preventScroll: true }));
+  const focusLater = (target, reveal = false) => globalThis.requestAnimationFrame?.(() => {
+    const el = document.querySelector(`[data-focus-key="${CSS.escape(target)}"]`);
+    el?.focus({ preventScroll: true });
+    if (reveal) el?.closest?.('li')?.scrollIntoView?.({ block: 'nearest' });
+  });
+  const inlineOpen = ui.replyFor(inlineReplyKey(key));
+  // A reply's quote leads to the message it answers: in place when it is
+  // loaded, otherwise from the server, saying so when it is gone.
+  const jumpTo = (messageId) => {
+    if (byId.has(messageId)) {
+      if (!visibleIds.has(messageId)) ui.setSearchQuery('');
+      ui.jumpToMessage(cell.id, t.id, messageId);
+      return;
+    }
+    ui.holdMessages?.(key);
+    ctx.send({ type: 'hive-deep-link', cellId: cell.id, threadId: t.id, messageId }, {
+      quiet: true,
+      onReply: frame => {
+        if (ui.openThread(cell.id) !== t.id) return;
+        if (!frame.ok || frame.messageId !== messageId || frame.thread?.id !== t.id) {
+          ctx.notice('The message this replies to is no longer available. It may have been removed.', { severity: 'info' });
+          return;
+        }
+        const original = frame.messages?.find(m => m.id === messageId);
+        const now = ui.searchQuery?.() || '';
+        if (original && searchTerms(now).length && !topicMatches({ title: t.title, texts: [original.text], beadIds: [...beadIds, ...messageBeads(original)] }, now)) ui.setSearchQuery('');
+        ui.openDeepLink(frame, hive.metaEpoch);
+      },
+    });
+  };
+  const decisions = Object.values(cell.requests || {})
+    .filter(r => r.threadId === t.id && r.state === 'open' && needsHuman(r))
+    .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+  const decision = decisions[0];
+  const warning = decision ? `This topic has an open decision: "${requestDisplay(decision).title}"${decision.questions?.length ? ` (${questionCount(decision)})` : ''}${decisions.length > 1 ? ` (+${decisions.length - 1} more)` : ''}. Text here is sent as a message, not an answer.` : '';
   const startRenaming = () => { ui.setForm('renameTopic', { cellId: cell.id, threadId: t.id, value: t.title }); focusLater(`rename:${key}`); };
   let titleEl;
   if (isRenaming) {
@@ -945,7 +1065,16 @@ function threadView({ cell, hive, beads, graph, api, ui, ctx, t, window, epoch }
     }
     if (!visibleIds.has(m.id)) continue;
     const target = m.replyTo ? byId.get(m.replyTo) : null;
-    list.append(messageItem({ m, cell, hive, beads, graph, api, ui, ctx, target, replyKey: key }));
+    const open = inlineOpen === m.id;
+    const inline = cell.enabled && !cell.snapshot ? {
+      open,
+      toggle: () => {
+        ui.setReplyFor(inlineReplyKey(key), open ? null : m.id);
+        if (!open) focusLater(`inline-reply:${key}`, true);
+      },
+    } : null;
+    list.append(messageItem({ m, cell, hive, beads, graph, api, ui, ctx, target, replyKey: key, inline, jump: jumpTo }));
+    if (open && inline) list.append(inlineReply({ cell, t, key, target: m, ui, ctx, warning }));
   }
   if (!loading && searching && !visible.length) list.append(h('li', { class: 'hive-muted' }, `No messages match “${ui.searchQuery().trim()}”.`));
   if (loading) list.append(h('li', { class: 'hive-muted' }, 'Loading…'));
@@ -987,37 +1116,19 @@ function threadView({ cell, hive, beads, graph, api, ui, ctx, t, window, epoch }
   const replyTarget = replyId ? byId.get(replyId) : null;
   const submit = () => {
     const raw = textarea.value;
-    const value = raw.trim();
-    if (!value || guard.over() || images.busy() || ctx.busy('hive-send')) return;
-    const replyTo = replyTarget ? replyTarget.id : null;
-    ui.setDraftFor(key, raw);
-    const rev = ui.draftRev(key);
-    const sentImages = images.snapshot();
-    const ackRev = replyTarget ? ui.ackOf(cell.id, replyTarget)?.rev ?? null : null;
+    if (!raw.trim() || guard.over() || images.busy() || ctx.busy('hive-send')) return;
     const shown = searching ? null : msgs.at(-1);
-    ctx.send({ type: 'hive-send', images: images.frames(), cellId: cell.id, threadId: t.id, text: value, replyTo, ackRev, readThrough: shown?.id || null }, {
-      onReply: (frame) => {
-        if (frame.ok) {
-          if (shown) ui.markRead(cell.id, t.id, shown.at);
-          ui.followMessages(key);
-          ui.clearDraftIf(key, rev);
-          images.clear(sentImages);
-          if (frame.delivery?.state === 'failed') ctx.notice(`Saved, but not delivered: ${frame.delivery.error || 'delivery failed'}.`, { severity: 'error' });
-          else if (frame.ackSettled === false) ctx.notice('Sent. The message you replied to changed since you saw it, so it was not marked answered.');
-        } else {
-          ctx.notice(frame.error || 'Could not send.', { severity: 'error' });
-        }
+    sendTopicMessage({
+      cell, t, ui, ctx, draftKey: key, raw, target: replyTarget, images, readThrough: shown,
+      onSent: () => {
+        if (shown) ui.markRead(cell.id, t.id, shown.at);
+        ui.followMessages(key);
       },
     });
   };
-  const decisions = Object.values(cell.requests || {})
-    .filter(r => r.threadId === t.id && r.state === 'open' && needsHuman(r))
-    .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
-  const decision = decisions[0];
   const saved = composers.get(ui);
   const status = saved.decisionStatus ||= h('span', { class: 'hive-topic-decision-status hive-sr-only', role: 'status', 'aria-live': 'polite' });
   const hint = h('div', { class: 'hive-topic-decision-hint hive-warning' });
-  const warning = decision ? `This topic has an open decision: "${requestDisplay(decision).title}"${decision.questions?.length ? ` (${questionCount(decision)})` : ''}${decisions.length > 1 ? ` (+${decisions.length - 1} more)` : ''}. Text here is sent as a message, not an answer.` : '';
   const updateHint = () => {
     hint.hidden = !decision || !textarea.value.trim();
     const text = hint.hidden ? '' : warning;

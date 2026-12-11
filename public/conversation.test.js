@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { capturePanelState, restorePanelState } from './panel-state.js';
 import client, { createUi, captureScroll, restoreScroll, captureFocus, restoreFocus, resolveLink } from './client.js';
-import { parseHiveLink } from './deep-links.js';
+import { parseHiveLink, hiveLink } from './deep-links.js';
 import { requestCard, requestList } from './requests.js';
 import { cellPanels } from './cell-view.js';
 import { renderConversation, earliestWaiting, startTarget } from './conversation.js';
@@ -2850,4 +2850,289 @@ test('topic reply hint follows text and open human decisions, ordered by creatio
   out = f.draw(); hint = out.composer.querySelector('.hive-topic-decision-hint');
   assert.equal(hint.hidden, true);
   assert.equal(live.textContent, '');
+});
+
+function inlineFixture(t) {
+  const f = fixture(t);
+  const thread = { id: thr, title: 'Topic', beadId: null, beads: [], count: 3, retained: 3, lastAt: 30, windowFrom: 'q1' };
+  f.cell.threads = [thread];
+  f.cell.messages = [queen('q1', 10, READ), queen('q2', 20, null), queen('q3', 30, READ)];
+  f.ui.setAllTopics(f.cell.id, true);
+  f.ui.openThreadFor(f.cell.id, thr, thread);
+  const notices = [];
+  f.ctx.notice = (text, opts) => notices.push({ text, opts });
+  const calls = { follow: 0, hold: [] };
+  const follow = f.ui.followMessages.bind(f.ui);
+  f.ui.followMessages = (...args) => { calls.follow++; return follow(...args); };
+  const hold = f.ui.holdMessages.bind(f.ui);
+  f.ui.holdMessages = (key) => { calls.hold.push(key); return hold(key); };
+  const key = `${f.cell.id}:${thr}`;
+  const rows = out => out.list.children.filter(el => el instanceof Element);
+  const replyButton = (out, id) => rows(out).find(el => el.dataset.id === id).querySelectorAll('button').find(b => b.textContent === 'Reply');
+  const inline = out => rows(out).filter(el => (el.attributes.class || '').split(' ').includes('hive-inline-reply'));
+  const buttons = (el, label) => el.querySelectorAll('button').find(b => b.textContent === label);
+  return { f, key, notices, calls, rows, replyButton, inline, buttons };
+}
+
+test('Reply opens one composer directly under that message and leaves the bottom composer alone', (t) => {
+  const { f, rows, replyButton, inline } = inlineFixture(t);
+  let out = f.draw();
+  out.textarea.value = 'bottom draft'; out.textarea.fire('input');
+  replyButton(out, 'q2').fire('click');
+  out = f.draw();
+  const list = rows(out);
+  const at = list.findIndex(el => el.dataset.id === 'q2');
+  assert.equal(inline(out).length, 1);
+  assert.equal(list[at + 1], inline(out)[0]);
+  assert.equal(replyButton(out, 'q2').attributes['aria-expanded'], 'true');
+  assert.equal(out.textarea.value, 'bottom draft');
+  assert.ok(!out.composer.textContent.includes('Replying to'));
+  replyButton(out, 'q1').fire('click');
+  out = f.draw();
+  assert.equal(inline(out).length, 1);
+  const moved = rows(out);
+  assert.equal(moved[moved.findIndex(el => el.dataset.id === 'q1') + 1], inline(out)[0]);
+});
+
+test('an inline reply sends through the topic send path without following the newest message', (t) => {
+  const { f, key, notices, calls, replyButton, inline, buttons } = inlineFixture(t);
+  replyButton(f.draw(), 'q2').fire('click');
+  let out = f.draw();
+  const box = inline(out)[0];
+  const input = box.querySelector('textarea');
+  input.value = 'Inline answer'; input.fire('input');
+  buttons(box, 'Send reply').fire('click');
+  const frame = f.sent.at(-1);
+  assert.deepEqual(frame, { type: 'hive-send', cellId: f.cell.id, threadId: thr, text: 'Inline answer', replyTo: 'q2', ackRev: 0, readThrough: null });
+  f.replies.at(-1).onReply({ ok: true, messageId: 'h9', threadId: thr, delivery: { state: 'delivered' } });
+  assert.equal(calls.follow, 0);
+  assert.deepEqual(calls.hold, [key]);
+  out = f.draw();
+  assert.equal(inline(out).length, 0);
+  assert.equal(f.ui.draftFor(`${key}:inline`), '');
+  assert.equal(notices.at(-1).text, 'Reply sent.');
+  assert.deepEqual(notices.at(-1).opts.actions.map(a => a.label), ['Show reply']);
+  const previousWindow = globalThis.window;
+  t.after(() => { globalThis.window = previousWindow; });
+  globalThis.window = { location: { hash: '' } };
+  notices.at(-1).opts.actions[0].onClick();
+  assert.equal(globalThis.window.location.hash, hiveLink(f.cell.id, thr, 'h9'));
+});
+
+test('an inline reply warns that its text is a message, not an answer, while the topic has an open decision', (t) => {
+  const { f, replyButton, inline } = inlineFixture(t);
+  f.cell.requests = { r1: { id: 'r1', threadId: thr, audience: 'human', state: 'open', title: 'Pick a dataset', createdAt: 5 } };
+  replyButton(f.draw(), 'q2').fire('click');
+  let out = f.draw();
+  const input = inline(out)[0].querySelector('textarea');
+  let hint = inline(out)[0].querySelector('.hive-topic-decision-hint');
+  assert.equal(hint.hidden, true);
+  input.value = 'My answer'; input.fire('input');
+  assert.equal(hint.hidden, false);
+  assert.match(hint.textContent, /"Pick a dataset".*sent as a message, not an answer/);
+  out = f.draw();
+  hint = inline(out)[0].querySelector('.hive-topic-decision-hint');
+  assert.equal(hint.hidden, false);
+  f.cell.requests = {};
+  out = f.draw();
+  assert.equal(inline(out)[0].querySelector('.hive-topic-decision-hint'), null);
+});
+
+test('a failed inline reply keeps its text and stays open', (t) => {
+  const { f, replyButton, inline, buttons, notices } = inlineFixture(t);
+  replyButton(f.draw(), 'q2').fire('click');
+  const box = inline(f.draw())[0];
+  const input = box.querySelector('textarea');
+  input.value = 'Try again'; input.fire('input');
+  buttons(box, 'Send reply').fire('click');
+  f.replies.at(-1).onReply({ ok: false, error: 'offline' });
+  const out = f.draw();
+  assert.equal(inline(out).length, 1);
+  assert.equal(inline(out)[0].querySelector('textarea').value, 'Try again');
+  assert.equal(notices.at(-1).opts.severity, 'error');
+});
+
+test('Escape and Cancel close the inline reply and keep its draft for reopening', (t) => {
+  const { f, replyButton, inline, buttons } = inlineFixture(t);
+  replyButton(f.draw(), 'q2').fire('click');
+  let out = f.draw();
+  const input = inline(out)[0].querySelector('textarea');
+  input.value = 'Half written'; input.fire('input');
+  out = f.draw();
+  assert.equal(inline(out)[0].querySelector('textarea'), input);
+  assert.equal(input.value, 'Half written');
+  input.fire('keydown', { key: 'Escape', stopPropagation() {} });
+  out = f.draw();
+  assert.equal(inline(out).length, 0);
+  replyButton(out, 'q2').fire('click');
+  out = f.draw();
+  assert.equal(inline(out)[0].querySelector('textarea').value, 'Half written');
+  buttons(inline(out)[0], 'Cancel').fire('click', { stopPropagation() {} });
+  assert.equal(inline(f.draw()).length, 0);
+});
+
+test('the bottom topic composer still sends a plain message and follows the newest', (t) => {
+  const { f, calls, replyButton } = inlineFixture(t);
+  replyButton(f.draw(), 'q2').fire('click');
+  const sent = f.send(f.draw());
+  assert.equal(sent.replyTo, null);
+  assert.equal(sent.readThrough, 'q3');
+  assert.deepEqual(sent.images, []);
+  f.replies.at(-1).onReply({ ok: true, messageId: 'h9', threadId: thr });
+  assert.equal(calls.follow, 1);
+  assert.equal(calls.hold.length, 0);
+});
+
+test('Reply in the single stream still targets the bottom composer', (t) => {
+  const f = fixture(t);
+  f.cell.threads = undefined;
+  f.cell.messages = [{ id: 's1', author: 'session', text: 'Stream message', at: 10 }];
+  let out = f.draw();
+  out.list.querySelectorAll('button').find(b => b.textContent === 'Reply').fire('click');
+  out = f.draw();
+  assert.ok(out.composer.textContent.includes('Replying to: Stream message'));
+  assert.equal(f.send(out).replyTo, 's1');
+});
+
+for (const order of ['message-before-response', 'response-before-message']) {
+  test(`an inline reply to the last message keeps it in view when the ${order.replace(/-/g, ' ')}`, (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { f, replyButton, inline, buttons } = inlineFixture(t);
+    const css = globalThis.CSS;
+    globalThis.CSS = { escape: (x) => x };
+    globalThis.document.visibilityState = 'visible';
+    t.after(() => { globalThis.CSS = css; });
+    let top = 0, list = null;
+    const height = el => el.dataset?.id === 'h9' ? 400 : 100;
+    const root = el => ({ querySelectorAll: () => [el] });
+    f.ctx.beforeReplace = el => captureScroll(root(el));
+    const lay = (out) => {
+      list = out.list;
+      if (!list.hiveLaidOut) {
+        list.hiveLaidOut = true;
+        Object.assign(list.dataset, { scrollKey: out.scrollKey, scrollFollow: '' });
+        Object.assign(list, { isConnected: true, clientWidth: 300, clientHeight: 250, getBoundingClientRect: () => ({ top: 0, bottom: 250 }) });
+        Object.defineProperty(list, 'scrollHeight', { configurable: true, get: () => list.children.reduce((sum, el) => sum + height(el), 0) });
+        Object.defineProperty(list, 'scrollTop', { configurable: true, get: () => top, set: (n) => { top = Math.max(0, Math.min(n, list.scrollHeight - list.clientHeight)); } });
+      }
+      list.children.forEach((item) => {
+        if (item instanceof Element) item.getBoundingClientRect = () => { const at = list.children.slice(0, list.children.indexOf(item)).reduce((sum, el) => sum + height(el), 0); return { top: at - top, bottom: at + height(item) - top }; };
+      });
+      restoreScroll(root(list));
+      return out;
+    };
+    const q3Top = () => list.children.find(el => el.dataset.id === 'q3').getBoundingClientRect().top;
+    f.ui.followMessages(`${f.cell.id}:${thr}`);
+    lay(f.draw());
+    assert.equal(top, list.scrollHeight - list.clientHeight, 'the topic opens following its newest message');
+    replyButton(f.draw(), 'q3').fire('click');
+    lay(f.draw());
+    const box = inline({ list })[0];
+    const input = box.querySelector('textarea');
+    input.value = 'A long reply'; input.fire('input');
+    buttons(box, 'Send reply').fire('click');
+    const kept = q3Top();
+    const arrive = () => {
+      f.cell.messages.push({ id: 'h9', author: 'human', text: 'A long reply', at: 40, n: 40, threadId: thr, replyTo: 'q3' });
+      lay(f.draw());
+      assert.ok(q3Top() >= 0 && q3Top() < 250, 'the replied-to message stays in view');
+    };
+    const respond = () => {
+      f.replies.at(-1).onReply({ ok: true, messageId: 'h9', threadId: thr });
+      lay(f.draw());
+      assert.ok(q3Top() >= 0 && q3Top() < 250, 'the replied-to message stays in view');
+    };
+    if (order === 'message-before-response') { arrive(); respond(); } else { respond(); arrive(); }
+    assert.ok(q3Top() >= kept && q3Top() < 250, 'the view never moved past the replied-to message');
+    assert.equal(inline({ list }).length, 0);
+    list.events.wheel?.forEach(fn => fn({ deltaY: 10 }));
+    top = list.scrollHeight - list.clientHeight;
+    list.fire('scroll');
+    f.cell.messages.push({ id: 'h10', author: 'human', text: 'Later', at: 50, n: 50, threadId: thr });
+    lay(f.draw());
+    assert.equal(top, list.scrollHeight - list.clientHeight, 'scrolling back to the bottom follows again');
+    t.mock.timers.runAll();
+  });
+}
+
+function chainFixture(t) {
+  const x = inlineFixture(t);
+  x.f.cell.messages.push(
+    { id: 'h1', author: 'human', text: 'First reply', at: 32, n: 32, threadId: thr, replyTo: 'q1' },
+    { id: 'h2', author: 'human', text: 'Reply to the reply', at: 34, n: 34, threadId: thr, replyTo: 'h1' },
+  );
+  x.f.cell.threads[0].count = x.f.cell.threads[0].retained = 5;
+  const quote = (out, id) => x.rows(out).find(el => el.dataset.id === id).querySelector('.hive-quote-jump');
+  return { ...x, quote };
+}
+
+test('a reply quote jumps up the chain to each loaded original and highlights it', (t) => {
+  const { f, key, calls, quote, rows } = chainFixture(t);
+  let out = f.draw();
+  assert.match(quote(out, 'h2').textContent, /↪ First reply/);
+  quote(out, 'h2').fire('click', { stopPropagation() {} });
+  assert.equal(f.ui.linkedMessage(f.cell.id, thr).messageId, 'h1');
+  assert.deepEqual(calls.hold, [key]);
+  assert.equal(f.sent.filter(m => m.type === 'hive-deep-link').length, 0);
+  out = f.draw();
+  assert.match(rows(out).find(el => el.dataset.id === 'h1').attributes.class, /is-link-target/);
+  quote(out, 'h1').fire('click', { stopPropagation() {} });
+  assert.equal(f.ui.linkedMessage(f.cell.id, thr).messageId, 'q1');
+  assert.match(rows(f.draw()).find(el => el.dataset.id === 'q1').attributes.class, /is-link-target/);
+});
+
+test('a reply quote to a message that is not loaded fetches it around the original', (t) => {
+  const { f, quote, rows } = chainFixture(t);
+  f.cell.messages.push({ id: 'h3', author: 'human', text: 'Reply to history', at: 36, n: 36, threadId: thr, replyTo: 'old' });
+  const out = f.draw();
+  assert.match(quote(out, 'h3').textContent, /An earlier message/);
+  quote(out, 'h3').fire('click', { stopPropagation() {} });
+  const ask = f.sent.at(-1);
+  assert.deepEqual(ask, { type: 'hive-deep-link', cellId: f.cell.id, threadId: thr, messageId: 'old' });
+  const old = { id: 'old', author: 'session', text: 'From history', at: 1, n: 1, threadId: thr };
+  f.replies.at(-1).onReply({ ok: true, cellId: f.cell.id, thread: f.cell.threads[0], messageId: 'old', messages: [old, ...f.cell.messages], more: false, anchorN: 37 });
+  assert.equal(f.ui.openThread(f.cell.id), thr);
+  assert.equal(f.ui.linkedMessage(f.cell.id, thr).messageId, 'old');
+  assert.match(rows(f.draw()).find(el => el.dataset.id === 'old').attributes.class, /is-link-target/);
+});
+
+test('a fetched original hidden by the search clears the search so it shows', (t) => {
+  const { f, quote, rows } = chainFixture(t);
+  f.cell.messages.push({ id: 'h3', author: 'human', text: 'Reply to history', at: 36, n: 36, threadId: thr, replyTo: 'old' });
+  f.ui.setSearchQuery('Reply to history');
+  quote(f.draw(), 'h3').fire('click', { stopPropagation() {} });
+  const old = { id: 'old', author: 'session', text: 'From history', at: 1, n: 1, threadId: thr };
+  f.replies.at(-1).onReply({ ok: true, cellId: f.cell.id, thread: f.cell.threads[0], messageId: 'old', messages: [old, ...f.cell.messages], more: false, anchorN: 37 });
+  assert.equal(f.ui.searchQuery(), '');
+  assert.match(rows(f.draw()).find(el => el.dataset.id === 'old').attributes.class, /is-link-target/);
+});
+
+test('a fetched original that matches the search keeps the search', (t) => {
+  const { f, quote, rows } = chainFixture(t);
+  f.cell.messages.push({ id: 'h3', author: 'human', text: 'history reply', at: 36, n: 36, threadId: thr, replyTo: 'old' });
+  f.ui.setSearchQuery('history');
+  quote(f.draw(), 'h3').fire('click', { stopPropagation() {} });
+  const old = { id: 'old', author: 'session', text: 'From history', at: 1, n: 1, threadId: thr };
+  f.replies.at(-1).onReply({ ok: true, cellId: f.cell.id, thread: f.cell.threads[0], messageId: 'old', messages: [old, ...f.cell.messages], more: false, anchorN: 37 });
+  assert.equal(f.ui.searchQuery(), 'history');
+  assert.match(rows(f.draw()).find(el => el.dataset.id === 'old').attributes.class, /is-link-target/);
+});
+
+test('a reply quote to a removed message says so and keeps the topic open', (t) => {
+  const { f, notices, quote } = chainFixture(t);
+  f.cell.messages.push({ id: 'h3', author: 'human', text: 'Reply to removed', at: 36, n: 36, threadId: thr, replyTo: 'gone' });
+  quote(f.draw(), 'h3').fire('click', { stopPropagation() {} });
+  f.replies.at(-1).onReply({ ok: true, cellId: f.cell.id, notice: 'That topic or message is unavailable. Showing the hive.' });
+  assert.equal(f.ui.openThread(f.cell.id), thr);
+  assert.equal(f.ui.linkedMessage(f.cell.id, thr), null);
+  assert.match(notices.at(-1).text, /no longer available/);
+});
+
+test('a reply quote in the single stream stays plain text', (t) => {
+  const f = fixture(t);
+  f.cell.threads = undefined;
+  f.cell.messages = [{ id: 's1', author: 'session', text: 'Original', at: 10 }, { id: 's2', author: 'human', text: 'Answer', at: 20, replyTo: 's1' }];
+  const out = f.draw();
+  assert.equal(out.list.querySelector('.hive-quote-jump'), null);
+  assert.match(out.list.querySelector('.hive-quote').textContent, /↪ Original/);
 });
