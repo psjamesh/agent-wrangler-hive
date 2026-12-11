@@ -119,6 +119,17 @@ test('a store that needs a one-way migration is reported, not migrated', async (
   assert.ok(!calls.some((a) => a[0] === 'migrate'), 'Hive never runs the migration');
 });
 
+test('the plain-text refusals bd prints under --readonly are recognised too', async (t) => {
+  const behind = 'Error: failed to open database: schema version mismatch: database is at v66, binary expects v74; bd does not migrate a database without explicit consent — run `bd migrate schema` in that workspace to migrate';
+  let state = await adapter(t, { version: '1.4.0', info: behind }).beads.probe();
+  assert.equal(state.state, 'migration-required');
+  assert.deepEqual([state.migration.from, state.migration.to], [66, 74]);
+  const ahead = 'schema version mismatch: database is at v74, binary knows up to v66 (8 migrations ahead)\n  Your bd binary is stale.';
+  state = await adapter(t, { version: '1.3.4', info: ahead }).beads.probe();
+  assert.equal(state.state, 'incompatible');
+  assert.match(state.detail, /upgraded by a newer bd \(store schema v74; bd 1\.3\.4 knows up to v66\)/);
+});
+
 test('an older bd on a store a newer bd upgraded is refused with an explanation', async (t) => {
   const { beads } = adapter(t, { version: '1.3.4', info: skewRefusal });
   const state = await beads.probe();

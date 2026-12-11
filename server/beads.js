@@ -150,6 +150,11 @@ function failureText(res) {
 }
 
 function schemaRefusal(res) {
+  const text = `${res.stderr || ''}\n${res.stdout || ''}`;
+  const behind = /database is at v(\d+), binary expects v(\d+)/.exec(text);
+  if (behind && Number(behind[1]) < Number(behind[2])) return { migrate: true, from: Number(behind[1]), to: Number(behind[2]) };
+  const ahead = /database is at v(\d+), binary knows up to v(\d+)/.exec(text);
+  if (ahead && Number(ahead[1]) > Number(ahead[2])) return { skew: true, from: Number(ahead[1]), to: Number(ahead[2]) };
   const json = parseJson(res.stderr) ?? parseJson(res.stdout);
   if (!json || typeof json !== 'object') return null;
   const consent = json.migrate_consent;
