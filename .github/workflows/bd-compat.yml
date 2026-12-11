@@ -41,6 +41,10 @@ jobs:
           version=$(scripts/install-bd.sh "$want" "$RUNNER_TEMP/bd" | tail -1)
           echo "BD_VERSION=$version" >> "$GITHUB_ENV"
           echo "HIVE_TEST_BD=$RUNNER_TEMP/bd/bd" >> "$GITHUB_ENV"
+          if [ "${{ matrix.bd }}" = latest ]; then
+            scripts/install-bd.sh "$(scripts/bd-minimum.mjs)" "$RUNNER_TEMP/bd-minimum" >/dev/null
+            echo "HIVE_TEST_BD_OLD=$RUNNER_TEMP/bd-minimum/bd" >> "$GITHUB_ENV"
+          fi
           echo "Testing Hive against bd $version (${{ matrix.bd }})" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Install dolt

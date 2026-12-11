@@ -149,6 +149,20 @@ function failureText(res) {
   return clip(fromJson || String(res.stderr || '').trim() || String(res.stdout || '').trim() || `bd exited with code ${res.code}`, 1000);
 }
 
+function schemaRefusal(res) {
+  const json = parseJson(res.stderr) ?? parseJson(res.stdout);
+  if (!json || typeof json !== 'object') return null;
+  const consent = json.migrate_consent;
+  if (consent && typeof consent === 'object' && Number.isInteger(consent.current_version) && Number.isInteger(consent.required_version)) {
+    return { migrate: true, from: consent.current_version, to: consent.required_version };
+  }
+  const skew = json.schema_skew;
+  if (skew && typeof skew === 'object' && Number.isInteger(skew.current_version) && Number.isInteger(skew.required_version) && skew.current_version > skew.required_version) {
+    return { skew: true, from: skew.current_version, to: skew.required_version };
+  }
+  return null;
+}
+
 function firstIssue(json) {
   if (Array.isArray(json)) return json[0] || null;
   if (json && typeof json === 'object' && typeof json.id === 'string') return json;
@@ -563,6 +577,18 @@ export function createBeadsAdapter({
     }
     const info = await run(['info', '--json'], { exe, probing: true });
     if (info.code !== 0 || info.timedOut) {
+      const refusal = !info.timedOut && schemaRefusal(info);
+      if (refusal?.migrate) {
+        setState({ state: 'migration-required', executable: exe, version: version.text, checkedAt: at, migration: { from: refusal.from, to: refusal.to, command: `BEADS_DIR=${beadsDir} ${exe} migrate schema` },
+          identity: { configured: configuredPathArg || null, file: fileIdentity },
+          detail: `bd ${version.text} needs Hive's store upgraded from schema v${refusal.from} to v${refusal.to} before it will read or write it. The upgrade is one-way: older bd releases cannot open the store afterwards. Hive upgrades it only when you ask, after copying the store to a backup folder.` });
+        return state;
+      }
+      if (refusal?.skew) {
+        setState({ state: 'incompatible', executable: exe, version: version.text, checkedAt: at,
+          detail: `Hive's store was upgraded by a newer bd (store schema v${refusal.from}; bd ${version.text} knows up to v${refusal.to}). Use the newer bd again; Hive will not open the store with an older one.` });
+        return state;
+      }
       setState({ state: 'error', executable: exe, version: version.text, detail: `bd could not open the store: ${failureText(info)}`, checkedAt: at });
       return state;
     }
@@ -591,6 +617,31 @@ export function createBeadsAdapter({
       await probe({ configuredPath: configuredPathArg });
     }
     return { initialized: true, state };
+  }
+
+  // Only on the human's request: copy the whole workspace to a new backup
+  // folder, then let bd migrate the store. Both run in one queued job, so no
+  // other bd command touches the store between the copy and the migration.
+  async function upgradeStore({ configuredPath: configuredPathArg = configuredPath() } = {}) {
+    const before = await probe({ configuredPath: configuredPathArg });
+    if (before.state !== 'migration-required') throw new BeadsError('refused', before.state === 'ready' ? 'Hive\'s store does not need an upgrade.' : before.detail);
+    const exe = before.executable;
+    const checked = before.identity;
+    const stamp = new Date(now()).toISOString().replace(/[:.]/g, '-');
+    const backupDir = path.join(path.dirname(workspaceDir), `${path.basename(workspaceDir)}-backup-${stamp}`);
+    const res = await enqueue(async () => {
+      if (state.state !== 'migration-required' || state.executable !== exe || state.identity !== checked
+        || (configuredPath() || null) !== checked.configured || !sameIdentity(identityOf(exe), checked.file)) return STALE;
+      fs.cpSync(workspaceDir, backupDir, { recursive: true, errorOnExist: true, force: false, preserveTimestamps: true, verbatimSymlinks: true });
+      return spawnOnce(exe, ['migrate', 'schema'], { cwd: workspaceDir, timeout: INIT_TIMEOUT_MS });
+    }, { deadlineMs: WRITE_QUEUE_DEADLINE_MS });
+    try {
+      writeOutcome(res, 'Upgrading the Beads store');
+    } finally {
+      await probe({ configuredPath: configuredPathArg });
+    }
+    log(`hive: upgraded the Beads store with bd ${before.version}; backup at ${backupDir}`);
+    return { backupDir, state };
   }
 
   async function loadSnapshot({ all = false } = {}) {
@@ -729,13 +780,24 @@ export function createBeadsAdapter({
     return firstIssue(parseJson(res.stdout));
   }
 
+  // bd 1.4 refuses --notes over different notes without --force and refuses
+  // --notes "" in favour of --clear-notes. --force there also lets a status
+  // move to closed past open children, so it is never combined with one.
+  function notesArgs(patch) {
+    const v = parseVersion(`bd version ${state.version}`);
+    if (!v || (v.major === 1 && v.minor < 4)) return ['--notes', patch.summary];
+    if (patch.summary === '') return ['--clear-notes'];
+    if (patch.status === 'closed' || patch.assignee !== undefined) throw new BeadsError('invalid', 'A summary change cannot be combined with closing or assigning.');
+    return ['--notes', patch.summary, '--force'];
+  }
+
   function updateArgs(id, patch, actor) {
     checkId(id);
     const args = ['update', id, '--json', '--actor', actor || HUMAN_ACTOR];
     if (patch.title !== undefined) args.push('--title', patch.title);
     if (patch.goal !== undefined) args.push('--description', patch.goal);
     if (patch.acceptance !== undefined) args.push('--acceptance', patch.acceptance);
-    if (patch.summary !== undefined) args.push('--notes', patch.summary);
+    if (patch.summary !== undefined) args.push(...notesArgs(patch));
     if (patch.status !== undefined) args.push('--status', patch.status);
     if (patch.issueType !== undefined) args.push('--type', patch.issueType);
     if (patch.parentId !== undefined) {
@@ -997,6 +1059,7 @@ export function createBeadsAdapter({
     },
     workspaceDir,
     probe,
+    upgradeStore,
     initialize,
     loadSnapshot,
     show,

@@ -258,6 +258,14 @@ export class HiveRuntime {
     return out;
   }
 
+  async upgradeStore() {
+    this.metadata.lifetime.assertCurrent();
+    const out = await this.beads.upgradeStore();
+    this.metadata.lifetime.assertCurrent();
+    await this.snapshots.refresh();
+    return out;
+  }
+
   migrateRegions() {
     if (this.snapshots.hierarchyCurrent) migrateRegions(this.metadata, this.snapshots.graph.beads);
   }

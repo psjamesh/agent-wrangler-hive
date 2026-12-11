@@ -125,3 +125,32 @@ test('deletion removes items', async (t) => {
   assert.equal(graph.beads[ids.b], undefined);
   assert.ok(graph.beads[ids.a]);
 });
+
+const olderExecutable = process.env.HIVE_TEST_BD_OLD;
+nodeTest('a store made by an older bd opens, or upgrades on request and then opens', {
+  skip: !olderExecutable || missing ? 'Set HIVE_TEST_BD_OLD to an older bd to test the upgrade path.' : false,
+}, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hive-upgrade-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const execFile = (exe, args, options, callback) => nodeExecFile(exe, args, { ...options, env: { ...options.env, GIT_CEILING_DIRECTORIES: path.dirname(dir) } }, callback);
+  const paths = { workspaceDir: path.join(dir, 'workspace'), homeDir: path.join(dir, 'home'), scratchDir: path.join(dir, 'scratch') };
+  const old = createBeadsAdapter({ execFile, configuredPath: () => olderExecutable, ...paths });
+  assert.equal((await old.initialize()).state.state, 'ready');
+  const { ids } = await old.createMany({ nodes: [{ key: 'a', title: 'Made by the older bd', summary: 'Old summary' }] }, who, 'op_old');
+  const current = createBeadsAdapter({ execFile, configuredPath: () => executable, ...paths });
+  const state = await current.probe();
+  t.diagnostic(`bd ${state.version} on a store made by ${old.status.version}: ${state.state}`);
+  assert.ok(['ready', 'migration-required'].includes(state.state), `${state.state}: ${state.detail}`);
+  if (state.state === 'migration-required') {
+    assert.match(state.migration.command, /migrate schema$/);
+    const { backupDir, state: after } = await current.upgradeStore();
+    assert.equal(after.state, 'ready', after.detail);
+    assert.ok(fs.existsSync(path.join(backupDir, '.beads', 'metadata.json')));
+    const restored = createBeadsAdapter({ execFile, configuredPath: () => olderExecutable, ...paths, workspaceDir: backupDir });
+    assert.equal((await restored.probe()).state, 'ready', 'the backup still opens with the older bd');
+    assert.notEqual((await old.probe()).state, 'ready', 'the older bd no longer opens the upgraded store');
+  }
+  assert.equal((await current.loadSnapshot()).beads[ids.a].summary, 'Old summary');
+  await current.update(ids.a, { summary: 'New summary' }, who);
+  assert.equal((await current.loadSnapshot()).beads[ids.a].summary, 'New summary');
+});

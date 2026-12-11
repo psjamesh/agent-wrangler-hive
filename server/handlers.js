@@ -70,7 +70,12 @@ const initialize = humanHandler('hive-setup-init', async ({ rt }) => {
   return { initialized: out.initialized, backend: rt.beads.status };
 });
 
-export const setupHandlers = [recheck, initialize];
+const upgrade = humanHandler('hive-setup-upgrade', async ({ rt }) => {
+  const out = await rt.upgradeStore();
+  return { backupDir: out.backupDir, backend: rt.beads.status };
+});
+
+export const setupHandlers = [recheck, initialize, upgrade];
 
 function str(v, max = 200) {
   return typeof v === 'string' ? v.slice(0, max) : undefined;
