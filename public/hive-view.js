@@ -20,6 +20,8 @@ import { groupClosed, archiveReply, closedButton } from './workstream-view.js';
 import {
   overviewCells, cellName, cellCounts, countsSentence, agentSummary, capturedAgentSummary, queenNeedsAttention, queenNotResponding, queenStopped, queenSuspended, sessionLabel,
 } from './model.js';
+import { cellMenuEntries } from './cell-menu.js';
+import { beadPullRequests } from './pr-view.js';
 import { attentionEl, noticesEl } from './widgets.js';
 import { hiveTile } from './hive-shape.js';
 import { isRetired, overviewPlaces, outcomeMark } from './retired.js';
@@ -225,7 +227,21 @@ function revealWarning(plan, allClosed) {
   return `${verb} will move this cluster ${plural(plan.shift, 'hex', 'hexes')} to make room for ${things(plan.crowded)}. Some ${allClosed ? 'closed items' : 'items'} may also be placed in new spots within the cluster.`;
 }
 
-function workstreamMenu({ title, at, arranging, fitLabel, confirm, onFit, onConfirm, onRename, onCloseRequest, onArchive, archiveLabel, onClose, onDismiss }) {
+function entryItem(entry, onPick) {
+  const attrs = { role: 'menuitem', class: 'hive-wsmenu-item hive-wsmenu-entry', tabindex: '-1', 'data-focus-key': `wsmenu:${entry.key}`, dataset: { menuEntry: entry.kind }, title: entry.title || null };
+  const body = [h('span', { class: 'hive-wsmenu-label' }, entry.label), entry.reason || entry.note ? h('span', { class: 'hive-wsmenu-note' }, entry.reason || entry.note) : null];
+  if (entry.disabled) return h('button', { type: 'button', ...attrs, 'aria-disabled': 'true' }, body);
+  if (entry.href) return h('a', { ...attrs, href: entry.href, ...(entry.kind === 'pr' ? { target: '_blank', rel: 'noopener noreferrer' } : {}), onclick: () => onPick(entry), onkeydown: (e) => { if (e.key === ' ') { e.preventDefault(); e.target.click?.(); } } }, body);
+  return h('button', { type: 'button', ...attrs, onclick: () => onPick(entry) }, body);
+}
+
+function menuEntriesFor(ctx, cell, bead) {
+  if (!bead || cell.snapshot) return [];
+  const prs = bead.kind === 'workstream' ? [] : beadPullRequests(ctx, bead);
+  return cellMenuEntries({ graph: ctx.graph, cell, bead, prs });
+}
+
+function workstreamMenu({ title, at, arranging, fitLabel, confirm, entries = [], onEntry, onFit, onConfirm, onRename, onCloseRequest, onArchive, archiveLabel, onClose, onDismiss }) {
   const extra = (key, label, fn) => (fn ? h('button', {
     type: 'button',
     role: 'menuitem',
@@ -253,6 +269,7 @@ function workstreamMenu({ title, at, arranging, fitLabel, confirm, onFit, onConf
       onclick: onClose,
     }, 'Cancel'),
   ] : [
+    ...entries.map((entry) => entryItem(entry, onEntry)),
     fitLabel ? h('button', {
       type: 'button',
       role: 'menuitem',
@@ -288,11 +305,17 @@ function workstreamMenu({ title, at, arranging, fitLabel, confirm, onFit, onConf
     class: 'hive-wsmenu',
     role: 'menu',
     'aria-label': `Actions for ${title}`,
-    style: { left: `max(8px, min(${Math.round(at.x)}px, calc(100% - 16em)))`, top: `max(8px, min(${Math.round(at.y)}px, calc(100% - ${confirm ? 13 : 8.5}em)))` },
+    style: { left: `max(8px, min(${Math.round(at.x)}px, calc(100% - 20em)))`, top: `max(8px, min(${Math.round(at.y)}px, calc(100% - ${confirm ? 13 : 1 + items.length * 2.4 + entries.filter((e) => e.reason || e.note).length * 1.4}em)))` },
     onkeydown: move,
+    onwheel: (e) => e.stopPropagation(),
     oncontextmenu: (e) => e.preventDefault(),
   }, confirm ? h('p', { class: 'hive-wsmenu-warning', role: 'alert' }, confirm.text) : null, items);
   watchMenu(menu, onDismiss);
+  if (entries.length) globalThis.requestAnimationFrame?.(() => {
+    const box = menu.offsetParent?.getBoundingClientRect?.();
+    const r = menu.getBoundingClientRect?.();
+    if (box && r && r.bottom > box.bottom - 8) menu.style.top = `${Math.max(8, Math.round(box.height - r.height - 8))}px`;
+  });
   return [
     h('div', { class: 'hive-wsmenu-backdrop', 'aria-hidden': 'true', onpointerdown: close, oncontextmenu: close, onwheel: (e) => e.stopPropagation() }),
     menu,
@@ -565,6 +588,13 @@ function cellMap(ctx, cell, related = null, previous = null) {
   const confirm = asked ? { text: String(asked.text || ''), action: 'Move and fit' } : null;
   const awayHere = menuHead && heads.has(menuHead) ? away(menuHead) : [];
   const fitLabel = awayHere.length ? (awayHere.every((id) => closed.has(id)) ? 'Fit closed work back' : 'Fit work back') : null;
+  const menuEntries = menuHead ? menuEntriesFor(ctx, cell, hive.beads[menuHead]) : [];
+  const pickEntry = (entry) => {
+    if (entry.kind === 'diff') {
+      ui.setForm('wsMenu', null);
+      ui.inspect(entry.sessionId, { view: 'diff' });
+    } else setTimeout(entry.kind === 'pr' ? closeMenu : () => ui.setForm('wsMenu', null), 0);
+  };
   const openMenu = (headId, at) => {
     const current = ui.form('wsMenu');
     if (current?.cellId === cell.id && current.headId === headId) return;
@@ -585,7 +615,7 @@ function cellMap(ctx, cell, related = null, previous = null) {
     relations: rel,
     describe: (id) => describeRelations(hive, rel, id),
     outlines: groupOutlines(drawn, BEAD_SIZE).map((o) => ({ d: o.d, headId: o.headId, className: workstreamClasses(o.headId, cell.workstreamColours, layout.regionParents, cell.workstreamShades) })),
-    ariaLabel: 'Every cell in this hive, as a honeycomb. Each cluster has its own labelled region and outline. Child clusters are separate regions. Position is only your arrangement; neighbouring cells are not linked. Shift+F10 on an open item or cluster for its actions.',
+    ariaLabel: 'Every cell in this hive, as a honeycomb. Each cluster has its own labelled region and outline. Child clusters are separate regions. Position is only your arrangement; neighbouring cells are not linked. Shift+F10 on an item or cluster for its actions.',
     onClick: (id) => ui.selectBead(id),
     onActivate: id => {
       const item = items.find(item => item.id === id);
@@ -663,6 +693,8 @@ function cellMap(ctx, cell, related = null, previous = null) {
         arranging,
         fitLabel,
         confirm,
+        entries: menuEntries,
+        onEntry: pickEntry,
         onRename: !readOnly && canRenameBead(cell, hive.beads[menuHead]) ? renameHead : null,
         onCloseRequest: canRequestClose ? requestClose : null,
         onArchive: writable && heads.has(menuHead) && menuClosed ? archiveGroup : null,

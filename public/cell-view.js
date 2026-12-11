@@ -153,7 +153,8 @@ export function beadTile(ctx, bead, tile, kids) {
   if (stale && kind !== 'review-stale') marks.push({ kind: 'review-stale', title: stale });
   if (waitReason && kind !== 'waiting') marks.push({ kind: 'recorded-wait', title: `Waiting for: ${waitReason}` });
   const detail = `${externalWait ? 'Waiting on something outside this hive. ' : ''}${waitReason ? `Waiting for: ${waitReason}. ` : ''}${attachmentText ? `${attachmentText} ` : ''}Work: ${isHead ? `${countText}; ` : ''}${own}. ${agentText}.${waitReasons.length ? ` Waiting: ${waitReasons.join('; ')}.` : ''}`;
-  const menu = isHead || Boolean(cell?.enabled && !snap && !cell.retired && bead.status !== 'closed');
+  const closedReach = bead.status === 'closed' && (sessions.some(id => !['archived', 'gone'].includes(statusDot(graph, id))) || (cell?.pullRequests || []).some(pr => pr.beadIds?.includes(bead.id)));
+  const menu = isHead || Boolean(cell?.enabled && !snap && !cell.retired && (bead.status !== 'closed' || closedReach));
   return {
     id: bead.id,
     cellId: tile.cellId,

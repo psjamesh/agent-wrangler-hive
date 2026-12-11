@@ -646,7 +646,7 @@ export function createUi() {
     setForm(name, value) { mem.forms[name] = value; bump(); },
     dropForm(name) { mem.forms[name] = null; },
     patchForm(name, patch) { mem.forms[name] = { ...(mem.forms[name] || {}), ...patch }; },
-    inspect: (sessionId) => { cancelDeepLink(); openInspector(sessionId); },
+    inspect: (sessionId, opts) => { cancelDeepLink(); openInspector(sessionId, opts); },
     closeInspector: () => { cancelDeepLink(); closeInspector(); bump(); },
     inspecting: () => state.inspector?.sessionId || null,
     placements: () => state.placements,
@@ -659,9 +659,11 @@ export function createUi() {
   };
 }
 
-function openInspector(sessionId) {
+function openInspector(sessionId, { view } = {}) {
+  const shown = view === 'diff' ? { view } : undefined;
   if (!state.api?.mountSession) {
-    state.api?.openSession?.(sessionId);
+    if (shown && state.api?.openDiff) state.api.openDiff(sessionId);
+    else state.api?.openSession?.(sessionId);
     return;
   }
   if (!state.inspector) {
@@ -672,8 +674,8 @@ function openInspector(sessionId) {
   ins.sessionId = sessionId;
   state.uiVersion += 1;
   rerender();
-  if (ins.handle && ins.handle.sessionId) ins.handle.show(sessionId);
-  else ins.handle = state.api.mountSession(ins.el, sessionId);
+  if (ins.handle && ins.handle.sessionId) ins.handle.show(sessionId, shown);
+  else ins.handle = state.api.mountSession(ins.el, sessionId, shown);
 }
 
 function closeInspector() {
