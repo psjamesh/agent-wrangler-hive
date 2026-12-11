@@ -1103,7 +1103,6 @@ span.hive-bead-reference { text-decoration: underline dotted; text-underline-off
 }
 
 .hive-messages[data-hive-revealing] { overflow-anchor: none; }
-.hive-messages::after { content: ''; display: block; height: var(--hive-reveal-space, 0px); }
 
 .hive-message { position: relative; padding: 8px 0; border-bottom: 1px solid var(--border-muted, var(--border)); }
 .hive-message:last-child { border-bottom: none; }

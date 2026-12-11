@@ -2405,38 +2405,36 @@ test('resolved message links win over repeated scroll restoration after late lay
   const messages = range(1, 10);
   f.cell.threads = [thread];
   f.cell.messages = messages;
-  f.ui.openDeepLink({ cellId: f.cell.id, thread, messageId: 'q9', messages, more: false, anchorN: 11 }, f.hive.metaEpoch);
+  f.ui.openDeepLink({ cellId: f.cell.id, thread, messageId: 'q7', messages, more: false, anchorN: 11 }, f.hive.metaEpoch);
   const out = f.draw();
   const view = laidOut(t, out);
-  let space = '', shift = 0;
-  out.list.style.getPropertyValue = () => space;
-  out.list.style.setProperty = (_k, value) => { space = value; };
-  Object.defineProperty(out.list, 'scrollHeight', { get: () => out.list.children.length * 100 + shift + (parseFloat(space) || 0) });
+  let shift = 0;
+  Object.defineProperty(out.list, 'scrollHeight', { get: () => out.list.children.length * 100 + shift });
   out.list.children.forEach((item, i) => {
     item.getBoundingClientRect = () => ({ top: i * 100 + shift - view.top(), bottom: (i + 1) * 100 + shift - view.top(), width: 300 });
   });
   const root = { clientWidth: 800, querySelectorAll: selector => selector === '.hive-message' ? out.list.children.filter(item => item.dataset?.id) : [out.list] };
   restoreScroll(root);
-  assert.equal(view.atTop('q9'), true);
+  assert.equal(view.atTop('q7'), true);
   shift = 150;
   out.list.hiveRebuilt = true;
   restoreScroll(root);
-  assert.equal(view.atTop('q9'), true);
+  assert.equal(view.atTop('q7'), true);
   assert.equal(f.ui.linkedMessage(f.cell.id, thr).pending, false);
-  assert.match(out.list.children.find(item => item.dataset?.id === 'q9').attributes.class, /is-link-target/);
+  assert.match(out.list.children.find(item => item.dataset?.id === 'q7').attributes.class, /is-link-target/);
   t.mock.timers.tick(2500);
   assert.equal(f.ui.linkedMessage(f.cell.id, thr).highlight, false);
   shift += 100;
   restoreScroll(root);
-  assert.equal(view.atTop('q9'), true, 'alignment outlives the temporary highlight');
-  assert.doesNotMatch(f.draw().list.children.find(item => item.dataset?.id === 'q9').attributes.class, /is-link-target/);
+  assert.equal(view.atTop('q7'), true, 'alignment outlives the temporary highlight');
+  assert.doesNotMatch(f.draw().list.children.find(item => item.dataset?.id === 'q7').attributes.class, /is-link-target/);
 });
 
-for (const kind of ['request', 'unread']) for (const inbox of ['cell', 'global']) {
-  test(`${inbox} inbox opens a ${kind} topic at its earliest waiting item and keeps it aligned`, async t => {
+for (const kind of ['request', 'unread']) for (const inbox of ['cell', 'global']) for (const last of [false, true]) {
+  test(`${inbox} inbox opens a ${kind} topic at its earliest waiting item${last ? ', the last message, with the view at the bottom' : ' and keeps it aligned'}`, async t => {
     const f = fixture(t);
     const messages = range(1, 10);
-    const target = messages[8];
+    const target = messages[last ? 9 : 6];
     const thread = { id: thr, title: 'Inbox topic', beads: [], retained: 10, count: 10, windowFrom: 'q1' };
     f.cell.threads = [thread];
     f.cell.messages = messages;
@@ -2468,38 +2466,37 @@ for (const kind of ['request', 'unread']) for (const inbox of ['cell', 'global']
       item.getBoundingClientRect = () => ({ top: i * 100 + shift - view.top(), bottom: (i + 1) * 100 + shift - view.top(), width: 300 });
     });
     const root = { clientWidth: 800, querySelectorAll: selector => selector === '.hive-message' ? out.list.children.filter(item => item.dataset?.id) : [out.list] };
+    const placed = () => last ? out.list.children.find(item => item.dataset?.id === target.id).getBoundingClientRect().bottom === out.list.clientHeight : view.atTop(target.id);
     restoreScroll(root);
-    assert.equal(view.atTop(target.id), true);
+    assert.equal(placed(), true);
+    assert.equal(f.ui.linkedMessage(f.cell.id, thr).messageId, target.id);
+    assert.notEqual(f.ui.linkedMessage(f.cell.id, thr).highlight, false);
     shift = 180;
     out.list.hiveRebuilt = true;
     restoreScroll(root);
-    assert.equal(view.atTop(target.id), true);
+    assert.equal(placed(), true);
   });
 }
 
-test('following after a released reveal removes trailing space and shows the newest message', t => {
+test('following after a released reveal shows the newest message', t => {
   const f = fixture(t);
   const messages = range(1, 10), thread = { id: thr, title: 'Topic', retained: 10, count: 10 };
   f.cell.threads = [thread];
   f.cell.messages = messages;
-  f.ui.openDeepLink({ cellId: f.cell.id, thread, messageId: 'q9', messages, more: false, anchorN: 11 }, f.hive.metaEpoch);
+  f.ui.openDeepLink({ cellId: f.cell.id, thread, messageId: 'q7', messages, more: false, anchorN: 11 }, f.hive.metaEpoch);
   const out = f.draw(), view = laidOut(t, out);
-  let space = '';
-  out.list.style.getPropertyValue = () => space;
-  out.list.style.setProperty = (_k, value) => { space = value; };
-  Object.defineProperty(out.list, 'scrollHeight', { get: () => out.list.children.length * 100 + (parseFloat(space) || 0) });
+  Object.defineProperty(out.list, 'scrollHeight', { get: () => out.list.children.length * 100 });
   out.list.children.forEach((item, i) => {
     item.getBoundingClientRect = () => ({ top: i * 100 - view.top(), bottom: (i + 1) * 100 - view.top(), width: 300 });
   });
   const events = {};
   const root = { clientWidth: 800, querySelectorAll: selector => selector === '.hive-message' ? out.list.children.filter(item => item.dataset?.id) : [out.list], addEventListener(type, fn) { events[type] = fn; }, removeEventListener(type) { delete events[type]; } };
   restoreScroll(root);
-  assert.notEqual(space, '');
+  assert.equal(view.atTop('q7'), true);
   events.pointerdown({ type: 'pointerdown' });
   f.ui.followMessages(`${f.cell.id}:${thr}`);
   out.list.hiveRebuilt = true;
   restoreScroll(root);
-  assert.equal(space, '');
   assert.equal(out.list.lastChild.getBoundingClientRect().bottom, 250);
 });
 

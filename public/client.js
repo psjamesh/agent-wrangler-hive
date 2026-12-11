@@ -941,7 +941,6 @@ function atBottom(el) {
 
 function stick(el) {
   if (!el.isConnected || el.clientWidth <= 0 || state.follow.get(el.dataset.scrollKey) === false || state.startAt.has(el.dataset.scrollKey)) return;
-  el.style?.setProperty?.('--hive-reveal-space', '');
   el.scrollTop = el.scrollHeight;
   el.hiveSetTop = el.scrollTop;
   if (state.reveal.has(el.dataset.scrollKey) && revealEnd(el)) state.reveal.delete(el.dataset.scrollKey);
