@@ -93,3 +93,40 @@ test('only clusters head a region; a work cell with a child is an ordinary membe
   assert.equal(swap.ok, true, swap.reason);
   assert.deepEqual(Object.keys(swap.moves).sort(), ['pp', 'te']);
 });
+
+const nestedCluster = (f, extra = {}) => { f.live.nested = { ...structuredClone(f.live.ws), id: 'nested', title: 'nested', dependencies: [{ issue_id: 'nested', depends_on_id: 'ws', type: 'parent-child' }], ...extra }; };
+
+test('a claimed or bound work cell cannot become a cluster', async () => {
+  const f = await fixture();
+  await claimBead(f.rt, f.actor(), { bead_id: 'a' });
+  await assert.rejects(updateBead(f.rt, f.actor(), { bead_id: 'a', kind: 'workstream' }), refused(/a has a claim, worker, review or bound session/));
+  assert.equal(f.graph().beads.a.kind, 'work');
+  await bindSession(f.rt, f.host, f.actor(), { bead_id: 'b', session_id: 'helper', role: 'work' });
+  await assert.rejects(updateBead(f.rt, f.actor(), { bead_id: 'b', kind: 'workstream' }), refused(/b has a claim/));
+});
+
+test('a cluster that still holds cells cannot become a work cell', async () => {
+  const f = await fixture();
+  nestedCluster(f);
+  f.live.a.dependencies[0].depends_on_id = 'nested';
+  await f.rt.snapshots.refresh();
+  await assert.rejects(updateBead(f.rt, f.actor(), { bead_id: 'nested', kind: 'work' }), refused(/nested still holds cells/));
+  f.live.a.dependencies[0].depends_on_id = 'ws';
+  await f.rt.snapshots.refresh();
+  await updateBead(f.rt, f.actor(), { bead_id: 'nested', kind: 'work' });
+  assert.equal(f.graph().beads.nested.kind, 'work');
+});
+
+test('the write fence rechecks that the new parent is still a cluster', async () => {
+  const f = await fixture();
+  nestedCluster(f);
+  await f.rt.snapshots.refresh();
+  f.live.nested.metadata.hive_kind = 'work';
+  f.live.nested.issue_type = 'task';
+  await assert.rejects(updateBead(f.rt, f.actor(), { bead_id: 'b', parent_id: 'nested' }), refused(/not under work cell nested/));
+  assert.equal(f.graph().beads.b.parentId, 'ws');
+  let wrote = false;
+  f.rt.beads.createMany = async ({ nodes }, who, opId, check) => { check({ issues: structuredClone(Object.values(f.live)), errors: [] }); wrote = true; return { ids: Object.fromEntries(nodes.map(n => [n.key, `new-${n.key}`])) }; };
+  await assert.rejects(createBeads(f.rt, f.actor(), { beads: [{ title: 'Child', parent: 'nested' }] }), refused(/not under work cell nested/));
+  assert.equal(wrote, false);
+});

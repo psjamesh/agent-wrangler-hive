@@ -976,6 +976,7 @@ export async function createBeads(rt, actor, { beads = [], links = [] }) {
   const out = await journaled(rt, { kind: 'create-beads', cellId: cell.id, actor: actorFor(actor.sessionId), summary: `Create ${nodes.length} cell(s)`, beadIds: affected }, async (opId, phase) => {
     const { ids } = await rt.beads.createMany({ nodes, edges }, actorFor(actor.sessionId), opId, (context) => {
       const fresh = exportedGraph(context).beads;
+      for (const n of nodes) if (n.parentId) requireFolderParent(fresh[n.parentId], cell.rootBeadId, `New cell "${n.title}"`);
       requireClusteredNodes(rt, cell, nodes, refs, stewardIn(rt, actor, cell.id), fresh);
       clusterOf = clustersFrom(fresh);
     });
@@ -1177,6 +1178,8 @@ export async function updateBead(rt, actor, input, { preflight } = {}) {
         if (expectedUpdatedAt && current.updatedAt !== expectedUpdatedAt) throw new HiveError(`Cell ${id} changed since ${expectedUpdatedAt} (now ${current.updatedAt}); nothing was applied. Re-read it with hive_context and resend against the current version.`, 'conflict');
         if (validatesWait) requireStructuredWait(graph, { ...current, ...patch });
         if (reshaped) requireClusteredMove(rt, targetCell, graph.beads, id, { ...current, ...patch }, { steward: stewardIn(rt, actor, targetCell.id), moved: patch.parentId !== undefined });
+        if (patch.parentId !== undefined) requireFolderParent(graph.beads[patch.parentId], targetCell.rootBeadId, `Cell ${id}`);
+        if (patch.kind !== undefined) requireFolderKindChange(rt, cell.id, graph, current, patch.kind);
         if (!affectsCapacity) return;
         const nextBead = { ...current, ...patch };
         if (patch.kind === 'external') {
@@ -1266,6 +1269,23 @@ export async function linkBeads(rt, actor, { links }) {
 function requireFolderParent(parent, rootId, subject) {
   if (!parent || parent.id === rootId || GROUP_KINDS.has(parent.kind)) return;
   throw new HiveError(`${subject} must sit inside a cluster, not under work cell ${parent.id ? `${parent.id} ` : ''}"${parent.title}". Only clusters (kind workstream) hold other cells: put it in a cluster by naming one as its parent, and link the cells with hive_link_beads if one depends on the other. Nothing was changed.`, 'refused');
+}
+
+function requireFolderKindChange(rt, cellId, graph, current, kind) {
+  const was = GROUP_KINDS.has(current.kind), becomes = GROUP_KINDS.has(kind);
+  if (was === becomes) return;
+  const id = current.id;
+  if (was) {
+    if (Object.values(graph.beads).some((b) => b.parentId === id)) throw new HiveError(`${id} still holds cells. Only clusters hold cells, so move them to a cluster before making ${id} a work cell. Nothing was changed.`, 'refused');
+    return;
+  }
+  const doc = rt.metadata.read();
+  const unsettledClaim = Object.values(doc.operations).some(op => op.kind === 'claim' && op.intent?.beadId === id && UNSETTLED.has(op.state));
+  const reservedWorker = Object.values(doc.workerLaunches || {}).some(l => l.beadId === id && RESERVED_LAUNCH_STATES.has(l.state));
+  const working = (doc.bindings[cellId] || []).some(b => b.active && b.beadId === id && ['worker', 'reviewer', 'investigator'].includes(b.role));
+  if (current.assignee || unsettledClaim || reservedWorker || openReview(rt, id) || working) {
+    throw new HiveError(`${id} has a claim, worker, review or bound session. Clusters are folders and carry no work: release the claim, end or unbind those sessions and settle any review before making ${id} a cluster. Nothing was changed.`, 'refused');
+  }
 }
 
 export async function claimBead(rt, actor, { bead_id }, { launchId = null, revalidateCapacity = false, validate = () => {} } = {}) {
