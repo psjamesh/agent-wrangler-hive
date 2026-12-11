@@ -1,0 +1,79 @@
+name: Beads compatibility
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  push:
+    branches: [main]
+  schedule:
+    - cron: '23 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: bd ${{ matrix.bd }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        bd: [minimum, latest]
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 'lts/*'
+          cache: npm
+
+      - run: npm ci
+
+      - name: Install bd
+        run: |
+          if [ "${{ matrix.bd }}" = minimum ]; then want=$(scripts/bd-minimum.mjs); else want=latest; fi
+          version=$(scripts/install-bd.sh "$want" "$RUNNER_TEMP/bd" | tail -1)
+          echo "BD_VERSION=$version" >> "$GITHUB_ENV"
+          echo "HIVE_TEST_BD=$RUNNER_TEMP/bd/bd" >> "$GITHUB_ENV"
+          echo "Testing Hive against bd $version (${{ matrix.bd }})" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Install dolt
+        run: |
+          gh release download --repo dolthub/dolt --pattern dolt-linux-amd64.tar.gz --dir "$RUNNER_TEMP"
+          tar -xzf "$RUNNER_TEMP/dolt-linux-amd64.tar.gz" -C "$RUNNER_TEMP"
+          echo "HIVE_TEST_DOLT=$RUNNER_TEMP/dolt-linux-amd64/bin/dolt" >> "$GITHUB_ENV"
+          "$RUNNER_TEMP/dolt-linux-amd64/bin/dolt" version
+
+      - name: Native tests against bd ${{ env.BD_VERSION }}
+        run: npm run test:native
+
+      - name: Name the failing bd version
+        if: failure()
+        run: |
+          echo "::error title=Beads compatibility::Hive's native tests failed against bd ${BD_VERSION:-unknown} (${{ matrix.bd }})."
+          echo "**Failed against bd ${BD_VERSION:-unknown} (${{ matrix.bd }}).**" >> "$GITHUB_STEP_SUMMARY"
+
+  upgrade-probe:
+    name: Upgrade probe (minimum to latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install bd
+        run: |
+          scripts/install-bd.sh "$(scripts/bd-minimum.mjs)" "$RUNNER_TEMP/old"
+          scripts/install-bd.sh latest "$RUNNER_TEMP/new"
+
+      - name: Probe
+        run: scripts/bd-upgrade-probe.sh "$RUNNER_TEMP/old/bd" "$RUNNER_TEMP/new/bd"

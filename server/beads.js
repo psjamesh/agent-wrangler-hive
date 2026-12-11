@@ -5,7 +5,7 @@ import { execFile as nodeExecFile } from 'node:child_process';
 import { buildGraph, parseExport, isBeadId, encodeMeta, HIVE_META, HUMAN_ACTOR } from './bead-model.js';
 import { newId } from './metadata-store.js';
 
-export const SUPPORTED_BD = { major: 1, minor: 3, minPatch: 4, schemaVersion: 1, label: '>=1.3.4 <1.4.0' };
+export const SUPPORTED_BD = { major: 1, minMinor: 3, minPatch: 4, testedMinor: 4, schemaVersion: 1, label: '>=1.3.4 <1.5.0', accepted: '1.x from 1.3.4' };
 const READ_TIMEOUT_MS = 20000;
 const WRITE_TIMEOUT_MS = 30000;
 const INIT_TIMEOUT_MS = 120000;
@@ -97,8 +97,14 @@ export function parseVersion(stdout) {
   return { major: Number(m[1]), minor: Number(m[2]), patch: Number(m[3]), text: `${m[1]}.${m[2]}.${m[3]}` };
 }
 
+export function versionSupport(v) {
+  if (!v || v.major !== SUPPORTED_BD.major) return 'unsupported';
+  if (v.minor < SUPPORTED_BD.minMinor || (v.minor === SUPPORTED_BD.minMinor && v.patch < SUPPORTED_BD.minPatch)) return 'unsupported';
+  return v.minor <= SUPPORTED_BD.testedMinor ? 'tested' : 'untested';
+}
+
 export function versionSupported(v) {
-  return Boolean(v && v.major === SUPPORTED_BD.major && v.minor === SUPPORTED_BD.minor && v.patch >= SUPPORTED_BD.minPatch);
+  return versionSupport(v) !== 'unsupported';
 }
 
 function nearestExisting(dir) {
@@ -529,10 +535,14 @@ export function createBeadsAdapter({
       setState({ state: 'missing-binary', executable: exe, version: null, detail: `${exe} did not report a bd version: ${clip(ver.stderr || ver.stdout, 300)}`, checkedAt: at });
       return state;
     }
-    if (!versionSupported(version)) {
-      setState({ state: 'incompatible', executable: exe, version: version.text, detail: `bd ${version.text} is outside the supported range ${SUPPORTED_BD.label}. Hive will not read or write the store with it.`, checkedAt: at });
+    const support = versionSupport(version);
+    if (support === 'unsupported') {
+      setState({ state: 'incompatible', executable: exe, version: version.text, detail: `bd ${version.text} is not supported. Hive accepts bd ${SUPPORTED_BD.accepted} and is tested with ${SUPPORTED_BD.label}. Hive will not read or write the store with it.`, checkedAt: at });
       return state;
     }
+    const warning = support === 'untested'
+      ? `Untested bd version ${version.text}. Hive is tested with bd ${SUPPORTED_BD.label} and is using this newer version anyway; if something fails, install a tested version.`
+      : '';
     const schema = await run(['schema'], { raw: true, probing: true, exe, cwd: neutralCwd, withBeadsDir: false });
     const schemaVersion = schema.code === 0 && !schema.timedOut ? parseJson(schema.stdout)?.schema_version : undefined;
     if (schemaVersion !== SUPPORTED_BD.schemaVersion) {
@@ -558,6 +568,7 @@ export function createBeadsAdapter({
     }
     setState({
       state: 'ready', executable: exe, version: version.text, detail: `bd ${version.text}, embedded store at ${workspaceDir}.`, checkedAt: at,
+      ...(warning ? { warning } : {}),
       identity: { configured: configuredPathArg || null, file: fileIdentity },
     });
     return state;

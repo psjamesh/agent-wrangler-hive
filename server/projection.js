@@ -188,6 +188,7 @@ export function projectForGraph({ runtime, snapshot }) {
       version: status.version,
       executable: status.executable,
       detail: status.detail,
+      warning: status.warning || '',
       checkedAt: status.checkedAt,
       supported: SUPPORTED_BD.label,
       workspaceDir: runtime.paths.beadsWorkspace,

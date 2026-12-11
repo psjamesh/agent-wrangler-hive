@@ -23,7 +23,7 @@ export function renderSetup(ctx) {
     ['Status', STATE_TEXT[b.state] || b.state],
     ['Detail', b.detail || ''],
     ['bd', b.executable ? `${b.executable}${b.version ? ` (${b.version})` : ''}` : 'not found'],
-    ['Supported', `bd ${b.supported}, embedded Dolt`],
+    ['Supported', `bd ${b.supported} tested; newer 1.x with a warning; embedded Dolt`],
     ['Store', b.workspaceDir],
   ];
   const actions = [

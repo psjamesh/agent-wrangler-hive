@@ -231,7 +231,7 @@ function beadContext(rt, host, actor, beadId, conversation) {
     linked_beads: [...linked].filter(id => ids.has(id) && beads[id]).map(id => brief(beads[id])),
     ...conversation,
     ...requests.requestContext(rt, actor, { bead_id: beadId }),
-    snapshot: { loaded_at: rt.snapshots.current.loadedAt, error: rt.snapshots.current.error, backend: rt.beads.status.state },
+    snapshot: { loaded_at: rt.snapshots.current.loadedAt, error: rt.snapshots.current.error, backend: rt.beads.status.state, ...(rt.beads.status.warning ? { backend_warning: rt.beads.status.warning } : {}) },
   };
 }
 
@@ -337,7 +337,7 @@ export async function buildContext(rt, host, actor, { include_closed = false, be
       schedules: schedulesForCell(rt, cell.id),
       ...conversation,
       ...requests.requestContext(rt, actor),
-      snapshot: { loaded_at: rt.snapshots.current.loadedAt, error: rt.snapshots.current.error, backend: rt.beads.status.state },
+      snapshot: { loaded_at: rt.snapshots.current.loadedAt, error: rt.snapshots.current.error, backend: rt.beads.status.state, ...(rt.beads.status.warning ? { backend_warning: rt.beads.status.warning } : {}) },
     };
   });
   return retitle_backlog ? { ...out, retitle_backlog: retitleBacklog(rt, resolveCaller(rt, host, actor.sessionId, actor.cell.id)) } : out;
