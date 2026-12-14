@@ -569,6 +569,7 @@ export function renderHexMap({
     const focusWords = marks.filter(m => m.focus || m.kind.startsWith('review-') || m.kind === 'pr' || m.kind === 'recorded-wait' || m.kind === 'in-progress' || m.kind === 'approved' || m.kind === 'merge').map(m => m.title).join('\n');
     const tx = it.x.toFixed(1);
     const ty = it.y.toFixed(1);
+    const pattern = tilePattern(form, patternFill(it.pattern, it.patternClass), tx, ty, shape);
     const label = tileText({
       title: it.titleText != null ? { text: it.titleText, maxLines: it.titleLines || 3, px: it.titlePx || 12 } : null,
       lines: it.lines,
@@ -594,7 +595,7 @@ export function renderHexMap({
     },
     it.title === false ? null : h('svg:title', {}, it.title || it.ariaLabel || ''),
     h('svg:path', { d: shape, class: 'hive-hex-shape' }),
-    tilePattern(form, patternFill(it.pattern, it.patternClass), tx, ty, shape),
+    pattern,
     form.faces ? h('svg:g', { class: 'hive-faces', 'aria-hidden': 'true', 'clip-path': `url(#${id}-faces)` }, form.faces.map((f) => h('svg:path', { d: f.d, class: f.className }))) : null,
     h('svg:path', { d: shape, class: 'hive-hex-rim' }),
     h('svg:path', { d: shape, class: 'hive-conversation-ring', 'aria-hidden': 'true' }),
@@ -630,7 +631,7 @@ export function renderHexMap({
       if (focusWords) { g.setAttribute('aria-describedby', `${id}-mark-tip`); describedTile = g; }
     });
     g.addEventListener('blur', hideFocusTip);
-    tileEls.set(it.id, { g, mark, it });
+    tileEls.set(it.id, { g, mark, it, pattern });
     tiles.append(g);
     if (it.onInfo) {
       const info = h('svg:g', {
@@ -677,6 +678,16 @@ export function renderHexMap({
   let travelling = [];
   let travelOutlines = [];
   let dropKey = '';
+  let anchored = null;
+  const anchor = (it, at) => {
+    const wrap = tileEls.get(it.id)?.pattern;
+    if (!wrap || !form.at || !wrap.firstChild) return;
+    const x = at.x.toFixed(1);
+    const y = at.y.toFixed(1);
+    wrap.setAttribute('transform', `translate(${-x} ${-y})`);
+    wrap.firstChild.setAttribute('d', form.at(Number(x), Number(y)));
+    anchored = at === it ? null : it;
+  };
   const reshaped = new Map();
   const reshape = (regions) => {
     if (!regions) {
@@ -684,11 +695,12 @@ export function renderHexMap({
       reshaped.clear();
       return;
     }
-    const next = new Map(regions.map((o) => [o.headId, o.d]));
+    const next = new Map(regions.map((o) => [o.headId, o]));
     for (const [headId, els] of outlineEls) {
-      for (const el of els) {
+      for (const [i, el] of els.entries()) {
         if (!reshaped.has(el)) reshaped.set(el, el.getAttribute('d'));
-        const d = next.get(headId) ?? '';
+        const o = next.get(headId);
+        const d = !o || (i && o.pattern == null) ? '' : o.d;
         if (el.getAttribute('d') !== d) el.setAttribute('d', d);
       }
     }
@@ -708,6 +720,7 @@ export function renderHexMap({
       const dy = p.y - it.y;
       for (const t of travelling) place(t.g, t.it.x + dx, t.it.y + dy);
       for (const outline of travelOutlines) place(outline, dx, dy);
+      if (!travelOutlines.length) anchor(it, p);
       if (!movePreview || key(target) === dropKey) return;
       dropKey = key(target);
       const plan = key(target) === key(it.local) ? null : movePreview(it.id, target);
@@ -724,6 +737,7 @@ export function renderHexMap({
       }
       for (const outline of travelOutlines) { outline.classList.remove('is-travelling'); outline.removeAttribute('transform'); }
       reshape(null);
+      if (anchored) anchor(anchored, anchored);
       travelling = [];
       travelOutlines = [];
       dropKey = '';
