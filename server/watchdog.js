@@ -24,7 +24,7 @@ import { observedWorkerActivityIndex, workerActivityIndex, workerLastActivity, s
 import { closeoutAttention, syncCloseouts } from './closeouts.js';
 import { DRIFT_KINDS, driftFlags, markDriftNotice, syncThreadDrift } from './thread-drift.js';
 import { humanMergeAsk, mergeWaitSubject } from './merge-wait.js';
-import { deliverMergeNotices, markMergeNoticeFlag, mergeNoticeFlags } from './merge-notices.js';
+import { deliverMergeNotices, mergeNoticeFlags } from './merge-notices.js';
 
 export const WATCHDOG_DEFAULTS = Object.freeze({ workerMinutes: 30, idleMinutes: 30, reviewMinutes: 60, messageMinutes: 30, queenResponseMinutes: 30, waitHours: 24, deferredDays: 7, untrackedMinutes: 30, waitGraceMinutes: 30, humanWaitMinutes: 10, mergeWaitMinutes: 10, pickupHeldMinutes: 5, idleReadyMinutes: 15, escalateMinutes: 30 });
 const DAY_MS = 86400000;
@@ -575,7 +575,6 @@ export function createWatchdog({ runtime: rt, host, now = Date.now, setTimer = s
           const event = d.cells[cellId].linkWaits?.[flag.bead_id]?.resolution;
           if (flag.kind === 'prerequisites_resolved' && event?.id === flag.resolution_id) event.notice = { state: 'sending', at };
           if (DRIFT_KINDS.has(flag.kind)) markDriftNotice(d, cellId, flag.drift_id, { state: 'sending', at });
-          if (flag.kind === 'merge_notice_undelivered') markMergeNoticeFlag(d, cellId, flag.notice_id, { state: 'sending', at });
         }
       });
       attempts++;
@@ -597,10 +596,6 @@ export function createWatchdog({ runtime: rt, host, now = Date.now, setTimer = s
           const event = d.cells[cellId]?.linkWaits?.[flag.bead_id]?.resolution;
           if (flag.kind === 'prerequisites_resolved' && event?.id === flag.resolution_id) {
             if (event.notice?.at === at) Object.assign(event.notice, result);
-            delete d.cells[cellId].watchdogFlags[flag.id];
-          }
-          if (flag.kind === 'merge_notice_undelivered') {
-            markMergeNoticeFlag(d, cellId, flag.notice_id, { at, ...result });
             delete d.cells[cellId].watchdogFlags[flag.id];
           }
           if (DRIFT_KINDS.has(flag.kind)) {

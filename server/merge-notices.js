@@ -16,7 +16,7 @@ export function startMergeNotices(doc, at) {
 }
 
 export function queueMergeNotices(doc, record, previous, at) {
-  if (previous?.state !== 'OPEN' || record?.state !== 'MERGED' || !record.nodeId || previous.nodeId !== record.nodeId) return;
+  if (!['OPEN', 'CLOSED'].includes(previous?.state) || record?.state !== 'MERGED' || !record.nodeId || previous.nodeId !== record.nodeId) return;
   const mergedAt = stamp(record.mergedAt);
   if (!Number.isFinite(doc.mergeNoticesSince) || (mergedAt && mergedAt < doc.mergeNoticesSince)) return;
   const seen = new Set();
@@ -108,7 +108,6 @@ export function mergeNoticeFlags(cell, beads, ids) {
   for (const [id, notice] of Object.entries(cell?.mergeNotices || {})) {
     const bead = beads[notice.beadId];
     if (!UNDELIVERED.has(notice.state) || !ids.has(notice.beadId) || !bead || bead.status === 'closed') continue;
-    if (['delivered', 'uncertain'].includes(notice.flagNotice?.state)) continue;
     const to = notice.owner ? `its owner ${notice.owner}` : 'the queen (the cell has no owner)';
     const why = notice.state === 'undeliverable' ? notice.error || 'no live recipient'
       : notice.state === 'uncertain' ? `delivery is uncertain: ${notice.error || 'it may not have arrived'}` : `delivery failed: ${notice.error || 'unknown error'}`;
@@ -119,9 +118,4 @@ export function mergeNoticeFlags(cell, beads, ids) {
     });
   }
   return flags;
-}
-
-export function markMergeNoticeFlag(d, cellId, noticeId, fields) {
-  const notice = d.cells[cellId]?.mergeNotices?.[noticeId];
-  if (notice) notice.flagNotice = { ...(notice.flagNotice || {}), ...fields };
 }

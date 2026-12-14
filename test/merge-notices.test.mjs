@@ -74,6 +74,20 @@ test('a PR first seen already merged, or merged before Hive started watching, qu
   assert.deepEqual(g.notices(), [], 'a merge older than the upgrade watermark is not announced');
 });
 
+test('a known CLOSED PR that is reopened and merged between polls is announced', async () => {
+  const f = sweepFixture();
+  f.state = 'CLOSED';
+  await f.sweep.run();
+  assert.equal(f.doc.prLabels[PR].state, 'CLOSED');
+  f.time = 60000;
+  f.state = 'MERGED';
+  f.mergedAt = new Date(30000).toISOString();
+  f.host.links.get = () => [{ type: 'pr', url: PR, checkStatusFetchedAt: new Date(50000).toISOString() }];
+  await f.sweep.run();
+  assert.equal(f.doc.prLabels[PR].state, 'MERGED');
+  assert.deepEqual(f.notices().map(n => n.state), ['pending']);
+});
+
 test('hive-root associations are not announced', () => {
   const doc = { mergeNoticesSince: 0, cells: { cell: { id: 'cell' } } };
   queueMergeNotices(doc, { url: PR, nodeId: 'n', state: 'MERGED', associations: [{ cellId: 'cell', beadId: 'root', kind: 'cell-root' }] }, { state: 'OPEN', nodeId: 'n' }, 1);
@@ -176,7 +190,35 @@ test('a failed delivery flags the queen once through the watchdog and is not res
   await watchdog.run();
   await createWatchdog({ runtime: f.rt, host: f.host, now: f.now }).run();
   assert.equal(f.sent.length, 2, 'neither the notice nor the flag repeats');
+  assert.equal(f.flags().length, 1, 'the flag stays visible until the cell closes');
+  f.beads.work.status = 'closed';
   assert.deepEqual(f.flags(), []);
+});
+
+test('a failed queen digest is not retried on later passes or restarts', async t => {
+  const f = runtimeFixture(t);
+  f.deliverResult = { mode: 'error', error: 'refused' };
+  f.merge();
+  const watchdog = createWatchdog({ runtime: f.rt, host: f.host, now: f.now });
+  await watchdog.run();
+  for (let i = 0; i < 3; i++) { f.advance(60000); await watchdog.run(); }
+  await createWatchdog({ runtime: f.rt, host: f.host, now: f.now }).run();
+  assert.equal(f.sent.filter(s => s.id === 'queen').length, 1);
+  assert.equal(f.flags().length, 1);
+});
+
+test('undelivered notices beyond the digest limit stay in attention', async t => {
+  const f = runtimeFixture(t);
+  f.deliverResult = id => id === 'worker' ? { mode: 'error', error: 'refused' } : { mode: 'live' };
+  const urls = Array.from({ length: 11 }, (_, i) => `https://github.com/example/repo/pull/${100 + i}`);
+  f.rt.metadata.mutate(d => {
+    d.mergeNoticesSince = 0;
+    for (const url of urls) queueMergeNotices(d, { url, nodeId: url, state: 'MERGED', mergeSha: SHA, associations: [{ cellId: 'cell', beadId: 'work', kind: 'binding' }] }, { state: 'OPEN', nodeId: url }, f.now());
+  });
+  await createWatchdog({ runtime: f.rt, host: f.host, now: f.now }).run();
+  assert.equal(f.sent.filter(s => s.id === 'queen').length, 1);
+  assert.deepEqual(f.flags().map(x => x.pr_url).sort(), [...urls].sort());
+  assert.equal(Object.values(f.rt.metadata.cell('cell').watchdogFlags).filter(x => x.kind === 'merge_notice_undelivered').length, 11);
 });
 
 for (const [label, change] of [['archived', s => { s.worker.archived = true; }], ['exited', s => { s.worker.status = 'exited'; }], ['gone', s => { delete s.worker; }]]) {
