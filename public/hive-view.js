@@ -11,7 +11,7 @@ import { mapInputs } from './view-inputs.js';
 import { h, syncChildren } from './dom.js';
 import { renderHexMap } from './hex-grid.js';
 import { toPixel, pixelBounds, key } from './hex-layout.js';
-import { layoutCell, groupOutlines, workstreamClasses } from './cell-layout.js';
+import { layoutCell, groupRegions } from './cell-layout.js';
 import { normalAspect } from './hex-layout.js';
 import { previewMove, planMove, planReveal, membersOf, createDragPlanner, planHide, planHiveReveal, planReparent } from './cell-move.js';
 import { layoutBase, stackable } from './layout-base.js';
@@ -417,6 +417,7 @@ function cellMap(ctx, cell, related = null, previous = null) {
     return reparentPlan(id, target, false) || dragPlanner(target);
   };
   const drawn = { ...layout, positions: Object.fromEntries(Object.entries(layout.positions).filter(([id]) => !hidden.has(id))) };
+  const regionStyle = { colours: cell.workstreamColours, shades: cell.workstreamShades, closed };
   const positions = Object.values(drawn.positions);
   const box = pixelBounds(positions.length ? positions : [{ q: 0, r: 0 }], BEAD_SIZE);
   const trim = BEAD_SIZE * 0.5;
@@ -614,7 +615,7 @@ function cellMap(ctx, cell, related = null, previous = null) {
     maxFit: 1.6,
     relations: rel,
     describe: (id) => describeRelations(hive, rel, id),
-    outlines: groupOutlines(drawn, BEAD_SIZE).map((o) => ({ d: o.d, headId: o.headId, className: workstreamClasses(o.headId, cell.workstreamColours, layout.regionParents, cell.workstreamShades) })),
+    outlines: groupRegions(drawn, BEAD_SIZE, regionStyle),
     ariaLabel: 'Every cell in this hive, as a honeycomb. Each cluster has its own labelled region and outline. Child clusters are separate regions. Position is only your arrangement; neighbouring cells are not linked. Shift+F10 on an item or cluster for its actions.',
     onClick: (id) => ui.selectBead(id),
     onActivate: id => {
@@ -630,6 +631,12 @@ function cellMap(ctx, cell, related = null, previous = null) {
     },
     onDragStart: readOnly ? () => {} : startDrag,
     movePreview: dragPreview,
+    regionPreview: (id, plan) => {
+      const moves = Object.entries(plan.moves || {}).filter(([o]) => drawn.positions[o]);
+      if (!moves.length) return null;
+      const halo = plan.destId && layout.halo[plan.destId] != null ? { ...drawn.halo, [id]: layout.halo[plan.destId] } : drawn.halo;
+      return groupRegions({ ...drawn, halo, positions: { ...drawn.positions, ...Object.fromEntries(moves) } }, BEAD_SIZE, regionStyle);
+    },
     onDrop: (id, target) => {
       if (readOnly) return;
       const moving = reparentPlan(id, target);

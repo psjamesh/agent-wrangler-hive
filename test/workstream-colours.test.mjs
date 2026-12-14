@@ -130,6 +130,16 @@ test('sibling sub-clusters get different patterns', async () => {
   assert.deepEqual(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'].map(id => subPattern(id, family)), [0, 1, 2, 3, 4, 5, 0, 1, 2, 3]);
 });
 
+test('a nested sub-cluster never shares its parent sub-cluster pattern', async () => {
+  const { subPattern } = await import('../public/workstream-colours.js');
+  const family = { top: null, a: 'top', b: 'top', a1: 'a', a2: 'a', b1: 'b', deep: 'a1' };
+  assert.deepEqual(['a', 'b', 'a1', 'a2', 'b1', 'deep'].map(id => subPattern(id, family)), [0, 1, 1, 2, 2, 2]);
+  for (const id of ['a1', 'a2', 'b1', 'deep']) assert.notEqual(subPattern(id, family), subPattern(family[id], family));
+  const many = { top: null, a: 'top', ...Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`n${i}`, 'a'])) };
+  for (let i = 0; i < 12; i++) assert.notEqual(subPattern(`n${i}`, many), subPattern('a', many));
+  assert.doesNotThrow(() => subPattern('x', { x: 'y', y: 'x' }));
+});
+
 test('the palette keeps its last two hues beside the background', async () => {
   const { oklchOf, paletteAnchor } = await import('../public/cluster-palette.js');
   const night = oklchOf([8, 14, 62]);

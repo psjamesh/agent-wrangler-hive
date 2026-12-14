@@ -64,11 +64,15 @@ export function assignShades(prev = {}, parents = {}) {
   return next;
 }
 
-export function subPattern(id, parents = {}) {
+// Siblings take patterns in order. A nested sub-cluster's siblings cycle
+// through every pattern but its parent's, so the two never read as one field.
+export function subPattern(id, parents = {}, seen = new Set()) {
   const parent = parents?.[id];
-  if (!parent) return null;
-  const siblings = Object.keys(parents).filter(k => parents[k] === parent);
-  return siblings.indexOf(id) % SUB_PATTERNS;
+  if (!parent || seen.has(id)) return null;
+  seen.add(id);
+  const i = Object.keys(parents).filter(k => parents[k] === parent).indexOf(id);
+  const outer = subPattern(parent, parents, seen);
+  return outer == null ? i % SUB_PATTERNS : (outer + 1 + i % (SUB_PATTERNS - 1)) % SUB_PATTERNS;
 }
 
 export function workstreamClasses(id, assigned = null, parents = null, shades = {}) {

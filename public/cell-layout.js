@@ -5,6 +5,8 @@ import { neighbour, key, toPixel, landscapeOffsets, nearestFreeLandscape, normal
 import { growPatch } from './hex-growth.js';
 import { nearestFree, inRange } from './hex-search.js';
 
+import { subPattern, workstreamClasses } from './workstream-colours.js';
+
 export { WORKSTREAM_COLOURS, workstreamColour, workstreamClasses } from './workstream-colours.js';
 
 export const CLUSTER_KINDS = new Set(['goal', 'workstream']);
@@ -202,6 +204,20 @@ export function groupOutlines(layout, size) {
     out.push({ group: i, headId: layout.patchHeads?.[i] ?? null, d });
   }
   return out;
+}
+
+// Each region's outline with its colour classes and, for a sub-cluster, the
+// pattern its whole area is filled with. Top-level clusters have none, and
+// neither does a sub-cluster whose drawn work is all closed.
+export function groupRegions(layout, size, { colours = null, shades = {}, closed = null } = {}) {
+  const live = new Set();
+  for (const [id, i] of Object.entries(layout.halo)) if (layout.positions[id] && !closed?.has(id)) live.add(i);
+  return groupOutlines(layout, size).map((o) => ({
+    d: o.d,
+    headId: o.headId,
+    className: workstreamClasses(o.headId, colours, layout.regionParents, shades),
+    pattern: o.headId && live.has(o.group) ? subPattern(o.headId, layout.regionParents) : null,
+  }));
 }
 
 const CORNER = 0.09;
