@@ -225,8 +225,13 @@ Hive does not use `bd update --claim`. It grants a lease that expires after a fe
 | hierarchy | `parent-child` dependencies |
 | links | other dependency types; `blocks` (plus native `waits-for` and `conditional-blocks`) counts as blocking |
 | claim | `assignee` `aw:<session id>` and status `in_progress` |
+| proposed status | native status `deferred` plus `hive_proposed` metadata (`{at, by}`); deferred without the marker stays deferred, and the marker is ignored on any other native status |
 
 Hive writes metadata only with `--set-metadata key=value`, so keys other tools add are preserved.
+
+### Proposed status
+
+bd has no status for work nobody plans to start, so Hive stores `proposed` as native `deferred` with a `hive_proposed` metadata marker, written in the same `bd update --status deferred --set-metadata hive_proposed=…` call or `bd create --graph` node. This needs no bd feature beyond those Hive already uses on the CI minimum, and it is atomic. A label would need separate `bd label` writes. The deferred base fails closed: bd's own `ready`, an older Hive after a downgrade, and any code path that compares native statuses never treat it as open work. An older Hive reports such cells as `unstructured_wait`. Existing cells have no marker, so the upgrade needs no migration. Hive normalizes the pair to `proposed` when it reads the store and translates `proposed` back to `deferred` for writes and `--if-status` guards. Promotion clears the marker with `--set-metadata hive_proposed=` in the status write and adds a `Promoted from proposed to <status>` evidence entry. The human board action `hive-bead-proposed` (`{cellId, beadId, proposed, expectedUpdatedAt}`) uses the same update path with human attribution.
 
 ## Native cell requests
 

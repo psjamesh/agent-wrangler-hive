@@ -96,6 +96,25 @@ test('a guarded summary change is refused when another session holds the item', 
   assert.equal(a.assignee, other);
 });
 
+test('a proposed item is stored as deferred with a marker, refuses claims and promotes back to open', async (t) => {
+  const { ids, bead, beads } = await store(t);
+  const mark = { at: '2026-01-01T00:00:00.000Z', by: who };
+  const { ids: created } = await beads.createMany({ nodes: [{ key: 'idea', title: 'Idea', parentId: ids.ws, status: 'proposed', proposed: mark }] }, who, 'op_proposed');
+  assert.equal((await bead(created.idea)).status, 'proposed');
+  assert.equal((await beads.show(created.idea)).status, 'deferred');
+  await assert.rejects(() => beads.claim(created.idea, who), /proposed/);
+  await beads.update(ids.a, { status: 'proposed', proposed: mark }, who, () => ({ assignee: '', status: 'open' }));
+  let a = await bead(ids.a);
+  assert.equal(a.status, 'proposed');
+  assert.deepEqual(a.proposed, mark);
+  await beads.update(ids.a, { status: 'open', proposed: '' }, who, () => ({ assignee: '', status: 'proposed' }));
+  a = await bead(ids.a);
+  assert.equal(a.status, 'open');
+  assert.equal(a.proposed, null);
+  await beads.update(ids.a, { status: 'deferred' }, who);
+  assert.equal((await bead(ids.a)).status, 'deferred');
+});
+
 test('links are added and removed singly and in batches', async (t) => {
   const { ids, beads } = await store(t);
   await beads.link({ dependent: ids.a, prerequisite: ids.b, type: 'related' }, who);

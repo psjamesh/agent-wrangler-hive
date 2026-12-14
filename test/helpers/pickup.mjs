@@ -23,7 +23,7 @@ export function pickupFixture(limit = 8) {
       update: async (id, patch, who, check) => {
         check?.(context());
         for (const [key, value] of Object.entries(patch)) {
-          const native = { goal: 'description', acceptance: 'acceptance_criteria', summary: 'notes', nextAction: 'hive_next_action', waitingFor: 'hive_waiting_for', pickup: 'hive_pickup', kind: 'hive_kind', resume: 'hive_resume', evidence: 'hive_evidence', outcome: 'hive_outcome', watchUrl: 'hive_watch' }[key] || key;
+          const native = { goal: 'description', acceptance: 'acceptance_criteria', summary: 'notes', nextAction: 'hive_next_action', waitingFor: 'hive_waiting_for', pickup: 'hive_pickup', kind: 'hive_kind', resume: 'hive_resume', evidence: 'hive_evidence', outcome: 'hive_outcome', watchUrl: 'hive_watch', proposed: 'hive_proposed' }[key] || key;
           if (native.startsWith('hive_')) live[id].metadata[native] = value; else live[id][native] = value;
         }
         bump(id);

@@ -4,7 +4,7 @@ import { ciWaitAttention, ciWaitSuppresses, reconcileCiWaits } from './ci-waits.
 import { monitoringProblem } from './monitoring.js';
 import { explicitResume, linksResolved, resolveLinkWaits, structuredWait, waitStatus, STRUCTURED_WAIT_HELP } from './link-waits.js';
 
-export const PARKED_WORK_HELP = 'If the human parked it ("not yet", "later", "follow-up"), do not leave it open: set status "deferred" with resume_review_at or resume_after_bead using hive_update_bead, or add an open prerequisite with hive_link_beads (type "blocks"). Ready work counts toward "Queen not responding".';
+export const PARKED_WORK_HELP = 'If the human parked it ("not yet", "later", "follow-up"), do not leave it open: set status "deferred" with resume_review_at or resume_after_bead using hive_update_bead, or add an open prerequisite with hive_link_beads (type "blocks"). If it is only an idea nobody plans to start, set status "proposed". Ready work counts toward "Queen not responding".';
 import { pickupState, defaultPickupProblem, idleReadyProblem, idleReadyAvailable } from './pickup.js';
 import { prRepository } from './pr-labels.js';
 import { availableSessionHref } from './session-links.js';
