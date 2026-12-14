@@ -270,7 +270,11 @@ const PRIMARY_SHAPES = {
   closed: [['path', { d: 'M-3.4,0 L3.4,0', class: 'hive-pm-line' }]],
   waiting: [['path', { d: 'M-3.6,-3.6 L3.6,3.6 M3.6,-3.6 L-3.6,3.6', class: 'hive-pm-line' }]],
   deferred: [['path', { d: 'M-2.1,-3.6 V3.6 M2.1,-3.6 V3.6', class: 'hive-pm-line' }]],
-  proposed: [['rect', { x: '-10', y: '-5', width: '20', height: '10', rx: '5', class: 'hive-pm-tag' }], ['text', { y: '2.7', class: 'hive-pm-tag-text' }, 'idea']],
+  proposed: [
+    ['path', { d: 'M-2.2,2.3 C-2.2,1 -4.3,0 -4.3,-2 A4.3,4.3 0 1,1 4.3,-2 C4.3,0 2.2,1 2.2,2.3 Z', class: 'hive-pm-fill' }],
+    ['path', { d: 'M-2,4 H2 M-1.2,5.7 H1.2', class: 'hive-pm-line' }],
+    ['path', { d: 'M-2.3,-2.3 A2.4,2.4 0 0,1 -0.3,-4.3', class: 'hive-pm-glint' }],
+  ],
 };
 
 const PR_PATH = 'M1.5 3.25a2.25 2.25 0 1 1 3 2.122v5.256a2.251 2.251 0 1 1-1.5 0V5.372A2.25 2.25 0 0 1 1.5 3.25Zm5.677-.177L9.573.677A.25.25 0 0 1 10 .854V2.5h1A2.5 2.5 0 0 1 13.5 5v5.628a2.251 2.251 0 1 1-1.5 0V5a1 1 0 0 0-1-1h-1v1.646a.25.25 0 0 1-.427.177L7.177 3.427a.25.25 0 0 1 0-.354ZM3.75 2.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm0 9.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm8.25.75a.75.75 0 1 0 1.5 0 .75.75 0 0 0-1.5 0Z';
@@ -281,7 +285,7 @@ function markShapes(kind) {
     return h('svg:g', { class: 'hive-pm-glyph', transform: `scale(${LUCIDE_SCALE}) translate(-12 -12)` },
       LUCIDE[kind].map(([tag, attrs]) => h(`svg:${tag}`, attrs)));
   }
-  return PRIMARY_SHAPES[kind]?.map(([tag, attrs, text]) => h(`svg:${tag}`, attrs, text)) || null;
+  return PRIMARY_SHAPES[kind]?.map(([tag, attrs]) => h(`svg:${tag}`, attrs)) || null;
 }
 
 const COUNTER_SHAPES = {

@@ -89,7 +89,7 @@ test('proposed cells render distinctly from deferred with a legend entry and a p
     const rim = id => getComputedStyle(tile(id).querySelector('.hive-hex-rim')).strokeDasharray;
     return {
       proposedClass: tile('p1').getAttribute('class'), proposedMark: Boolean(tile('p1').querySelector('.hive-pm-proposed')), deferredMark: Boolean(tile('d1').querySelector('.hive-pm-deferred')),
-      proposedRim: rim('p1'), deferredRim: rim('d1'), aria: tile('p1').getAttribute('aria-label'), tooltip: tile('p1').querySelector('.hive-pm-proposed title')?.textContent, tag: tile('p1').querySelector('.hive-pm-proposed text')?.textContent, legendTag: root.querySelector('[aria-label="Key"] .hive-pm-proposed text')?.textContent,
+      proposedRim: rim('p1'), deferredRim: rim('d1'), aria: tile('p1').getAttribute('aria-label'), tooltip: tile('p1').querySelector('.hive-pm-proposed title')?.textContent, bulb: Boolean(tile('p1').querySelector('.hive-pm-proposed .hive-pm-fill')), legendBulb: Boolean(root.querySelector('[aria-label="Key"] .hive-pm-proposed .hive-pm-fill')),
       legend: root.querySelector('[aria-label="Key"]')?.textContent || '',
     };
   `);
@@ -99,8 +99,8 @@ test('proposed cells render distinctly from deferred with a legend entry and a p
   assert.notEqual(map.proposedRim, map.deferredRim);
   assert.match(map.aria, /Proposed: an idea nobody plans to start yet/);
   assert.match(map.tooltip, /^Proposed/);
-  assert.equal(map.tag, 'idea');
-  assert.equal(map.legendTag, 'idea');
+  assert.equal(map.bulb, true);
+  assert.equal(map.legendBulb, true);
   assert.match(map.legend, /proposed: idea, not planned or picked up/);
   await shot('proposed-map-with-key');
   await run(`t.ui.setForm('key', null); const root = t.draw(); root.querySelector('.hive-canvas').hiveViewMounted(); await new Promise(r => setTimeout(r, 300));`);
@@ -122,6 +122,15 @@ test('proposed cells render distinctly from deferred with a legend entry and a p
   assert.equal(details.pill, 'Proposed');
   assert.equal(details.pickup, false);
   await shot('proposed-details', '.hive-details');
+  if (process.env.HIVE_SHOT_DIR) {
+    const mount = `const root = t.draw(); root.querySelector('.hive-canvas').hiveViewMounted(); await new Promise(r => setTimeout(r, 300));`;
+    await run(`document.documentElement.style.cssText = '--bg:#15181e;--surface:#1f232b;--surface-2:#2a2f39;--fg:#e6e9ef;--fg-muted:#a1aaba;--border:#3d4350;--hive-tile:#1f232b;color-scheme:dark'; document.body.style.background = 'var(--bg)'; const el = document.getElementById('root'); el.style.height = '820px'; delete el.dataset.pane; t.ui.selectBead(null); t.ui.setForm('key', {}); ${mount}`);
+    await shot('proposed-map-with-key-dark');
+    await run(`t.ui.setForm('key', null); ${mount}`);
+    await shot('proposed-map-dark');
+    await run(`t.ui.selectBead('p1'); const root = t.draw(); root.dataset.pane = 'details'; root.style.height = 'auto'; for (const el of [root.querySelector('.hive-dock'), root.querySelector('.hive-details')]) if (el) el.style.cssText += ';height:auto;max-height:none;flex:none;overflow:visible'; await new Promise(r => setTimeout(r, 200));`);
+    await shot('proposed-details-dark', '.hive-details');
+  }
   const promoted = await run(`
     document.querySelector('[aria-label="Proposed idea"] button').click();
     return t.sent.find(m => m.type === 'hive-bead-proposed');

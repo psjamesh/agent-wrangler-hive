@@ -223,11 +223,9 @@ test('the map shows proposed distinctly from deferred, with words, a legend entr
   assert.match(markWords('proposed', bead), /^Proposed: .*never picked up/);
   assert.equal(STATUS_LABEL.proposed, 'Proposed');
   const shape = kind => walk(primaryMark(kind, kind)).map(e => e.getAttribute('d')).filter(Boolean).join(' ');
-  const mark = primaryMark('proposed', 'Proposed');
-  assert.equal(walk(mark).find(e => e.tagName === 'text')?.textContent, 'idea');
-  assert.ok(walk(mark).some(e => e.tagName === 'rect'));
-  assert.equal(shape('proposed'), '');
-  assert.ok(shape('deferred'));
+  assert.ok(shape('proposed'));
+  assert.notEqual(shape('proposed'), shape('deferred'));
+  assert.ok(walk(primaryMark('proposed', 'Proposed')).some(e => e.getAttribute('class') === 'hive-pm-fill'));
   const key = legend();
   assert.match(key.textContent, /proposed: idea, not planned or picked up/);
   const hive = { beads: { r: { id: 'r', status: 'open' }, p: { id: 'p', parentId: 'r', status: 'proposed', kind: 'work' }, o: { id: 'o', parentId: 'r', status: 'open', kind: 'work' } }, edges: [] };
