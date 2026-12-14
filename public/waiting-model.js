@@ -13,6 +13,9 @@ export function prState(pr, now = Date.now()) {
 }
 
 export const isPrReviewWait = item => item.kind === 'pr' && prState(item.pr) === 'ready';
+export const isMergeAsk = r => Boolean(r && r.state === 'open' && r.kind === 'approval' && r.subjectPin?.kind === 'pr');
+export const isMergeWait = item => item.kind === 'request' && Boolean(item.merge);
+export const waitKindOf = item => isPrReviewWait(item) ? 'pr' : isMergeWait(item) ? 'merge' : 'input';
 
 function sessionBeads(ctx, cell, sid, ids) {
   const attached = [...ids].filter(id => ctx.hive.beads[id]?.ownerSessionId === sid || cell.bindings?.some(b => b.sessionId === sid && b.beadId === id));
@@ -27,7 +30,7 @@ export function cellWaitingItems(ctx, cell) {
   const items = [];
   for (const request of Object.values(cell.requests || {})) {
     if (!needsHuman(request)) continue;
-    items.push({ id: `request:${request.id}`, kind: 'request', cellId: cell.id, beadIds: [ids.has(request.beadId) ? request.beadId : cell.rootBeadId], title: requestDisplay(request).title, reason: request.state === 'answered' ? 'Your answer needs delivery repair. Open the request to retry.' : request.questions?.length ? `Hive request with ${questionCount(request)} awaiting your answers.` : 'Hive request awaiting your decision or action.', threadId: request.threadId, messageId: request.messageId, repair: request.state === 'answered' });
+    items.push({ id: `request:${request.id}`, kind: 'request', cellId: cell.id, beadIds: [ids.has(request.beadId) ? request.beadId : cell.rootBeadId], title: requestDisplay(request).title, reason: request.state === 'answered' ? 'Your answer needs delivery repair. Open the request to retry.' : request.questions?.length ? `Hive request with ${questionCount(request)} awaiting your answers.` : 'Hive request awaiting your decision or action.', threadId: request.threadId, messageId: request.messageId, repair: request.state === 'answered', requestId: request.id, requestRevision: [request.revision, request.routeRevision, request.state], ...(isMergeAsk(request) ? { merge: true, prUrl: request.subjectPin.url } : {}) });
   }
   if (!cell.enabled) return items;
   const sessions = ctx.graph?.sessions || [];

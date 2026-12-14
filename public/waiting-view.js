@@ -1,6 +1,7 @@
 import { h } from './dom.js';
 import { hiveLink } from './deep-links.js';
-import { cellWaitingItems as collect, isPrReviewWait } from './waiting-model.js';
+import { cellWaitingItems as collect, waitKindOf } from './waiting-model.js';
+import { requestCard } from './requests.js';
 import { pullRequestRow } from './pr-view.js';
 
 const caches = new WeakMap();
@@ -22,11 +23,18 @@ function waitingList(ctx, items, labelled, close = () => {}, selectedBeadId = nu
     const reply = item.threadId ? h('a', { class: 'hive-link-btn', href: hiveLink(item.cellId, item.threadId, item.repair ? item.messageId : null), dataset: { waitAction: 'reply' }, onclick: close }, item.kind === 'request' ? 'Open request' : 'Reply') : null;
     return h('li', { dataset: { waitId: item.id } }, labelled ? h('p', { class: 'hive-muted' }, item.beadIds.map(id => ctx.hive.beads[id]?.title || id).join(' · ')) : null,
       item.kind === 'pr' && !selectedBeadId && item.beadIds.length > 1 && item.pr.humanAttention?.state === 'cannot-fix' ? h('p', { class: 'hive-muted' }, `Queen help will be posted under “${bead.title}”.`) : null,
-      item.kind === 'pr' ? pullRequestRow(ctx, bead, item.pr) : [
+      item.merge ? mergeRequest(ctx, item) : item.kind === 'pr' ? pullRequestRow(ctx, bead, item.pr) : [
         h('strong', {}, item.title), h('p', {}, item.reason),
         h('div', { class: 'hive-pr-actions' }, reply,
           item.kind === 'agent' ? h('button', { type: 'button', class: 'hive-btn', dataset: { waitAction: 'session' }, onclick: () => { close(); ctx.ui.inspect(item.sessionId); } }, 'Open session') : null)]);
   }));
+}
+
+function mergeRequest(ctx, item) {
+  const cell = ctx.hive.cells[item.cellId];
+  const r = cell?.requests?.[item.requestId];
+  return h('div', { class: 'hive-merge-request' }, h('p', { class: 'hive-muted' }, 'The review approved this PR. Answering tells the queen whether to merge it now.'),
+    requestCard(r, { cell, graph: ctx.graph, api: ctx.api, ui: ctx.ui, ctx }));
 }
 
 export function waitingSection(ctx, bead) {
@@ -76,7 +84,7 @@ export function refreshWaitingMenu(ctx) {
   const { cellId, beadId, actionsOnly, waitKind } = menu.scope;
   const cell = ctx.hive.cells[cellId];
   if (!cell || (ctx.ui.cellId && ctx.ui.cellId() !== cellId)) { disposeWaitingMenu(); return; }
-  const items = cellWaitingItems(ctx, cell).filter(item => (!beadId || item.beadIds.includes(beadId)) && (!actionsOnly || item.kind !== 'message') && (!waitKind || (waitKind === 'pr' ? isPrReviewWait(item) : !isPrReviewWait(item))));
+  const items = cellWaitingItems(ctx, cell).filter(item => (!beadId || item.beadIds.includes(beadId)) && (!actionsOnly || item.kind !== 'message') && (!waitKind || waitKindOf(item) === waitKind));
   if (!items.length) { disposeWaitingMenu(); return; }
   const signature = menuSignature(items);
   if (signature === menu.signature) return;

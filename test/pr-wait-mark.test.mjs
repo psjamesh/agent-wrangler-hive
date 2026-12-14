@@ -21,16 +21,18 @@ function fixture() {
   return { bead, cell, pr, ctx, tile, request };
 }
 
-test('PR ready handoffs use their own mark, while native requests retain Needs You', () => {
+test('PR ready handoffs use their own mark, while native requests retain Needs You or the merge mark', () => {
   const f = fixture();
   assert.deepEqual(f.tile().marks.map(m => m.kind), ['pr']);
   for (const words of [f.tile().mark.title, f.tile().title, f.tile().ariaLabel]) assert.match(words, /PR needs review or merge/);
   f.request();
-  assert.deepEqual(f.tile().marks.map(m => m.kind), ['person', 'pr']);
+  assert.deepEqual(f.tile().marks.map(m => m.kind), ['merge', 'pr']);
   assert.match(f.tile().ariaLabel, /PR needs review or merge/);
   assert.equal(f.tile().marks[0].count, 1);
   assert.equal(f.tile().marks[1].count, 1);
   f.cell.pullRequests = [];
+  assert.deepEqual(f.tile().marks.map(m => m.kind), ['merge']);
+  f.cell.requests.input.kind = 'decision';
   assert.deepEqual(f.tile().marks.map(m => m.kind), ['person']);
 });
 
