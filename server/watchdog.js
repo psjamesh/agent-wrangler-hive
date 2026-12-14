@@ -24,6 +24,7 @@ import { observedWorkerActivityIndex, workerActivityIndex, workerLastActivity, s
 import { closeoutAttention, syncCloseouts } from './closeouts.js';
 import { DRIFT_KINDS, driftFlags, markDriftNotice, syncThreadDrift } from './thread-drift.js';
 import { humanMergeAsk, mergeWaitSubject } from './merge-wait.js';
+import { deliverMergeNotices, mergeNoticeFlags } from './merge-notices.js';
 
 export const WATCHDOG_DEFAULTS = Object.freeze({ workerMinutes: 30, idleMinutes: 30, reviewMinutes: 60, messageMinutes: 30, queenResponseMinutes: 30, waitHours: 24, deferredDays: 7, untrackedMinutes: 30, waitGraceMinutes: 30, humanWaitMinutes: 10, mergeWaitMinutes: 10, pickupHeldMinutes: 5, idleReadyMinutes: 15, escalateMinutes: 30 });
 const DAY_MS = 86400000;
@@ -338,6 +339,7 @@ export function collectWatchdog(rt, host, cell, now = Date.now(), index = watchd
     if (failure) add('pr_label_configuration', repo, 'unavailable', failure.at,
       `Hive PR labelling is unavailable for ${repo}: ${failure.message}. Repository label attempts are paused until ${new Date(failure.retryAt).toISOString()}.`, {});
   }
+  for (const flag of mergeNoticeFlags(cell, beads, ids)) add(flag.kind, flag.subject, flag.state, flag.since, flag.reason, flag.fields);
   const linkedSessions = new Map();
   for (const binding of doc.bindings?.[cell.id] || []) {
     if (!binding.active || !ids.has(binding.beadId) || beads[binding.beadId]?.status !== 'closed') continue;
@@ -510,6 +512,7 @@ export function createWatchdog({ runtime: rt, host, now = Date.now, setTimer = s
     if (!active()) return;
     if (usable()) await reconcileCiWaits(rt, host, now());
     if (usable()) await resolveLinkWaits(rt, host, now());
+    if (usable()) await deliverMergeNotices(rt, host, now()).catch(err => rt.log(`hive: could not deliver merge notices: ${err.message}`));
     if (!active() || (!usable() && !monitoringProblem(rt))) return;
     if (usable()) reconcileInactiveBindings(rt, host, now());
     if (usable()) syncCloseouts(rt, host, now());
