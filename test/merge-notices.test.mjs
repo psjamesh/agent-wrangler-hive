@@ -138,6 +138,18 @@ test('a cell without an owner sends the notice to the queen', async t => {
   assert.deepEqual(f.flags(), []);
 });
 
+test('a disabled hive keeps its notices queued until it is enabled', async t => {
+  const f = runtimeFixture(t);
+  f.merge();
+  f.rt.metadata.mutate(d => { d.cells.cell.enabled = false; });
+  await f.deliver();
+  assert.deepEqual(f.sent, []);
+  assert.equal(f.notice().state, 'pending');
+  f.rt.metadata.mutate(d => { d.cells.cell.enabled = true; });
+  await f.deliver();
+  assert.deepEqual(f.sent.map(s => s.id), ['worker']);
+});
+
 test('a closed cell gets no notice and no flag', async t => {
   const f = runtimeFixture(t);
   f.beads.work.status = 'closed';
@@ -189,6 +201,7 @@ test('a queued notice survives a restart; one interrupted mid-send is never rese
   f.merge();
   const reloaded = new HiveRuntime({ env: { AW_DATA_DIR: f.dir } });
   assert.equal(Object.values(reloaded.metadata.read().cells.cell.mergeNotices)[0].state, 'pending');
+  assert.equal(reloaded.metadata.read().mergeNoticesSince, 0);
   f.rt.metadata.mutate(d => { Object.values(d.cells.cell.mergeNotices)[0].state = 'sending'; });
   await f.deliver();
   assert.deepEqual(f.sent, []);

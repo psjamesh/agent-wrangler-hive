@@ -61,7 +61,7 @@ export async function deliverMergeNotices(rt, host, now = Date.now(), { timeoutM
     }
   });
   const pending = [];
-  for (const cell of rt.metadata.cells()) for (const [id, notice] of Object.entries(cell.mergeNotices || {})) {
+  for (const cell of rt.metadata.cells()) if (cell.enabled && !cell.snapshot) for (const [id, notice] of Object.entries(cell.mergeNotices || {})) {
     if (notice.state === 'pending') pending.push({ cell, id, notice });
   }
   for (const { cell, id, notice } of pending) {
