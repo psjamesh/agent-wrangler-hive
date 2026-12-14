@@ -23,7 +23,7 @@ export function requireStructuredWait(graph, bead) {
 const prerequisiteRefs = (graph, id) => JSON.stringify([...new Set(prerequisites(graph, id).map(e => e.prerequisite))].sort());
 const migratedAnnotation = (graph, bead, migration) => migration?.linkAnnotation?.text
   && migration.linkAnnotation.text === bead.waitingFor && migration.linkAnnotation.refs === prerequisiteRefs(graph, bead.id);
-const needsResolution = (graph, bead, migration) => bead.status !== 'closed' && !explicitResume(bead) && linksResolved(graph, bead.id)
+const needsResolution = (graph, bead, migration) => bead.status !== 'closed' && bead.status !== 'proposed' && !explicitResume(bead) && linksResolved(graph, bead.id)
   && (waitStatus(bead.status) || migratedAnnotation(graph, bead, migration));
 
 function recordResolution(doc, cellId, id, refs, at) {

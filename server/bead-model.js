@@ -12,10 +12,14 @@ export const HIVE_META = {
   watch: 'hive_watch',
   op: 'hive_op',
   cell: 'hive_cell',
+  proposed: 'hive_proposed',
 };
 
-export const OPEN_STATUSES = ['open', 'in_progress', 'deferred'];
-export const SETTABLE_STATUSES = ['open', 'in_progress', 'deferred'];
+export const OPEN_STATUSES = ['open', 'in_progress', 'deferred', 'proposed'];
+export const SETTABLE_STATUSES = ['open', 'in_progress', 'deferred', 'proposed'];
+export const RELEASE_STATUSES = ['open', 'in_progress', 'deferred'];
+export const PROPOSED_HELP = 'is proposed: nobody plans to start it. Promote it first with hive_update_bead (status "open"), then claim it.';
+export const storedStatus = status => status === 'proposed' ? 'deferred' : status;
 export const BLOCKED_STATUS_HELP = 'Status "blocked" is no longer stored. Link an open prerequisite with hive_link_beads (type "blocks", using a normal or external bead); waiting is derived from those links.';
 export const BLOCKING_EDGE_TYPES = new Set(['blocks', 'waits-for', 'conditional-blocks']);
 export const LINK_TYPES = ['blocks', 'related', 'tracks', 'discovered-from', 'validates', 'supersedes'];
@@ -99,6 +103,8 @@ export function normalizeIssue(raw) {
   const resume = asObject(decodeMeta(metadata[HIVE_META.resume]));
   const op = decodeMeta(metadata[HIVE_META.op]);
   const watchUrl = decodeMeta(metadata[HIVE_META.watch]);
+  const proposed = asObject(decodeMeta(metadata[HIVE_META.proposed]));
+  const isProposed = raw.status === 'deferred' && typeof proposed.at === 'string' && Boolean(proposed.at);
   return {
     id: raw.id,
     pickup: asObject(decodeMeta(metadata[HIVE_META.pickup])),
@@ -106,7 +112,8 @@ export function normalizeIssue(raw) {
     title: text(raw.title),
     kind: typeof kind === 'string' && kind ? kind : (raw.issue_type === 'epic' ? 'workstream' : 'work'),
     issueType: raw.issue_type || 'task',
-    status: raw.status || 'open',
+    status: isProposed ? 'proposed' : (raw.status || 'open'),
+    proposed: isProposed ? { at: proposed.at, ...(typeof proposed.by === 'string' ? { by: proposed.by } : {}) } : null,
     goal: text(raw.description),
     acceptance: text(raw.acceptance_criteria),
     summary: text(raw.notes),

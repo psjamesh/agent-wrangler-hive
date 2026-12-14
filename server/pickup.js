@@ -356,6 +356,7 @@ export async function setPickup(rt, host, actor, input, { automatic = false, now
       const launch = old?.launchId && rt.metadata.read().workerLaunches[old.launchId];
       if (bead.assignee || launch && (RESERVED_LAUNCH_STATES.has(launch.state) || launch.sessionId && host.sessions.get(launch.sessionId) && !host.sessions.get(launch.sessionId).archived)) throw new HiveError('Reconcile the previous launch/session and claim before rearming.', 'conflict');
     }
+    if (input.ready && bead.status === 'proposed') throw new HiveError(`${bead.id} is proposed: nobody plans to start it. Promote it with hive_update_bead (status "open") before marking it ready.`, 'refused');
     if (input.ready && (GROUP_KINDS.has(bead.kind) || ['external', 'decision'].includes(bead.kind) || !bead.goal.trim() || !bead.acceptance.trim() || bead.status === 'closed')) throw new HiveError('Readiness needs an open bounded work item with goal and acceptance.');
     const selected = profile || previous?.profile;
     if (input.ready && !selected) throw new HiveError('A readiness mark needs a valid launch profile.');

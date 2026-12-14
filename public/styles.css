@@ -792,6 +792,7 @@ body.light .hive-root { --hive-unread-bg: #edf3fc; }
 .hive-pm-busy .hive-pm-glyph { stroke: var(--hive-pm-busy-ink); }
 .hive-pm-waiting .hive-pm-line { stroke: var(--hive-pm-waiting); }
 .hive-pm-done .hive-pm-line { stroke: var(--hive-pm-done); }
+.hive-pm-glint { fill: none; stroke: var(--surface); stroke-width: 1.1; stroke-linecap: round; }
 
 .hive-bead.hive-status-closed:not(.has-ws) .hive-hex-rim { stroke: var(--border-muted, var(--border)); }
 .hive-legend-st { display: inline-flex; align-items: center; gap: 3px; }
@@ -815,6 +816,11 @@ body.light .hive-root { --hive-unread-bg: #edf3fc; }
 
 .hive-status-closed .hive-hex-text { fill: var(--fg-muted, var(--fg)); }
 .hive-status-deferred .hive-hex-text { opacity: 0.7; }
+.hive-status-proposed .hive-hex-text { opacity: 0.75; font-style: italic; }
+.hive-bead.hive-status-proposed .hive-hex-rim { stroke-dasharray: 1.5 3; }
+.hive-status-pill.hive-status-proposed { border-style: dashed; }
+.hive-proposed { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.hive-proposed p { margin: 0; }
 
 .hive-dot-inline {
   display: inline-block;
