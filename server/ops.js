@@ -1612,7 +1612,7 @@ export async function closeRecorded(rt, { cell, id, outcome, summary, reason, ad
   settleCompletionSuggestions(rt, cell.id, [id], { outcome, by: who });
   const workstreamRefresh = markWorkstreamRefresh(rt, cell, normalized, opId);
   try {
-    await rt.beads.update(id, { outcome, waitingFor: '', nextAction: '' }, who);
+    await rt.beads.update(id, { outcome, waitingFor: '', nextAction: '', ...(normalized.proposed ? { proposed: '' } : {}) }, who);
   } catch (err) {
     throw new BeadsError(err.code === 'uncertain' ? 'uncertain' : 'partial',
       `${id} is closed (reason "${outcome}: ..."), but recording its outcome field ${err.code === 'uncertain' ? 'has an unknown outcome' : 'failed'}: ${err.message}`);

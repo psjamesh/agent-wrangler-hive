@@ -792,6 +792,8 @@ body.light .hive-root { --hive-unread-bg: #edf3fc; }
 .hive-pm-busy .hive-pm-glyph { stroke: var(--hive-pm-busy-ink); }
 .hive-pm-waiting .hive-pm-line { stroke: var(--hive-pm-waiting); }
 .hive-pm-done .hive-pm-line { stroke: var(--hive-pm-done); }
+.hive-pm-tag { fill: var(--surface); stroke: var(--hive-pm-quiet); stroke-width: 1; }
+.hive-pm-tag-text { fill: var(--fg); font: 700 7.6px system-ui, sans-serif; text-anchor: middle; }
 
 .hive-bead.hive-status-closed:not(.has-ws) .hive-hex-rim { stroke: var(--border-muted, var(--border)); }
 .hive-legend-st { display: inline-flex; align-items: center; gap: 3px; }

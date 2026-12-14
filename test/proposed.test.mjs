@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { pickupFixture } from './helpers/pickup.mjs';
 import { behave, hardenedAdapter } from './helpers/beads-fake.mjs';
 import { fakeTimers } from './helpers/fake-timers.mjs';
-import { createBeads, updateBead, claimBead, releaseBead, readyBeads } from '../server/ops.js';
+import { createBeads, updateBead, claimBead, releaseBead, readyBeads, finishBead } from '../server/ops.js';
 import { createWatchdog, collectWatchdog } from '../server/watchdog.js';
 import { setPickup } from '../server/pickup.js';
 import { spawnWorker } from '../server/workers.js';
@@ -223,8 +223,11 @@ test('the map shows proposed distinctly from deferred, with words, a legend entr
   assert.match(markWords('proposed', bead), /^Proposed: .*never picked up/);
   assert.equal(STATUS_LABEL.proposed, 'Proposed');
   const shape = kind => walk(primaryMark(kind, kind)).map(e => e.getAttribute('d')).filter(Boolean).join(' ');
-  assert.ok(shape('proposed'));
-  assert.notEqual(shape('proposed'), shape('deferred'));
+  const mark = primaryMark('proposed', 'Proposed');
+  assert.equal(walk(mark).find(e => e.tagName === 'text')?.textContent, 'idea');
+  assert.ok(walk(mark).some(e => e.tagName === 'rect'));
+  assert.equal(shape('proposed'), '');
+  assert.ok(shape('deferred'));
   const key = legend();
   assert.match(key.textContent, /proposed: idea, not planned or picked up/);
   const hive = { beads: { r: { id: 'r', status: 'open' }, p: { id: 'p', parentId: 'r', status: 'proposed', kind: 'work' }, o: { id: 'o', parentId: 'r', status: 'open', kind: 'work' } }, edges: [] };
@@ -295,7 +298,19 @@ test('a marker left by close and reopen is cleared by the next status write and 
   assert.ok(flags(f).some(x => x.bead_id === 'a' && x.kind === 'deferred_due'));
 });
 
-test('the adapter clears the marker on other status writes, finishes and managed releases to deferred', async (t) => {
+test('finishing a proposed leaf clears its marker so a reopen is not proposed', async () => {
+  const f = await fixture();
+  await updateBead(f.rt, f.actor(), { bead_id: 'a', status: 'proposed' });
+  await f.rt.snapshots.refresh();
+  await finishBead(f.rt, f.actor(), { bead_id: 'a', outcome: 'dropped', summary: 'Not needed after all' });
+  assert.equal(f.live.a.status, 'closed');
+  assert.equal(f.live.a.metadata.hive_proposed, '');
+  f.live.a.status = 'deferred';
+  await f.rt.snapshots.refresh();
+  assert.equal(f.graph().beads.a.status, 'deferred');
+});
+
+test('the adapter clears the marker on other status writes and fenced finishes', async (t) => {
   const marker = 'hive_proposed=';
   const f = await hardenedAdapter(t, { clock: fakeTimers(), script: (args) => behave.ok(args[0] === 'show' ? JSON.stringify([{ id: 'hive-1', status: args.includes('--readonly') ? 'in_progress' : 'deferred', assignee: '' }]) : '{}') });
   await f.adapter.update('hive-1', { status: 'deferred' }, 'aw:human');
@@ -304,4 +319,17 @@ test('the adapter clears the marker on other status writes, finishes and managed
   assert.ok(!f.spawned.at(-1).args.includes(marker));
   await f.adapter.finishFenced('hive-1', { summary: 'Dropped', outcome: 'dropped', reason: 'dropped: no' }, 'aw:human', () => {});
   assert.ok(f.spawned.at(-1).args.includes(marker));
+});
+
+test('the adapter clears the marker when a managed release restores deferred', async (t) => {
+  const live = { id: 'hive-1', status: 'in_progress', assignee: 'aw:s' };
+  const f = await hardenedAdapter(t, { clock: fakeTimers(), script: (args) => {
+    if (args[0] === 'unclaim') live.assignee = '';
+    if (args[0] === 'update' && args.includes('--status')) live.status = args[args.indexOf('--status') + 1];
+    return behave.ok(args.includes('show') ? JSON.stringify([live]) : '{}');
+  } });
+  await f.adapter.release('hive-1', 'aw:s', { holder: 'aw:s', priorStatus: 'in_progress', status: 'deferred' });
+  const restore = f.spawned.find(s => s.args.includes('update') && s.args.includes('deferred'));
+  assert.ok(restore.args.includes('hive_proposed='));
+  assert.equal(live.status, 'deferred');
 });
