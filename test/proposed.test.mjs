@@ -7,6 +7,7 @@ import { fakeTimers } from './helpers/fake-timers.mjs';
 import { createBeads, updateBead, claimBead, releaseBead, readyBeads } from '../server/ops.js';
 import { createWatchdog, collectWatchdog } from '../server/watchdog.js';
 import { setPickup } from '../server/pickup.js';
+import { spawnWorker } from '../server/workers.js';
 import { normalizeIssue } from '../server/bead-model.js';
 import { configHandlers } from '../server/handlers.js';
 import { STATUS_LABEL, workCounts, countsSentence, childrenMap } from '../public/model.js';
@@ -69,7 +70,7 @@ test('promotion to open clears the marker and records who promoted it', async ()
   assert.equal(f.graph().beads.a.proposed, null);
 });
 
-test('proposed cells are never ready, claimable, launchable or marked ready', async () => {
+test('proposed cells are never ready, claimable, launched or marked ready', async () => {
   const f = await fixture();
   f.live.a.metadata.hive_pickup = {};
   await updateBead(f.rt, f.actor(), { bead_id: 'a', status: 'proposed' });
@@ -77,6 +78,8 @@ test('proposed cells are never ready, claimable, launchable or marked ready', as
   assert.ok(!readyBeads(f.rt, f.actor(), {}).ready.some(b => b.bead_id === 'a'));
   await assert.rejects(claimBead(f.rt, f.actor(), { bead_id: 'a' }), /proposed.*Promote it first/);
   await assert.rejects(setPickup(f.rt, f.host, f.actor(), { bead_id: 'a', ready: true, profile: f.profile }), /proposed.*Promote it/);
+  await assert.rejects(spawnWorker(f.rt, f.host, f.actor(), { bead_id: 'a', ...f.profile }), /proposed.*Promote it first/);
+  assert.equal(f.spawned.length, 0);
   assert.equal(f.live.a.assignee, undefined);
 });
 
@@ -250,4 +253,55 @@ test('the details control proposes open work and promotes proposed work', (t) =>
   assert.equal(proposedControl(ctx, cell, { id: 'c', kind: 'work', status: 'in_progress', ownerSessionId: 's' }), null);
   assert.equal(proposedControl(ctx, cell, { id: 'ws', kind: 'workstream', status: 'open' }), null);
   assert.equal(walk(proposedControl(ctx, { ...cell, enabled: false }, { id: 'b', kind: 'work', status: 'proposed' })).some(e => e.tagName === 'button'), false);
+});
+
+test('a proposed cell cannot become a cluster or external, even alongside a repeated proposed status', async () => {
+  const f = await fixture();
+  await updateBead(f.rt, f.actor(), { bead_id: 'a', status: 'proposed' });
+  await f.rt.snapshots.refresh();
+  for (const kind of ['workstream', 'external']) {
+    await assert.rejects(updateBead(f.rt, f.actor(), { bead_id: 'a', status: 'proposed', kind }), /only work items can be proposed/);
+  }
+  assert.equal(f.live.a.metadata.hive_kind, 'work');
+  await assert.rejects(updateBead(f.rt, f.actor(), { bead_id: 'b', status: 'proposed', kind: 'workstream' }), /only work items can be proposed/);
+});
+
+test('a fresh export that shows the cell proposed refuses a kind change to a cluster', async () => {
+  const f = await fixture();
+  await f.rt.snapshots.refresh();
+  const update = f.rt.beads.update;
+  f.rt.beads.update = async (...args) => {
+    f.live.a.status = 'deferred';
+    f.live.a.metadata.hive_proposed = { at: '2026-01-01T00:00:00.000Z', by: 'aw:queen' };
+    return update(...args);
+  };
+  await assert.rejects(updateBead(f.rt, f.actor(), { bead_id: 'a', kind: 'external' }), /only work items can be proposed/);
+});
+
+test('a marker left by close and reopen is cleared by the next status write and never hides a real deferral', async () => {
+  const f = await fixture();
+  await updateBead(f.rt, f.actor(), { bead_id: 'a', status: 'proposed' });
+  f.live.a.status = 'closed';
+  f.live.a.status = 'open';
+  assert.ok(f.live.a.metadata.hive_proposed.at, 'bd keeps metadata across close and reopen');
+  await f.rt.snapshots.refresh();
+  assert.equal(f.graph().beads.a.status, 'open');
+  const out = await updateBead(f.rt, f.actor(), { bead_id: 'a', status: 'deferred', resume_review_at: '2026-01-02' });
+  assert.ok(!out.updated.includes('proposed'));
+  assert.equal(f.live.a.metadata.hive_proposed, '');
+  await f.rt.snapshots.refresh();
+  assert.equal(f.graph().beads.a.status, 'deferred');
+  f.advance(Date.parse('2026-01-03T00:00:00Z') - f.now());
+  assert.ok(flags(f).some(x => x.bead_id === 'a' && x.kind === 'deferred_due'));
+});
+
+test('the adapter clears the marker on other status writes, finishes and managed releases to deferred', async (t) => {
+  const marker = 'hive_proposed=';
+  const f = await hardenedAdapter(t, { clock: fakeTimers(), script: (args) => behave.ok(args[0] === 'show' ? JSON.stringify([{ id: 'hive-1', status: args.includes('--readonly') ? 'in_progress' : 'deferred', assignee: '' }]) : '{}') });
+  await f.adapter.update('hive-1', { status: 'deferred' }, 'aw:human');
+  assert.ok(f.spawned.at(-1).args.includes(marker));
+  await f.adapter.update('hive-1', { title: 'No status' }, 'aw:human');
+  assert.ok(!f.spawned.at(-1).args.includes(marker));
+  await f.adapter.finishFenced('hive-1', { summary: 'Dropped', outcome: 'dropped', reason: 'dropped: no' }, 'aw:human', () => {});
+  assert.ok(f.spawned.at(-1).args.includes(marker));
 });

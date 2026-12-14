@@ -892,6 +892,7 @@ export function createBeadsAdapter({
     if (patch.acceptance !== undefined) args.push('--acceptance', patch.acceptance);
     if (patch.summary !== undefined) args.push(...notesArgs(patch));
     if (patch.status !== undefined) args.push('--status', storedStatus(patch.status));
+    if (patch.status !== undefined && patch.status !== 'proposed' && patch.proposed === undefined) args.push('--set-metadata', `${HIVE_META.proposed}=`);
     if (patch.issueType !== undefined) args.push('--type', patch.issueType);
     if (patch.parentId !== undefined) {
       if (patch.parentId) checkId(patch.parentId, 'parent id');
@@ -1004,6 +1005,7 @@ export function createBeadsAdapter({
       const guardedStatus = (next, expectedHolder, expectedStatus) => [
         'update', id, '--json', '--actor', actor || HUMAN_ACTOR,
         '--if-assignee', expectedHolder, '--if-status', expectedStatus, '--status', next,
+        ...(next === 'deferred' ? ['--set-metadata', `${HIVE_META.proposed}=`] : []),
       ];
       if (priorStatus === 'blocked' || priorStatus === 'deferred') {
         await step('prepare', guardedStatus('open', holder, priorStatus));
@@ -1065,7 +1067,7 @@ export function createBeadsAdapter({
     const writes = [
       { args: updateArgs(id, { summary, ...(evidence ? { evidence } : {}) }, who), label: `Updating ${id}` },
       { args: (checkId(id), ['close', id, '--reason', reason, '--json', '--actor', who]), label: `Closing ${id}` },
-      { args: updateArgs(id, { outcome, waitingFor: '', nextAction: '' }, who), label: `Recording the outcome of ${id}` },
+      { args: updateArgs(id, { outcome, waitingFor: '', nextAction: '', proposed: '' }, who), label: `Recording the outcome of ${id}` },
     ];
     const exe = state.executable;
     return enqueue(async () => {

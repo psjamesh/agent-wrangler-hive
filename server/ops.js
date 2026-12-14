@@ -1114,16 +1114,16 @@ export async function updateBead(rt, actor, input, { preflight } = {}) {
   }
   const proposing = patch.status === 'proposed' && bead.status !== 'proposed';
   const promoting = bead.status === 'proposed' && patch.status !== undefined && patch.status !== 'proposed';
-  if (proposing) {
+  const endsProposed = (patch.status ?? bead.status) === 'proposed';
+  if (endsProposed) {
     if (isRoot) throw new HiveError('The hive goal cannot be proposed.');
-    requireProposable(patch.kind ?? bead.kind, id);
+    requireProposable(finalKind, id);
+  }
+  if (proposing) {
     if (bead.assignee) throw new HiveError(`${id} is claimed by ${bead.assignee}. Release the claim before marking it proposed.`, 'refused');
     patch.proposed = { at: new Date().toISOString(), by: actorFor(actor.sessionId) };
     if (bead.pickup?.armed || !bead.pickup?.held) patch.pickup = { ...bead.pickup, armed: false, held: true };
-  } else if (bead.status === 'proposed' && patch.kind !== undefined && patch.status === undefined) {
-    requireProposable(patch.kind, id);
-  }
-  if (promoting) patch.proposed = '';
+  } else if (patch.status !== undefined && patch.status !== 'proposed') patch.proposed = '';
   let targetCell = cell;
   if (input.parent_id !== undefined) {
     if (isRoot) throw new HiveError('The hive root cannot be moved.');
@@ -1173,6 +1173,7 @@ export async function updateBead(rt, actor, input, { preflight } = {}) {
   const validatesWait = input.status !== undefined || resumeAt !== undefined || resumeAfter !== undefined;
   if (validatesWait) requireStructuredWait(rt.snapshots.graph, { ...bead, ...patch });
   const affectsCapacity = patch.status !== undefined || patch.kind !== undefined || patch.parentId !== undefined;
+  const reported = () => Object.keys(patch).filter(k => k !== 'proposed' || proposing || promoting);
   let applied = null;
   return withLocks([`bead:${id}`, ...(affectsCapacity ? [ADMISSION_LOCK] : [])], async () => {
     let parentId = bead.parentId;
@@ -1182,7 +1183,7 @@ export async function updateBead(rt, actor, input, { preflight } = {}) {
       parentId = fresh.parent || normalizeIssue(fresh).parentId;
     }
     const affected = [...new Set([id, ...(patch.parentId !== undefined ? [parentId, patch.parentId] : [])].filter(Boolean))];
-    return journaled(rt, { kind: 'update-bead', cellId: cell.id, actor: actorFor(actor.sessionId), summary: `Update ${id}`, beadIds: affected, intent: { beadId: id, fields: Object.keys(patch) } }, async (opId, phase) => {
+    return journaled(rt, { kind: 'update-bead', cellId: cell.id, actor: actorFor(actor.sessionId), summary: `Update ${id}`, beadIds: affected, intent: { beadId: id, fields: reported() } }, async (opId, phase) => {
       if (add.length || removeLabels.length) {
         const fresh = await rt.beads.show(id);
         if (!fresh) throw new HiveError(`Cell ${id} no longer exists.`);
@@ -1206,6 +1207,7 @@ export async function updateBead(rt, actor, input, { preflight } = {}) {
         if (reshaped) requireClusteredMove(rt, targetCell, graph.beads, id, { ...current, ...patch }, { steward: stewardIn(rt, actor, targetCell.id), moved: patch.parentId !== undefined });
         if (patch.parentId !== undefined) requireFolderParent(graph.beads[patch.parentId], targetCell.rootBeadId, `Cell ${id}`);
         if (patch.kind !== undefined) requireFolderKindChange(rt, cell.id, graph, current, patch.kind);
+        if ((patch.status ?? current.status) === 'proposed') requireProposable(patch.kind ?? current.kind, id);
         if (!affectsCapacity) return;
         const nextBead = { ...current, ...patch };
         if (patch.kind === 'external') {
@@ -1244,10 +1246,10 @@ export async function updateBead(rt, actor, input, { preflight } = {}) {
         const current = await rt.beads.show(id);
         if (current) applied = normalizeIssue(current);
       } catch { applied = null; }
-      return { journal: { fields: Object.keys(patch) } };
+      return { journal: { fields: reported() } };
     });
   }).then((out) => {
-    const result = { op_id: out.opId, bead_id: id, updated: Object.keys(patch) };
+    const result = { op_id: out.opId, bead_id: id, updated: reported() };
     if (patch.waitingFor !== undefined || patch.nextAction !== undefined) {
       const doc = rt.metadata.read();
       const merged = applied || { ...bead, ...patch };
