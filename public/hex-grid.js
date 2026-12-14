@@ -270,6 +270,7 @@ const PRIMARY_SHAPES = {
   closed: [['path', { d: 'M-3.4,0 L3.4,0', class: 'hive-pm-line' }]],
   waiting: [['path', { d: 'M-3.6,-3.6 L3.6,3.6 M3.6,-3.6 L-3.6,3.6', class: 'hive-pm-line' }]],
   deferred: [['path', { d: 'M-2.1,-3.6 V3.6 M2.1,-3.6 V3.6', class: 'hive-pm-line' }]],
+  proposed: [['path', { d: 'M-1.5,2.4 H1.5 M-1,4 H1 M-1.5,2.4 C-1.5,1 -3.3,0.2 -3.3,-1.6 A3.3,3.3 0 1,1 3.3,-1.6 C3.3,0.2 1.5,1 1.5,2.4', class: 'hive-pm-line' }]],
 };
 
 const PR_PATH = 'M1.5 3.25a2.25 2.25 0 1 1 3 2.122v5.256a2.251 2.251 0 1 1-1.5 0V5.372A2.25 2.25 0 0 1 1.5 3.25Zm5.677-.177L9.573.677A.25.25 0 0 1 10 .854V2.5h1A2.5 2.5 0 0 1 13.5 5v5.628a2.251 2.251 0 1 1-1.5 0V5a1 1 0 0 0-1-1h-1v1.646a.25.25 0 0 1-.427.177L7.177 3.427a.25.25 0 0 1 0-.354ZM3.75 2.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm0 9.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm8.25.75a.75.75 0 1 0 1.5 0 .75.75 0 0 0-1.5 0Z';
@@ -315,7 +316,7 @@ export function primaryMark(kind, title, x = 0, y = 0, scale = 1) {
   if (!shapes) return null;
   return h('svg:g', { class: `hive-pm hive-pm-${kind}`, transform: `translate(${x.toFixed(1)} ${y.toFixed(1)}) scale(${scale.toFixed(2)})` },
     h('svg:title', {}, title),
-    ['waiting', 'approved', 'external', 'recorded-wait', 'untracked', 'pickup', 'in-progress', 'deferred', 'done', 'closed'].includes(kind) ? null : h('svg:circle', { r: String(MARK_R), class: 'hive-pm-bg' }),
+    ['waiting', 'approved', 'external', 'recorded-wait', 'untracked', 'pickup', 'in-progress', 'deferred', 'proposed', 'done', 'closed'].includes(kind) ? null : h('svg:circle', { r: String(MARK_R), class: 'hive-pm-bg' }),
     shapes);
 }
 

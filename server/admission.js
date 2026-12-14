@@ -1,5 +1,5 @@
 import { activeWorkerRestores } from './worker-restores.js';
-import { buildGraph, descendantIds, GROUP_KINDS } from './bead-model.js';
+import { buildGraph, descendantIds, GROUP_KINDS, PROPOSED_HELP } from './bead-model.js';
 import { HiveError } from './ops.js';
 import { liveClaimant } from './tracking.js';
 import { OPEN_REVIEW_STATES } from './review-state.js';
@@ -113,6 +113,7 @@ export function checkAdmission(rt, graph, beadId, { sessionId, launchId = null, 
   if (!bead || bead.status === 'closed') throw new HiveError(`Bead ${beadId} is missing or closed.`, 'conflict');
   if (bead.kind === 'external') throw new HiveError(`External prerequisite ${beadId} is never claimable work. Close it when the outside prerequisite is met.`, 'refused');
   if (GROUP_KINDS.has(bead.kind)) throw new HiveError(clusterWorkRefusal(beadId), 'refused');
+  if (bead.status === 'proposed' && !review) throw new HiveError(`Bead ${beadId} ${PROPOSED_HELP}`, 'refused');
   for (const launch of Object.values(rt.metadata.read().workerLaunches || {})) {
     if (launch.beadId === beadId && RESERVED_LAUNCH_STATES.has(launch.state) && launch.id !== launchId) throw new HiveError(`Bead ${beadId} is reserved by launch ${launch.id}. Reconcile that launch first.`, 'conflict');
   }

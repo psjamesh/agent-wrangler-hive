@@ -1,4 +1,4 @@
-import { BLOCKED_STATUS_HELP } from './bead-model.js';
+import { BLOCKED_STATUS_HELP, PROPOSED_HELP, normalizeIssue, storedStatus } from './bead-model.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile as nodeExecFile } from 'node:child_process';
@@ -776,7 +776,7 @@ export function createBeadsAdapter({
 
   function metaFields(fields) {
     const out = [];
-    for (const [key, metaKey] of [['pickup', HIVE_META.pickup], ['kind', HIVE_META.kind], ['nextAction', HIVE_META.nextAction], ['waitingFor', HIVE_META.waitingFor], ['evidence', HIVE_META.evidence], ['outcome', HIVE_META.outcome], ['resume', HIVE_META.resume], ['watchUrl', HIVE_META.watch]]) {
+    for (const [key, metaKey] of [['pickup', HIVE_META.pickup], ['kind', HIVE_META.kind], ['nextAction', HIVE_META.nextAction], ['waitingFor', HIVE_META.waitingFor], ['evidence', HIVE_META.evidence], ['outcome', HIVE_META.outcome], ['resume', HIVE_META.resume], ['watchUrl', HIVE_META.watch], ['proposed', HIVE_META.proposed]]) {
       if (fields[key] !== undefined) out.push([metaKey, encodeMeta(fields[key])]);
     }
     return out;
@@ -808,7 +808,7 @@ export function createBeadsAdapter({
           ...(n.goal ? { description: n.goal } : {}),
           ...(n.acceptance ? { acceptance_criteria: n.acceptance } : {}),
           ...(n.summary ? { notes: n.summary } : {}),
-          ...(n.status ? { status: n.status } : {}),
+          ...(n.status ? { status: storedStatus(n.status) } : {}),
           ...(n.parentKey ? { parent_key: n.parentKey } : {}),
           ...(n.parentId ? { parent_id: n.parentId } : {}),
           metadata,
@@ -861,7 +861,7 @@ export function createBeadsAdapter({
         const guardedArgs = [...args];
         if (guard) {
           if (typeof guard.assignee !== 'string' || typeof guard.status !== 'string') throw new BeadsError('invalid', 'An update guard needs an assignee and status.');
-          guardedArgs.push('--if-assignee', guard.assignee, '--if-status', guard.status);
+          guardedArgs.push('--if-assignee', guard.assignee, '--if-status', storedStatus(guard.status));
         }
         const res = invalidated(exe) ? STALE : await spawnOnce(exe, guardedArgs, { cwd: workspaceDir, timeout: WRITE_TIMEOUT_MS });
         writeOutcome(res, `Updating ${id}`);
@@ -891,7 +891,7 @@ export function createBeadsAdapter({
     if (patch.goal !== undefined) args.push('--description', patch.goal);
     if (patch.acceptance !== undefined) args.push('--acceptance', patch.acceptance);
     if (patch.summary !== undefined) args.push(...notesArgs(patch));
-    if (patch.status !== undefined) args.push('--status', patch.status);
+    if (patch.status !== undefined) args.push('--status', storedStatus(patch.status));
     if (patch.issueType !== undefined) args.push('--type', patch.issueType);
     if (patch.parentId !== undefined) {
       if (patch.parentId) checkId(patch.parentId, 'parent id');
@@ -951,6 +951,7 @@ export function createBeadsAdapter({
       if (current.assignee === actor) return { issue: current, already: true };
       if (current.assignee) throw new BeadsError('conflict', `Bead ${id} is already claimed by ${current.assignee}.`, { holder: current.assignee });
       if (current.status === 'closed') throw new BeadsError('refused', `Bead ${id} is closed; reopen it before claiming.`);
+      if (normalizeIssue(current).status === 'proposed') throw new BeadsError('refused', `Bead ${id} ${PROPOSED_HELP}`);
       const res = invalidated(exe) ? STALE : await spawnOnce(exe, ['update', id, '--if-assignee', '', '--assignee', actor, '--status', 'in_progress', '--json', '--actor', actor], { cwd: workspaceDir, timeout: WRITE_TIMEOUT_MS });
       writeOutcome(res, `Claiming ${id}`);
       return { issue: firstIssue(parseJson(res.stdout)), already: false };

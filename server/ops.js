@@ -17,7 +17,7 @@ import { archiveFenced, fencedMessage } from './archive-fence.js';
 import { assertAllowedReviewer } from './review-policy.js';
 import { BeadsError, storeWaitAdvice } from './beads.js';
 import {
-  BLOCKED_STATUS_HELP, actorFor, issueTypeForKind, GROUP_KINDS, isBeadId, isSessionId, SETTABLE_STATUSES, LINK_TYPES, OUTCOMES, OPEN_STATUSES, descendantIds, normalizeIssue, buildGraph,
+  BLOCKED_STATUS_HELP, actorFor, issueTypeForKind, GROUP_KINDS, isBeadId, isSessionId, SETTABLE_STATUSES, RELEASE_STATUSES, PROPOSED_HELP, storedStatus, LINK_TYPES, OUTCOMES, OPEN_STATUSES, descendantIds, normalizeIssue, buildGraph,
 } from './bead-model.js';
 import { requireNonHelper, AccessError, COORDINATING_ROLES, requireBeadAccess, requireCoordinator, requireQueen, cellOfBead, requireCompleteHierarchy, waitForHierarchy, resolveCaller, participation } from './access.js';
 import { layoutBase, stackable } from '../public/layout-base.js';
@@ -637,7 +637,7 @@ export function checkTarget(op) {
 export function managedReleaseIntent(op) {
   const i = op?.kind === 'release' ? op.intent : null;
   return i && isBeadId(i.beadId) && typeof i.holder === 'string' && i.holder
-    && [...SETTABLE_STATUSES, 'blocked'].includes(i.priorStatus) && [...SETTABLE_STATUSES, 'blocked'].includes(i.status) ? i : null;
+    && [...RELEASE_STATUSES, 'blocked'].includes(i.priorStatus) && [...RELEASE_STATUSES, 'blocked'].includes(i.status) ? i : null;
 }
 
 export function reopenIntent(op) {
@@ -910,9 +910,10 @@ export async function createBeads(rt, actor, { beads = [], links = [] }) {
     if (status === 'blocked') throw new HiveError(BLOCKED_STATUS_HELP, 'refused');
     if (status !== undefined && !SETTABLE_STATUSES.includes(status)) throw new HiveError(`beads[${i}].status must be one of ${SETTABLE_STATUSES.join(', ')}.`);
     if (status === 'in_progress' && !GROUP_KINDS.has(kind)) throw new HiveError('Create work as open, then claim it with hive_claim_bead before starting it.');
+    if (status === 'proposed') requireProposable(kind, `beads[${i}]`);
     return {
       key: ref,
-      pickup: { automatic: true, held: b.hold === true || !['queen', 'human'].includes(actor.role), notBefore: Date.now() + 120000 },
+      pickup: { automatic: true, held: b.hold === true || status === 'proposed' || !['queen', 'human'].includes(actor.role), notBefore: Date.now() + 120000 },
       title: text(b.title, `beads[${i}].title`, LIMITS.title, { required: true }),
       kind,
       issueType: issueTypeForKind(kind),
@@ -974,7 +975,9 @@ export async function createBeads(rt, actor, { beads = [], links = [] }) {
   let clusterOf = clustersFrom(rt.snapshots.graph.beads);
   const affected = [...new Set([...nodes.map((n) => n.parentId), ...edges.flatMap((e) => [e.fromId, e.toId])].filter(Boolean))];
   const out = await journaled(rt, { kind: 'create-beads', cellId: cell.id, actor: actorFor(actor.sessionId), summary: `Create ${nodes.length} cell(s)`, beadIds: affected }, async (opId, phase) => {
-    const { ids } = await rt.beads.createMany({ nodes, edges }, actorFor(actor.sessionId), opId, (context) => {
+    const proposedMark = { at: new Date().toISOString(), by: actorFor(actor.sessionId) };
+    const stored = nodes.map(n => n.status === 'proposed' ? { ...n, status: storedStatus(n.status), proposed: proposedMark } : n);
+    const { ids } = await rt.beads.createMany({ nodes: stored, edges }, actorFor(actor.sessionId), opId, (context) => {
       const fresh = exportedGraph(context).beads;
       for (const n of nodes) if (n.parentId) requireFolderParent(fresh[n.parentId], cell.rootBeadId, `New cell "${n.title}"`);
       requireClusteredNodes(rt, cell, nodes, refs, stewardIn(rt, actor, cell.id), fresh);
@@ -1071,6 +1074,16 @@ function requireClusteredNodes(rt, cell, nodes, refs, steward, beads = rt.snapsh
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
 
+function requireProposable(kind, where) {
+  if (GROUP_KINDS.has(kind) || kind === 'external') throw new HiveError(`${where}: only work items can be proposed; clusters and external prerequisites cannot.`);
+}
+
+function promotionEvidence(bead, status, by) {
+  const proposedBy = bead.proposed?.by ? ` by ${bead.proposed.by}` : '';
+  const proposedAt = bead.proposed?.at ? ` on ${bead.proposed.at.slice(0, 10)}` : '';
+  return { label: `Promoted from proposed to ${status}`, url: null, detail: `Proposed${proposedBy}${proposedAt}.`, kind: 'status', by, at: new Date().toISOString() };
+}
+
 export async function updateBead(rt, actor, input, { preflight } = {}) {
   actor = await waitForWritable(rt, actor);
   const id = beadIdArg(input.bead_id, 'bead_id');
@@ -1099,6 +1112,18 @@ export async function updateBead(rt, actor, input, { preflight } = {}) {
     if (bead.status === 'closed') throw new HiveError(`Cell ${id} is closed. Reopening is a human or queen decision; publish the reason if it should reopen.`);
     patch.status = input.status;
   }
+  const proposing = patch.status === 'proposed' && bead.status !== 'proposed';
+  const promoting = bead.status === 'proposed' && patch.status !== undefined && patch.status !== 'proposed';
+  if (proposing) {
+    if (isRoot) throw new HiveError('The hive goal cannot be proposed.');
+    requireProposable(patch.kind ?? bead.kind, id);
+    if (bead.assignee) throw new HiveError(`${id} is claimed by ${bead.assignee}. Release the claim before marking it proposed.`, 'refused');
+    patch.proposed = { at: new Date().toISOString(), by: actorFor(actor.sessionId) };
+    if (bead.pickup?.armed || !bead.pickup?.held) patch.pickup = { ...bead.pickup, armed: false, held: true };
+  } else if (bead.status === 'proposed' && patch.kind !== undefined && patch.status === undefined) {
+    requireProposable(patch.kind, id);
+  }
+  if (promoting) patch.proposed = '';
   let targetCell = cell;
   if (input.parent_id !== undefined) {
     if (isRoot) throw new HiveError('The hive root cannot be moved.');
@@ -1136,6 +1161,7 @@ export async function updateBead(rt, actor, input, { preflight } = {}) {
     patch.resume = '';
   }
   const add = withHumanAnswerPins(rt, cell.id, id, evidenceInput(input.add_evidence, actor.sessionId ? actorFor(actor.sessionId) : 'aw:human'));
+  if (promoting) add.push(promotionEvidence(bead, patch.status, actorFor(actor.sessionId)));
   requireApprovedMergeHead(rt, cell.id, id, add);
   const removeLabels = Array.isArray(input.remove_evidence_labels) ? input.remove_evidence_labels.slice(0, 50).map(String) : [];
   for (const k of Object.keys(patch)) if (patch[k] === undefined) delete patch[k];
@@ -1169,7 +1195,7 @@ export async function updateBead(rt, actor, input, { preflight } = {}) {
       }
       const refreshToken = rt.metadata.read().workstreamRefresh?.[id]?.token;
       let pickupBefore = null;
-      const written = await rt.beads.update(id, patch, actorFor(actor.sessionId), affectsCapacity || validatesWait || expectedUpdatedAt || bead.pickup?.armed ? (context) => {
+      const written = await rt.beads.update(id, patch.status === 'proposed' ? { ...patch, status: storedStatus(patch.status) } : patch, actorFor(actor.sessionId), affectsCapacity || validatesWait || expectedUpdatedAt || bead.pickup?.armed ? (context) => {
         const graph = exportedGraph(context);
         const current = graph.beads[id];
         if (!current) throw new HiveError(`Cell ${id} no longer exists.`, 'conflict');
@@ -1196,7 +1222,8 @@ export async function updateBead(rt, actor, input, { preflight } = {}) {
         const next = { ...graph, beads: { ...graph.beads, [id]: { ...graph.beads[id], ...patch } } };
         const after = capacity(rt, next);
         if (after.limit && after.used > after.limit && after.used > before.used) throw new HiveError(`Hive's global work limit is ${after.limit}; this update would use ${after.used} slots. Raise it to the queen with hive_request_input instead of recording it in the bead summary.`, 'busy');
-        if (startsWork) return { assignee: current.assignee, status: current.status };
+        if (proposing && current.assignee) throw new HiveError(`${id} was claimed meanwhile. Release the claim before marking it proposed.`, 'conflict');
+        if (startsWork) return { assignee: current.assignee, status: storedStatus(current.status) };
       } : undefined);
       phase.applied = true;
       if (patch.parentId !== undefined) {
@@ -1296,6 +1323,7 @@ export async function claimBead(rt, actor, { bead_id }, { launchId = null, reval
   if (cell.rootBeadId === id) throw new HiveError('The hive goal is not claimed; claim a piece of work under it.');
   if (GROUP_KINDS.has(bead.kind)) throw new HiveError(clusterWorkRefusal(id), 'refused');
   if (bead.status === 'closed') throw new HiveError(`Cell ${id} is closed.`);
+  if (bead.status === 'proposed') throw new HiveError(`Cell ${id} ${PROPOSED_HELP}`, 'refused');
   const who = actorFor(actor.sessionId);
   const out = await withLocks([ADMISSION_LOCK, `bead:${id}`], () => journaled(rt, { kind: 'claim', cellId: cell.id, actor: who, summary: `Claim ${id}`, beadIds: [id], intent: { beadId: id, assignee: who } }, async (opId, phase) => {
     const res = await rt.beads.claim(id, who, (context) => {
@@ -1326,7 +1354,8 @@ export async function releaseBead(rt, actor, { bead_id, reason, force, status })
   const who = actorFor(actor.sessionId);
   const cleanReason = text(reason, 'reason', LIMITS.short) || '';
   if (status === 'blocked') throw new HiveError(BLOCKED_STATUS_HELP, 'refused');
-  if (status !== undefined && !SETTABLE_STATUSES.includes(status)) throw new HiveError(`status must be one of ${SETTABLE_STATUSES.join(', ')}.`);
+  if (status === 'proposed') throw new HiveError('A claimed cell cannot be released as proposed. Release it, then set status "proposed" with hive_update_bead.', 'refused');
+  if (status !== undefined && !RELEASE_STATUSES.includes(status)) throw new HiveError(`status must be one of ${RELEASE_STATUSES.join(', ')}.`);
   return withLock(`bead:${id}`, async () => {
     const fresh = await rt.beads.show(id);
     if (!fresh) throw new HiveError(`Cell ${id} no longer exists.`);
@@ -1349,7 +1378,7 @@ export async function releaseBead(rt, actor, { bead_id, reason, force, status })
 }
 
 async function releaseWithStatus(rt, { cellId, actor, id, fresh, reason, status = fresh.status, summary, check }) {
-  if (!SETTABLE_STATUSES.includes(fresh.status)) throw new HiveError(`Cannot release ${id} in status ${fresh.status}.`, 'refused');
+  if (!RELEASE_STATUSES.includes(fresh.status)) throw new HiveError(`Cannot release ${id} in status ${fresh.status}.`, 'refused');
   const holder = fresh.assignee;
   return journaled(rt, { kind: 'release', cellId, actor, summary, beadIds: [id],
     intent: { beadId: id, holder, priorStatus: fresh.status, status } }, async (opId, phase) => {
@@ -1374,7 +1403,7 @@ export async function releaseArchivedBead(rt, host, { beadId, sessionId, cellId 
     ensureWritable(rt);
     if (rt.host !== host || !host.sessions.get(sessionId)?.archived || activeWorkerRestores(rt).has(sessionId)) return { released: false };
     const fresh = await rt.beads.show(beadId);
-    if (!fresh || fresh.assignee !== actorFor(sessionId) || !SETTABLE_STATUSES.includes(fresh.status)) return { released: false };
+    if (!fresh || fresh.assignee !== actorFor(sessionId) || !RELEASE_STATUSES.includes(fresh.status)) return { released: false };
     if (rt.host !== host || !host.sessions.get(sessionId)?.archived || activeWorkerRestores(rt).has(sessionId)) return { released: false };
     const out = await releaseWithStatus(rt, { cellId, actor: 'hive', id: beadId, fresh,
       reason: `Session ${sessionId} was archived.`, summary: `Release archived session ${sessionId}'s claim on ${beadId}`,

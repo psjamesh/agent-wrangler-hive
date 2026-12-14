@@ -1,6 +1,6 @@
 import { activeWorkerRestores } from './worker-restores.js';
 import { recoverReviews } from './reviews.js';
-import { SETTABLE_STATUSES } from './bead-model.js';
+import { OPEN_STATUSES } from './bead-model.js';
 import { releaseArchivedBead, withLock } from './ops.js';
 import { ADMISSION_LOCK, RESERVED_LAUNCH_STATES } from './admission.js';
 
@@ -20,7 +20,7 @@ export async function releaseArchivedClaims(rt, host, sessionId = null) {
   };
   for (const bead of Object.values(graph.beads)) {
     const owner = bead.ownerSessionId;
-    if (!owner || (sessionId && owner !== sessionId) || !SETTABLE_STATUSES.includes(bead.status) || !host.sessions.get(owner)?.archived) continue;
+    if (!owner || (sessionId && owner !== sessionId) || !OPEN_STATUSES.includes(bead.status) || !host.sessions.get(owner)?.archived) continue;
     const cellId = cellFor(bead.id);
     if (!cellId) continue;
     try {

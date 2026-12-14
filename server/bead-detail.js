@@ -37,6 +37,7 @@ export function slimBead(runtime, graph, id, { root = false, historyRecords = ru
   for (const key of ['reviewState', 'reviewStale', 'reviewWorking']) if (key in full) out[key] = full[key];
   if (full.review) out.review = slimReview(full.review);
   out.untracked = full.untracked;
+  if (full.proposed) out.proposed = full.proposed;
   out.historyVersion = createHash('sha256').update(JSON.stringify(beadHistory(historyRecords, full))).digest('hex').slice(0, 16);
   if (graph.beads[id]?.pickup?.workerProfile) out.hasWorkerProfile = true;
   if (full.pickup.armed || full.pickup.armToken) {

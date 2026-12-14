@@ -168,6 +168,7 @@ export function collectWatchdog(rt, host, cell, now = Date.now(), index = watchd
   }
   const idleAvailable = open.some(bead => idleReadyCandidate(bead, cell)) && idleReadyAvailable(rt, host, cell);
   for (const bead of open) {
+    if (bead.status === 'proposed') continue;
     const idleProblem = idleReadyProblem(rt, host, cell, bead, rt.snapshots.graph, now, idleAvailable);
     const idleAnchor = cell.idleReadyAnchors?.[bead.id];
     if (idleProblem && idleAnchor && now - idleAnchor.at >= settings.idleReadyMinutes * 60000) {
