@@ -61,9 +61,9 @@ export function createPrTracker({ gh = runGh, now = Date.now } = {}) {
     },
     async state(prUrl) {
       if (!prRepository(prUrl)) return null;
-      return read(`state:${prUrl}`, prRepository(prUrl), ['pr', 'view', prUrl, '--json', 'state,id,createdAt,number,title,isDraft,headRefOid,reviewDecision,statusCheckRollup,mergeable,mergeStateStatus'], value => {
+      return read(`state:${prUrl}`, prRepository(prUrl), ['pr', 'view', prUrl, '--json', 'state,id,createdAt,number,title,isDraft,headRefOid,reviewDecision,statusCheckRollup,mergeable,mergeStateStatus,mergeCommit,mergedAt'], value => {
         if (!['OPEN', 'MERGED', 'CLOSED'].includes(value?.state) || typeof value.id !== 'string' || !value.id || !Number.isFinite(Date.parse(value.createdAt))) throw new Error('Invalid PR state');
-        return { nodeId: value.id, createdAt: value.createdAt, state: value.state, checkedAt: now(), observationError: null, number: Number.isInteger(value.number) ? value.number : null, title: typeof value.title === 'string' ? value.title.slice(0, 500) : '', headSha: /^[a-f0-9]{40}$/i.test(value.headRefOid) ? value.headRefOid : null, isDraft: value.isDraft !== false, reviewDecision: value.reviewDecision || null, checks: checkState(value.statusCheckRollup), mergeable: value.mergeable || null, mergeStateStatus: value.mergeStateStatus || null };
+        return { nodeId: value.id, createdAt: value.createdAt, state: value.state, checkedAt: now(), observationError: null, number: Number.isInteger(value.number) ? value.number : null, title: typeof value.title === 'string' ? value.title.slice(0, 500) : '', headSha: /^[a-f0-9]{40}$/i.test(value.headRefOid) ? value.headRefOid : null, isDraft: value.isDraft !== false, reviewDecision: value.reviewDecision || null, checks: checkState(value.statusCheckRollup), mergeable: value.mergeable || null, mergeStateStatus: value.mergeStateStatus || null, mergeSha: /^[a-f0-9]{40}$/i.test(value.mergeCommit?.oid || '') ? value.mergeCommit.oid.toLowerCase() : null, mergedAt: Number.isFinite(Date.parse(value.mergedAt)) ? value.mergedAt : null };
       }, true);
     },
   };

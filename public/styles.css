@@ -904,14 +904,25 @@ body.light .hive-root { --hive-ws-l: 0.52; }
 .hive-ws-shade3 { --ws: oklch(from var(--ws-base) calc(l - 0.05) c calc(h + 6)); }
 .hive-ws-shade4 { --ws: oklch(from var(--ws-base) calc(l + 0.05) c h); }
 
-/* With the global pattern setting on, a faint pattern in the cluster colour
-   covers every tile of a sub-cluster, one pattern per sibling, under the rim
-   and text. Headings already carry a tint, so theirs is fainter to keep the
-   subtitle above 4.5:1; closed work stays plainly grey. */
-.hive-hex-pattern { display: none; pointer-events: none; }
-.hive-root.hive-sub-pattern .hive-hex-pattern { display: inline; fill: var(--ws); opacity: 0.16; }
+/* With the global pattern setting on, one pattern in the cluster colour runs
+   unbroken across each sub-cluster's whole region, one pattern per sibling:
+   faintly over its tiles, under the rim and text, and more strongly in the
+   gaps between them. Headings already carry a tint, so theirs is fainter to
+   keep the subtitle above 4.5:1; closed work stays plainly grey. The pattern
+   is decoration only, so it steps aside for search and forced colours. */
+.hive-root { --hive-region-pattern: 0.3; }
+body.light .hive-root { --hive-region-pattern: 0.24; }
+.hive-pattern-mark { fill: var(--ws, currentColor); }
+.hive-pattern-line { fill: none; stroke: var(--ws, currentColor); }
+.hive-hex-pattern, .hive-region-pattern { display: none; pointer-events: none; }
+.hive-root.hive-sub-pattern .hive-hex-pattern { display: inline; opacity: 0.16; }
 .hive-root.hive-sub-pattern .hive-bead.is-head .hive-hex-pattern { opacity: 0.1; }
 .hive-root.hive-sub-pattern .hive-bead.hive-status-closed .hive-hex-pattern { display: none; }
+.hive-root.hive-sub-pattern .hive-region-pattern { display: inline; opacity: var(--hive-region-pattern); }
+.hive-root.hive-sub-pattern .hive-canvas.is-searching .hive-region-pattern { display: none; }
+@media (forced-colors: active) {
+  .hive-root.hive-sub-pattern .hive-hex-pattern, .hive-root.hive-sub-pattern .hive-region-pattern { display: none; }
+}
 
 .hive-group-outline[class*="hive-ws-c"] { stroke: var(--ws); }
 .hive-bead.has-ws .hive-hex-shape { fill: color-mix(in srgb, var(--ws) 26%, var(--hive-tile)); }

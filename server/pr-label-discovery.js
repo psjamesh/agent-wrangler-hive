@@ -4,6 +4,7 @@ import { participation } from './access.js';
 import { isCurrent } from './lifetime.js';
 import { createPrLabeler, prRepository } from './pr-labels.js';
 import { createPrTracker } from './pr-tracking.js';
+import { queueMergeNotices, startMergeNotices } from './merge-notices.js';
 
 function canReadLinks(host) {
   return hostApiAtLeast(host, 1, 70) && typeof host?.links?.get === 'function';
@@ -37,6 +38,7 @@ export function createPrLabelSweep({ runtime, host, labeler = createPrLabeler(),
       if (running || !active() || !canReadLinks(host)) return;
       running = true;
       try {
+        if (!Number.isFinite(runtime.metadata.read().mergeNoticesSince)) runtime.metadata.mutate(doc => startMergeNotices(doc, now()));
         backfillEvidencePrs(runtime, now());
         const discovered = new Map();
         for (const session of host.sessions.list()) {
@@ -115,9 +117,11 @@ export function createPrLabelSweep({ runtime, host, labeler = createPrLabeler(),
                 saved = doc.prLabels[observed.url] = currentLink ? { ...currentLink } : unassigned(observed.url, now(), searchHits.get(observed.url)?.nodeId === observed.nodeId);
               }
               const { url, checkedAt, ...fields } = observed;
+              const previous = { state: saved.state, nodeId: saved.nodeId };
               const reopened = ['MERGED', 'CLOSED'].includes(saved.state) && fields.state === 'OPEN';
               const previousHead = saved.headSha?.toLowerCase();
               Object.assign(saved, fields, { stateCheckedAt: checkedAt });
+              queueMergeNotices(doc, saved, previous, checkedAt);
               if (previousHead && saved.headSha && saved.headSha.toLowerCase() !== previousHead) {
                 saved.previousHeads = [previousHead, ...(saved.previousHeads || []).filter(head => head !== previousHead)].slice(0, 20);
               }
