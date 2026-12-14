@@ -1,4 +1,5 @@
 import { createAutoFit, sameTransform } from './auto-fit.js';
+import { fitView } from './fit-view.js';
 import { readMapView, saveMapView } from './view-state.js';
 import { h } from './dom.js';
 import { mapControls } from './map-controls.js';
@@ -8,7 +9,6 @@ import { MAX_COORD } from './hex-search.js';
 const DRAG_THRESHOLD = 6;
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 2.5;
-const FIT_PAD = 40;
 const WHEEL_INTENT_MS = 160;
 const WHEEL_PAN_THRESHOLD = 12;
 const WHEEL_ZOOM_THRESHOLD = 2;
@@ -485,13 +485,8 @@ export function renderHexMap({
     if (!ghostFrame) ghostFrame = requestAnimationFrame(() => { ghostFrame = 0; drawGhosts(); });
   };
 
-  const viewFor = (box) => {
-    const cw = el.clientWidth;
-    const ch = el.clientHeight;
-    if (!cw || !ch) return null;
-    const k = clampZoom(Math.min((cw - FIT_PAD * 2) / box.w, (ch - FIT_PAD * 2) / box.h, maxFit));
-    return { k, tx: cw / 2 - (box.x + box.w / 2) * k, ty: ch / 2 - (box.y + box.h / 2) * k };
-  };
+  const tileXs = [...occupied].map((k) => { const [q, r] = k.split(',').map(Number); return pitch.x * (q + r / 2); }).concat(items.map((it) => it.x));
+  const viewFor = (box) => fitView({ cw: el.clientWidth, ch: el.clientHeight, box, xs: tileXs, size, reach: outlines.length ? undefined : (SQRT3 / 2) * radius + 1, maxFit, clamp: clampZoom });
   let tween = 0;
   const moveTo = (next, animate) => {
     if (!next || sameTransform(view, next)) return;
