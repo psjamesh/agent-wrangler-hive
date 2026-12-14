@@ -398,7 +398,7 @@ export function renderHexMap({
   relations = null, describe = null,
   onClick, onActivate, onSelect, onMove, onDrop = null, onDragStart = () => {}, onBackground,
   onDragState = () => {}, claimDrag = null, overlay = [], viewControls = [], actions = [], outlines = [],
-  dragGroup = null, movePreview = null, onContextMenu = null,
+  dragGroup = null, movePreview = null, regionPreview = null, onContextMenu = null,
   tile = null, className = '', previousPositions = null, storage = null,
 }) {
   const hasInfo = items.some(it => it.onInfo);
@@ -677,6 +677,22 @@ export function renderHexMap({
   let travelling = [];
   let travelOutlines = [];
   let dropKey = '';
+  const reshaped = new Map();
+  const reshape = (regions) => {
+    if (!regions) {
+      for (const [el, d] of reshaped) el.setAttribute('d', d);
+      reshaped.clear();
+      return;
+    }
+    const next = new Map(regions.map((o) => [o.headId, o.d]));
+    for (const [headId, els] of outlineEls) {
+      for (const el of els) {
+        if (!reshaped.has(el)) reshaped.set(el, el.getAttribute('d'));
+        const d = next.get(headId) ?? '';
+        if (el.getAttribute('d') !== d) el.setAttribute('d', d);
+      }
+    }
+  };
   const dragAid = dragGroup || movePreview ? {
     start(tileId) {
       onDragStart(tileId);
@@ -695,6 +711,7 @@ export function renderHexMap({
       if (!movePreview || key(target) === dropKey) return;
       dropKey = key(target);
       const plan = key(target) === key(it.local) ? null : movePreview(it.id, target);
+      if (regionPreview && !travelOutlines.length) reshape(plan?.ok ? regionPreview(it.id, plan) : null);
       dropLayer.replaceChildren(...Object.values(plan?.moves || {}).map((pos) => {
         const at = toPixel(pos, size);
         return h('svg:use', { href: `#${id}-slot`, class: `hive-drop-slot${plan.ok || plan.pending ? '' : ' is-refused'}`, x: (at.x + (it.ox || 0)).toFixed(1), y: (at.y + (it.oy || 0)).toFixed(1) });
@@ -706,6 +723,7 @@ export function renderHexMap({
         place(t.g, t.it.x, t.it.y);
       }
       for (const outline of travelOutlines) { outline.classList.remove('is-travelling'); outline.removeAttribute('transform'); }
+      reshape(null);
       travelling = [];
       travelOutlines = [];
       dropKey = '';

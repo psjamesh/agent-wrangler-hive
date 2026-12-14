@@ -7,7 +7,7 @@ import { toPixel } from '../public/hex-layout.js';
 
 const SIZE = 60;
 
-function fixture(beads, saved, hidden = new Set()) {
+function fixture(beads, saved, hidden = new Set(), closed = null) {
   const kids = new Map();
   for (const b of beads) {
     if (!kids.has(b.parentId)) kids.set(b.parentId, []);
@@ -15,7 +15,7 @@ function fixture(beads, saved, hidden = new Set()) {
   }
   const layout = layoutCell({ kids, rootId: 'root', saved, hidden });
   const drawn = { ...layout, positions: Object.fromEntries(Object.entries(layout.positions).filter(([id]) => !hidden.has(id))) };
-  return groupRegions(drawn, SIZE);
+  return groupRegions(drawn, SIZE, { closed });
 }
 
 const loops = (d) => d.split('M').filter(Boolean).map((part) => [...part.matchAll(/(-?[\d.]+),(-?[\d.]+)/g)].map((m) => [Number(m[1]), Number(m[2])]));
@@ -106,6 +106,15 @@ test('hidden cells leave no region behind', () => {
   const regions = fixture(beads, saved, new Set(['done', 'beta', 'b1']));
   assert.ok(!filled(region(regions, 'alpha'), at(5, 0)));
   assert.equal(region(regions, 'beta'), undefined);
+});
+
+test('a sub-cluster whose drawn work is all closed keeps its outline but no pattern', () => {
+  const beads = [...family, { id: 'a1', parentId: 'alpha' }, { id: 'b1', parentId: 'beta' }];
+  const saved = { top: { q: 0, r: 0 }, alpha: { q: 3, r: 0 }, a1: { q: 4, r: 0 }, beta: { q: 0, r: 3 }, b1: { q: 1, r: 3 } };
+  const regions = fixture(beads, saved, new Set(), new Set(['alpha', 'a1', 'b1']));
+  assert.equal(region(regions, 'alpha').pattern, null);
+  assert.ok(region(regions, 'alpha').d);
+  assert.equal(region(regions, 'beta').pattern, 1);
 });
 
 test('one shared pattern per sub-cluster colour, defined on first use', (t) => {

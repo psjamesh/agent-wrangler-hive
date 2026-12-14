@@ -207,13 +207,16 @@ export function groupOutlines(layout, size) {
 }
 
 // Each region's outline with its colour classes and, for a sub-cluster, the
-// pattern its whole area is filled with. Top-level clusters have none.
-export function groupRegions(layout, size, { colours = null, shades = {} } = {}) {
+// pattern its whole area is filled with. Top-level clusters have none, and
+// neither does a sub-cluster whose drawn work is all closed.
+export function groupRegions(layout, size, { colours = null, shades = {}, closed = null } = {}) {
+  const live = new Set();
+  for (const [id, i] of Object.entries(layout.halo)) if (layout.positions[id] && !closed?.has(id)) live.add(i);
   return groupOutlines(layout, size).map((o) => ({
     d: o.d,
     headId: o.headId,
     className: workstreamClasses(o.headId, colours, layout.regionParents, shades),
-    pattern: o.headId ? subPattern(o.headId, layout.regionParents) : null,
+    pattern: o.headId && live.has(o.group) ? subPattern(o.headId, layout.regionParents) : null,
   }));
 }
 

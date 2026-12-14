@@ -135,6 +135,8 @@ test('a nested sub-cluster never shares its parent sub-cluster pattern', async (
   const family = { top: null, a: 'top', b: 'top', a1: 'a', a2: 'a', b1: 'b', deep: 'a1' };
   assert.deepEqual(['a', 'b', 'a1', 'a2', 'b1', 'deep'].map(id => subPattern(id, family)), [0, 1, 1, 2, 2, 2]);
   for (const id of ['a1', 'a2', 'b1', 'deep']) assert.notEqual(subPattern(id, family), subPattern(family[id], family));
+  const many = { top: null, a: 'top', ...Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`n${i}`, 'a'])) };
+  for (let i = 0; i < 12; i++) assert.notEqual(subPattern(`n${i}`, many), subPattern('a', many));
   assert.doesNotThrow(() => subPattern('x', { x: 'y', y: 'x' }));
 });
 

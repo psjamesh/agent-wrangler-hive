@@ -145,6 +145,19 @@ test('map drag preview carries all descendant regions and their outlines', () =>
   assert.deepEqual(Array.from(f.options().outlines, (o) => o.headId), ['parent', 'child']);
 });
 
+test('a single-cell drag previews every region reshaped around the snapped move', () => {
+  const f = mapFixture({ hiveHidingStart: false });
+  const before = Object.fromEntries(f.options().outlines.map((o) => [o.headId, o.d]));
+  const preview = (id, plan) => Object.fromEntries(Array.from(f.options().regionPreview(id, plan) || [], (o) => [o.headId, o.d]));
+  const moved = preview('a', { ok: true, moves: { a: { q: 22, r: 0 } } });
+  assert.notEqual(moved.parent, before.parent);
+  assert.equal(moved.child, before.child);
+  const crossing = preview('a', { ok: true, destId: 'child', moves: { a: { q: 2, r: 0 } } });
+  assert.notEqual(crossing.child, before.child);
+  assert.equal(crossing.parent.match(/M/g).length, 1);
+  assert.equal(f.options().regionPreview('a', { ok: true, moves: { ghost: { q: 5, r: 5 } } }), null);
+});
+
 test('pointer preview and drop save the same snapped subtree, while keyboard remains exact', () => {
   const f=mapFixture();
   f.options().onDragStart('child');
