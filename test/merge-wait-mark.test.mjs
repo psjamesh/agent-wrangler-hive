@@ -120,3 +120,61 @@ test('clicking the merge mark answers the pending approval in place', t => {
   refreshWaitingMenu({ ...f.ctx, hive: { ...f.ctx.hive } });
   assert.equal(dialog.open, false, 'answered merge approval closes the dialog');
 });
+
+function dialogSetup(t) {
+  const doc = installDom(t);
+  const proto = Object.getPrototypeOf(doc.body);
+  const added = ['getBoundingClientRect', 'closest'].filter(k => !proto[k]);
+  proto.getBoundingClientRect ||= () => ({ left: 0, top: 0, right: 10, bottom: 10, width: 10, height: 10 });
+  const has = (n, attr) => n.attributes?.[attr] !== undefined || (attr.startsWith('data-') && n.dataset?.[attr.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] !== undefined);
+  proto.closest ||= function (selector) {
+    const attr = selector.match(/^\[([\w-]+)\]$/)[1];
+    for (let n = this; n; n = n.parentElement) if (has(n, attr)) return n;
+    return null;
+  };
+  const query = proto.querySelectorAll;
+  proto.querySelectorAll = function (selector) {
+    const attr = selector.match(/^\[(data-[\w-]+)\]$/)?.[1];
+    return attr ? walk(this).slice(1).filter(n => has(n, attr)) : query.call(this, selector);
+  };
+  const globals = { window: globalThis.window, CSS: globalThis.CSS };
+  t.after(() => { Object.assign(globalThis, globals); for (const k of added) delete proto[k]; proto.querySelectorAll = query; });
+  globalThis.window ||= { innerWidth: 1000, innerHeight: 800 };
+  globalThis.CSS ||= { escape: String };
+}
+
+test('a PR-pinned approval on unapproved work stays in the person menu across refreshes', t => {
+  dialogSetup(t);
+  const f = fixture();
+  f.bead.reviewState = 'in_review';
+  f.ask();
+  const mark = f.tile().marks.find(m => m.kind === 'person');
+  mark.onMark(null);
+  const dialog = walk(document.body).find(n => n.tagName === 'dialog');
+  assert.ok(dialog.open);
+  refreshWaitingMenu({ ...f.ctx, hive: { ...f.ctx.hive } });
+  assert.equal(dialog.open, true, 'refresh keeps the input item');
+  assert.match(dialog.textContent, /Merge PR #7\?/);
+});
+
+test('reviewing a changed merge approval re-enables its options in the dialog', t => {
+  dialogSetup(t);
+  const forms = new Map();
+  const f = fixture();
+  Object.assign(f.ctx.ui, { form: k => forms.get(k) ?? null, setForm: (k, v) => forms.set(k, v) });
+  f.ask();
+  f.tile().marks[0].onMark(null);
+  const dialog = walk(document.body).find(n => n.tagName === 'dialog');
+  const option = () => walk(dialog).find(n => n.attributes['data-focus-key'] === 'request-option:merge:merge');
+  assert.equal(option().attributes.disabled, undefined);
+  f.cell.requests.merge = { ...f.cell.requests.merge, contentRevision: 2, revision: 2, body: 'Updated head.' };
+  refreshWaitingMenu({ ...f.ctx, hive: { ...f.ctx.hive } });
+  assert.equal(option().attributes.disabled, '');
+  const review = walk(dialog).find(n => n.tagName === 'button' && n.textContent === 'Review current request');
+  fire(review, 'click');
+  refreshWaitingMenu({ ...f.ctx, hive: { ...f.ctx.hive } });
+  assert.equal(option().attributes.disabled, undefined, 'options enabled after reviewing the change');
+  fire(option(), 'click');
+  assert.equal(f.sent.at(-1).frame.option_id, 'merge');
+  assert.equal(f.sent.at(-1).frame.revision, 2);
+});

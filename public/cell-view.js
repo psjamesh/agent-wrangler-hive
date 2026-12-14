@@ -13,7 +13,7 @@ import { openCellPopover, disposeCellPopover } from './cell-popover.js';
 import { capacityControl } from './capacity-control.js';
 import { progressBar } from './progress-bar.js';
 import { waitingItems, waitingSection, openWaitingMenu } from './waiting-view.js';
-import { isPrReviewWait, isMergeWait } from './waiting-model.js';
+import { isPrReviewWait, isMergeWait, mergeApproved } from './waiting-model.js';
 import { prSummary, pullRequestsSection } from './pr-view.js';
 import { h, syncChildren, markdown, safeHref, relativeTime } from './dom.js';
 import { hexPath, primaryMark, fitLines } from './hex-grid.js';
@@ -143,8 +143,7 @@ export function beadTile(ctx, bead, tile, kids) {
   const own = `${state}${waits.length ? `, waits on ${waits.length}` : ''}${['requested', 'in_review'].includes(bead.reviewState) ? `, ${bead.reviewWorking ? 'reviewer working' : 'review pending'}` : ''}${stale ? `, ${stale}` : ''}`;
   const waiting = waitingItems(ctx, bead);
   const prWaiting = waiting.filter(isPrReviewWait);
-  const approved = ['open', 'in_progress'].includes(bead.status) && bead.reviewState === 'approved';
-  const mergeWaiting = approved ? waiting.filter(isMergeWait) : [];
+  const mergeWaiting = mergeApproved(bead) ? waiting.filter(isMergeWait) : [];
   const inputWaiting = waiting.filter(item => !isPrReviewWait(item) && !mergeWaiting.includes(item));
   const primary = primaryKind(bead, waits, agents?.dots || [], inputWaiting.length, !snap && owner ? statusDot(graph, owner) : null, mergeWaiting.length);
   const kind = ['person', 'merge'].includes(primary) ? primary : prWaiting.length ? 'pr' : primary;

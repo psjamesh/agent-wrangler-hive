@@ -15,7 +15,8 @@ export function prState(pr, now = Date.now()) {
 export const isPrReviewWait = item => item.kind === 'pr' && prState(item.pr) === 'ready';
 export const isMergeAsk = r => Boolean(r && r.state === 'open' && r.kind === 'approval' && r.subjectPin?.kind === 'pr');
 export const isMergeWait = item => item.kind === 'request' && Boolean(item.merge);
-export const waitKindOf = item => isPrReviewWait(item) ? 'pr' : isMergeWait(item) ? 'merge' : 'input';
+export const mergeApproved = bead => Boolean(bead && ['open', 'in_progress'].includes(bead.status) && bead.reviewState === 'approved');
+export const waitKindOf = (item, approved = true) => isPrReviewWait(item) ? 'pr' : approved && isMergeWait(item) ? 'merge' : 'input';
 
 function sessionBeads(ctx, cell, sid, ids) {
   const attached = [...ids].filter(id => ctx.hive.beads[id]?.ownerSessionId === sid || cell.bindings?.some(b => b.sessionId === sid && b.beadId === id));
