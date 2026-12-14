@@ -8,6 +8,14 @@ Missing-label/permission failures pause all label work for that repository for 1
 
 Closed-cell PR attention requires a successful OPEN observation taken after the cell closed. A failed refresh or an older cached OPEN state cannot confirm that the link is stale. A known MERGED/CLOSED state clears this attention.
 
+## Merge notices
+
+The state read also records the merge commit (`mergeSha`) and `mergedAt`. When an observation finds a PR `MERGED` whose previous confirmed observation, with the same node id, was `OPEN`, Hive queues one notice per associated cell in the same metadata write, stored under the cell's `mergeNotices` and keyed by bead, PR URL and node id. A first sighting that is already merged, a replaced identity, a `cell-root` association and a merge earlier than `mergeNoticesSince` (set when this feature first runs, so upgrading never floods old merges) queue nothing.
+
+The watchdog pass delivers queued notices. It reads the cell live: a closed, missing, cluster or external cell is skipped. The text is neutral, with no instruction: `[Hive] PR <url> linked to <bead> (<title>) merged as <sha>.` It goes to the cell's owner session, or to the queen when the cell has no owner (with "The cell has no owner session." appended). An archived, exited or unknown recipient is not attempted. Each notice is sent at most once: a notice still `sending` when Hive restarts becomes `uncertain` and is not resent. Hive never closes the cell.
+
+Only an undelivered notice (`undeliverable`, `failed` or `uncertain`) on a still-open cell raises the `merge_notice_undelivered` watchdog flag. It is reported to the queen once, then cleared; a cell that stays open after a delivered notice is never flagged. Settled notices are pruned after 30 days.
+
 ## Steady-state cost
 
 `test/pr-tracking.test.mjs` exercises 20 open and 100 historical PRs over 60 one-minute sweeps. It asserts 1,200 state queries and 12 searches per repository. Without terminal filtering and the discovery cooldown, that fixture makes 7,200 state queries and 60 searches per repository.
