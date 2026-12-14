@@ -181,6 +181,7 @@ export function beadTile(ctx, bead, tile, kids) {
     mark: kind ? { kind, count: markItems.length, title: `${attention || (kind === 'waiting' && designWait ? 'Waiting on design' : markWords(kind, bead))}. ${detail}` } : null,
     marks,
     pattern,
+    patternClass: pattern != null ? colour : null,
     onMark: waiting.length ? anchor => openWaitingMenu(ctx, waiting, anchor, { cellId: cell.id, beadId: bead.id, actionsOnly: true }) : null,
     menu,
     classes: `hive-bead hive-status-${displayStatus(bead)}${isDone(bead) ? ' hive-done' : ''}${isHead ? ' is-head' : ''}${isHead && colour != null ? ` has-ws ${colour}${bead.parentId === layout.rootId ? ' is-top' : ''}` : ''}${!isHead && pattern != null ? ` in-sub ${colour}` : ''} hive-kind-${bead.kind}`,

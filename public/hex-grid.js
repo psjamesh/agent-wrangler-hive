@@ -107,11 +107,11 @@ export function fitLines(text, { width, maxLines, px, weight = 600 }) {
 
 // A hexagon with softened corners, centred on the origin: pointy-top by
 // default, flat-top with rotate 0.
-export function hexPath(radius, round = 0.14, rotate = -30) {
+export function hexPath(radius, round = 0.14, rotate = -30, cx = 0, cy = 0) {
   const pts = [];
   for (let i = 0; i < 6; i += 1) {
     const a = (Math.PI / 180) * (60 * i + rotate);
-    pts.push([radius * Math.cos(a), radius * Math.sin(a)]);
+    pts.push([cx + radius * Math.cos(a), cy + radius * Math.sin(a)]);
   }
   const t = round;
   let d = '';
@@ -341,6 +341,7 @@ export function hexTile(radius) {
   const textR = radius * CONTENT_INSET - CONTENT_STROKE / 2 - 0.5;
   return {
     d: hexPath(radius),
+    at: (x, y) => hexPath(radius, 0.14, -30, x, y),
     ring: hexPath(radius),
     half: (y) => halfWidth(y, textR),
     top: -textR * 0.84,
@@ -348,6 +349,33 @@ export function hexTile(radius) {
     relY: -radius * REL_Y,
     markY: (scale) => markY(radius, scale),
   };
+}
+
+// One pattern per sub-cluster, painted in its colour and anchored to the map
+// rather than to each tile, so it runs on unbroken across the whole region.
+export function subPatternFills(id, defs) {
+  const made = new Map();
+  return (index, colour = '') => {
+    const p = Number.isInteger(index) ? SUB_PATTERN_SHAPES[index] : null;
+    if (!p) return null;
+    const k = `${index} ${colour}`;
+    if (!made.has(k)) {
+      const pid = `${id}-sp-${made.size}`;
+      defs.append(h('svg:pattern', { id: pid, class: `hive-sub-pattern ${colour}`.trim(), patternUnits: 'userSpaceOnUse', width: p.w, height: p.h, patternTransform: p.rotate ? `rotate(${p.rotate})` : null }, ...p.marks()));
+      made.set(k, `url(#${pid})`);
+    }
+    return made.get(k);
+  };
+}
+
+// The tile's pattern is drawn in map coordinates: the wrapper undoes the
+// tile's own offset, so the pattern lines up with its neighbours and its
+// region, and still travels with the tile while it is dragged.
+export function tilePattern(form, fill, tx, ty, shape = form.d) {
+  if (!fill) return null;
+  if (!form.at) return h('svg:path', { d: shape, class: 'hive-hex-pattern', fill, 'aria-hidden': 'true' });
+  return h('svg:g', { class: 'hive-hex-pattern', transform: `translate(${-tx} ${-ty})`, 'aria-hidden': 'true' },
+    h('svg:path', { d: form.at(Number(tx), Number(ty)), fill }));
 }
 
 // A pan/zoom honeycomb of tiles (task cells on the overview, beads inside a
@@ -383,9 +411,9 @@ export function renderHexMap({
   const svg = h('svg:svg', { class: `hive-hexmap${className ? ` ${className}` : ''}`, role: 'group', 'aria-label': ariaLabel });
   const defs = h('svg:defs', {},
     h('svg:path', { id: `${id}-slot`, d: shape }),
-    form.faces ? h('svg:clipPath', { id: `${id}-faces` }, h('svg:path', { d: shape })) : null,
-    ...subPatternMasks(id, size));
+    form.faces ? h('svg:clipPath', { id: `${id}-faces` }, h('svg:path', { d: shape })) : null);
   svg.append(defs);
+  const patternFill = subPatternFills(id, defs);
   const world = h('svg:g', { class: 'hive-world' });
   svg.append(world);
   const ghostLayer = h('svg:g', { class: 'hive-comb', 'aria-hidden': 'true' });
@@ -539,6 +567,8 @@ export function renderHexMap({
     const markAt = form.markY(markScale) - (slots > 1 ? Math.max(6, (slots - 1) * 10 / SQRT3) * markScale : 0);
     const slotX = (i) => (i - (slots - 1) / 2) * 20 * markScale;
     const focusWords = marks.filter(m => m.focus || m.kind.startsWith('review-') || m.kind === 'pr' || m.kind === 'recorded-wait' || m.kind === 'in-progress' || m.kind === 'approved' || m.kind === 'merge').map(m => m.title).join('\n');
+    const tx = it.x.toFixed(1);
+    const ty = it.y.toFixed(1);
     const label = tileText({
       title: it.titleText != null ? { text: it.titleText, maxLines: it.titleLines || 3, px: it.titlePx || 12 } : null,
       lines: it.lines,
@@ -554,7 +584,7 @@ export function renderHexMap({
     });
     const g = h('svg:g', {
       class: `hive-hex ${it.classes || ''}${it.id === selectedId ? ' is-selected' : ''}`,
-      transform: `translate(${it.x.toFixed(1)} ${it.y.toFixed(1)})`,
+      transform: `translate(${tx} ${ty})`,
       tabindex: '0',
       role: 'button',
       'aria-label': it.ariaLabel,
@@ -564,7 +594,7 @@ export function renderHexMap({
     },
     it.title === false ? null : h('svg:title', {}, it.title || it.ariaLabel || ''),
     h('svg:path', { d: shape, class: 'hive-hex-shape' }),
-    it.pattern != null ? h('svg:path', { d: shape, class: 'hive-hex-pattern', mask: `url(#${id}-pat-${it.pattern})`, 'aria-hidden': 'true' }) : null,
+    tilePattern(form, patternFill(it.pattern, it.patternClass), tx, ty, shape),
     form.faces ? h('svg:g', { class: 'hive-faces', 'aria-hidden': 'true', 'clip-path': `url(#${id}-faces)` }, form.faces.map((f) => h('svg:path', { d: f.d, class: f.className }))) : null,
     h('svg:path', { d: shape, class: 'hive-hex-rim' }),
     h('svg:path', { d: shape, class: 'hive-conversation-ring', 'aria-hidden': 'true' }),
@@ -630,9 +660,14 @@ export function renderHexMap({
   }
   const outlineEls = new Map();
   if (outlines.length) {
-    world.append(h('svg:g', { class: 'hive-groups', 'aria-hidden': 'true' }, outlines.map((o) => {
+    const regions = outlines.map((o) => {
+      const fill = typeof o === 'string' ? null : patternFill(o.pattern, o.className);
+      return fill ? h('svg:path', { d: o.d, class: 'hive-region-pattern', fill, 'fill-rule': 'evenodd' }) : null;
+    });
+    if (regions.some(Boolean)) world.append(h('svg:g', { class: 'hive-regions', 'aria-hidden': 'true' }, regions));
+    world.append(h('svg:g', { class: 'hive-groups', 'aria-hidden': 'true' }, outlines.map((o, i) => {
       const path = h('svg:path', { d: typeof o === 'string' ? o : o.d, class: `hive-group-outline ${typeof o === 'string' ? '' : o.className || ''}` });
-      if (o?.headId) outlineEls.set(o.headId, path);
+      if (o?.headId) outlineEls.set(o.headId, [path, regions[i]].filter(Boolean));
       return path;
     })));
   }
@@ -648,7 +683,7 @@ export function renderHexMap({
       const g = dragGroup?.(tileId) || {};
       travelling = (g.ids || []).filter((o) => o !== tileId).map((o) => tileEls.get(o)).filter(Boolean);
       for (const t of travelling) t.g.classList.add('is-dragging', 'is-travelling');
-      travelOutlines = (g.outlines || (g.outline ? [g.outline] : [])).map((id) => outlineEls.get(id)).filter(Boolean);
+      travelOutlines = (g.outlines || (g.outline ? [g.outline] : [])).flatMap((id) => outlineEls.get(id) || []);
       for (const outline of travelOutlines) outline.classList.add('is-travelling');
       dropKey = '';
     },
@@ -1000,21 +1035,14 @@ function wireTile({ g, it, toWorld, snap, onClick, onActivate, onSelect, onMove,
   });
 }
 
-const stroke = (d, width) => h('svg:path', { d, fill: 'none', stroke: '#fff', 'stroke-width': width, 'stroke-linejoin': 'round' });
-const bar = (width, height) => h('svg:rect', { width, height, fill: '#fff' });
+const stroke = (d, width) => h('svg:path', { d, class: 'hive-pattern-line', 'stroke-width': width, 'stroke-linejoin': 'round' });
+const bar = (width, height) => h('svg:rect', { width, height, class: 'hive-pattern-mark' });
+const dot = (cx, cy) => h('svg:circle', { cx, cy, r: 6.4, class: 'hive-pattern-mark' });
 const SUB_PATTERN_SHAPES = [
   { name: 'diagonal stripes', w: 28, h: 28, rotate: 45, marks: () => [bar(10, 28)] },
   { name: 'opposite diagonal stripes', w: 28, h: 28, rotate: -45, marks: () => [bar(10, 28)] },
-  { name: 'polka dots', w: 24, h: 24, rotate: 0, marks: () => [h('svg:circle', { cx: 12, cy: 12, r: 6.4, fill: '#fff' })] },
+  { name: 'polka dots', w: 24, h: 24, rotate: 0, marks: () => [dot(12, 12)] },
   { name: 'vertical stripes', w: 28, h: 28, rotate: 0, marks: () => [bar(10, 28)] },
   { name: 'zigzag', w: 32, h: 28, rotate: 0, marks: () => [stroke('M-8 20 L8 6 L24 20 L40 6', 7)] },
-  { name: 'staggered dots', w: 32, h: 32, rotate: 0, marks: () => [h('svg:circle', { cx: 8, cy: 8, r: 6.4, fill: '#fff' }), h('svg:circle', { cx: 24, cy: 24, r: 6.4, fill: '#fff' })] },
+  { name: 'staggered dots', w: 32, h: 32, rotate: 0, marks: () => [dot(8, 8), dot(24, 24)] },
 ];
-
-function subPatternMasks(id, size) {
-  const box = { x: -2 * size, y: -2 * size, width: 4 * size, height: 4 * size };
-  return SUB_PATTERN_SHAPES.flatMap((p, i) => [
-    h('svg:pattern', { id: `${id}-pp-${i}`, patternUnits: 'userSpaceOnUse', width: p.w, height: p.h, patternTransform: `rotate(${p.rotate})` }, ...p.marks()),
-    h('svg:mask', { id: `${id}-pat-${i}`, maskUnits: 'userSpaceOnUse', ...box }, h('svg:rect', { ...box, fill: `url(#${id}-pp-${i})` })),
-  ]);
-}

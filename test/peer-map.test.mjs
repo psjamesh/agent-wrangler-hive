@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-import { layoutCell, groupOutlines, workstreamClasses } from '../public/cell-layout.js';
+import { layoutCell, groupRegions } from '../public/cell-layout.js';
 import { archiveHidden, activeKids } from '../public/archive-layout.js';
 import { membersOf, previewMove, planMove, planReveal, createDragPlanner, planHide } from '../public/cell-move.js';
 import { layoutBase, stackable } from '../public/layout-base.js';
@@ -69,7 +69,7 @@ function mapFixture({contact=false,enclosed=false,hiveHidingStart=true,related=n
       return el;
     },
     bindMapSearch() {}, searchReveals: () => false,
-    ctx, cell, related, BEAD_SIZE: 60, layoutCell, groupOutlines, workstreamClasses,
+    ctx, cell, related, BEAD_SIZE: 60, layoutCell, groupRegions,
     archiveHidden, activeKids, membersOf, subtreeMembers, previewMove, planMove, planReveal, createDragPlanner, planHide, planHiveReveal, planReparent: movePlanners.planReparent,
     layoutBase, stackable, hiddenWork, toPixel, pixelBounds, key, normalAspect,
     beadTile: (ctx, bead, tile) => ({ id: bead.id, ...tile }), relationsFor, describeRelations,

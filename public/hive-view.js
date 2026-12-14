@@ -11,7 +11,7 @@ import { mapInputs } from './view-inputs.js';
 import { h, syncChildren } from './dom.js';
 import { renderHexMap } from './hex-grid.js';
 import { toPixel, pixelBounds, key } from './hex-layout.js';
-import { layoutCell, groupOutlines, workstreamClasses } from './cell-layout.js';
+import { layoutCell, groupRegions } from './cell-layout.js';
 import { normalAspect } from './hex-layout.js';
 import { previewMove, planMove, planReveal, membersOf, createDragPlanner, planHide, planHiveReveal, planReparent } from './cell-move.js';
 import { layoutBase, stackable } from './layout-base.js';
@@ -614,7 +614,7 @@ function cellMap(ctx, cell, related = null, previous = null) {
     maxFit: 1.6,
     relations: rel,
     describe: (id) => describeRelations(hive, rel, id),
-    outlines: groupOutlines(drawn, BEAD_SIZE).map((o) => ({ d: o.d, headId: o.headId, className: workstreamClasses(o.headId, cell.workstreamColours, layout.regionParents, cell.workstreamShades) })),
+    outlines: groupRegions(drawn, BEAD_SIZE, { colours: cell.workstreamColours, shades: cell.workstreamShades }),
     ariaLabel: 'Every cell in this hive, as a honeycomb. Each cluster has its own labelled region and outline. Child clusters are separate regions. Position is only your arrangement; neighbouring cells are not linked. Shift+F10 on an item or cluster for its actions.',
     onClick: (id) => ui.selectBead(id),
     onActivate: id => {

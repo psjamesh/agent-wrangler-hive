@@ -23,10 +23,10 @@ test('pointer release uses the drop resolver and arrow keys use the exact one-st
 
 test('all descendant outlines follow and reset with the dragged constellation',()=>{
   const outline=()=>({classes:new Set(),attributes:{},classList:{add(...names){for(const name of names)this.owner.classes.add(name);},remove(...names){for(const name of names)this.owner.classes.delete(name);}},setAttribute(k,v){this.attributes[k]=v;},removeAttribute(k){delete this.attributes[k];}});
-  const parent=outline(),child=outline(),unrelated=outline();
-  for(const o of [parent,child,unrelated])o.classList.owner=o;
+  const parent=outline(),child=outline(),childFill=outline(),unrelated=outline(),unrelatedFill=outline();
+  for(const o of [parent,child,childFill,unrelated,unrelatedFill])o.classList.owner=o;
   const sandbox={dragGroup:()=>({ids:['parent'],outlines:['parent','child']}),movePreview:()=>({ok:true,moves:{}}),
-    onDragStart(){},outlineEls:new Map([['parent',parent],['child',child],['other',unrelated]]),tileEls:new Map(),dropLayer:{replaceChildren(){}},
+    onDragStart(){},outlineEls:new Map([['parent',[parent]],['child',[child,childFill]],['other',[unrelated,unrelatedFill]]]),tileEls:new Map(),dropLayer:{replaceChildren(){}},
     h(){},toPixel(){},size:60,id:'fixture',key,
   };
   const start=source.indexOf('  const place = (el, x, y)');
@@ -35,7 +35,11 @@ test('all descendant outlines follow and reset with the dragged constellation',(
   aid.start('parent');aid.follow({id:'parent',x:0,y:0,local:{q:0,r:0}},{x:10,y:20},{q:1,r:0});
   assert.equal(parent.attributes.transform,'translate(10.0 20.0)');
   assert.equal(child.attributes.transform,'translate(10.0 20.0)');
+  assert.equal(childFill.attributes.transform,'translate(10.0 20.0)');
+  assert.ok(childFill.classes.has('is-travelling'));
   assert.equal(unrelated.attributes.transform,undefined);
+  assert.equal(unrelatedFill.attributes.transform,undefined);
   aid.stop();
   assert.equal(parent.attributes.transform,undefined);assert.equal(child.attributes.transform,undefined);
+  assert.equal(childFill.attributes.transform,undefined);assert.ok(!childFill.classes.has('is-travelling'));
 });

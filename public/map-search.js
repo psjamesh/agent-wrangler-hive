@@ -133,6 +133,7 @@ export function bindMapSearch({ ctx, cell = null, map, ids, hidden = new Set(), 
     if (!results.some(r => r.id === state.current)) state.current = null;
     const matching = new Set(results.map(r => r.id));
     const active = Boolean(query);
+    map.el.classList.toggle('is-searching', active);
     for (const tile of map.el.querySelectorAll('[data-tile-id]')) {
       tile.classList.toggle('is-search-match', active && matching.has(tile.dataset.tileId));
       tile.classList.toggle('is-search-dim', active && !matching.has(tile.dataset.tileId));
