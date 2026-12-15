@@ -6,6 +6,8 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { buildContext, contextTool, acknowledgeInputTool } from './helpers/tools.mjs';
 import { buildGraph } from '../server/bead-model.js';
+import { publish, pruneConversation } from '../server/conversation.js';
+import { withdrawRequest } from '../server/requests.js';
 
 const queen = '11111111-1111-4111-8111-111111111111';
 const worker = '22222222-2222-4222-8222-222222222222';
@@ -217,4 +219,34 @@ test('unresolved queen launches and pending resolution notices stay in the compa
   const row = c.my_requests.find(x => x.id === r.id);
   assert.deepEqual(row.resolutionDelivery, { state: 'pending', attempts: 0 });
   assert.equal(row.resolution.reason, 'expired');
+});
+
+test('settlement by reply is recorded on the request and survives conversation pruning', async t => {
+  const f = fixture(t);
+  const answered = extra => ({ requesterSessionId: queen, audience: 'human', state: 'answered', answer: { author: 'human', sessionId: null, text: 'Proceed', at: 10 }, delivery: { state: 'delivered', attempts: [] }, ...extra });
+  const legacy = f.request('hreq_000000000099', answered());
+  const pending = f.request('hreq_000000000098', answered());
+  const follow = f.message({ replyTo: legacy.messageId, at: 20, ack: { required: true, rev: 1, state: { kind: 'read', at: 25 } } });
+  assert.deepEqual((await compact(f)).answers_awaiting_action.map(a => a.request_id), [pending.id]);
+  for (let i = 0; i < 2000; i++) f.message({});
+  const removed = pruneConversation(f.doc, 'cell');
+  assert.ok(removed.includes(follow.id));
+  assert.ok(!removed.includes(pending.messageId));
+  assert.deepEqual(legacy.answerSettled, { sessionId: queen, at: 20, messageId: follow.id });
+  assert.deepEqual((await compact(f)).answers_awaiting_action.map(a => a.request_id), [pending.id]);
+  await publish(f.rt, asQueen(f), { text: 'Done', reply_to: pending.messageId });
+  assert.equal(pending.answerSettled.sessionId, queen);
+  assert.deepEqual((await compact(f)).answers_awaiting_action, []);
+});
+
+test('request history pruning keeps human answers awaiting the queen', async t => {
+  const f = fixture(t);
+  const answered = { requesterSessionId: queen, audience: 'human', state: 'answered', answer: { author: 'human', sessionId: null, text: 'Proceed', at: 10 }, delivery: { state: 'delivered', attempts: [] } };
+  const old = f.request('hreq_000000000001', { ...answered, updatedAt: 1 });
+  const settled = f.request('hreq_000000000002', { ...answered, updatedAt: 2, answerSettled: { sessionId: queen, at: 11 } });
+  for (let i = 3; i <= 502; i++) f.request(`hreq_${i.toString(16).padStart(12, '0')}`, { ...answered, updatedAt: i, answerSettled: { sessionId: queen, at: 11 } });
+  await withdrawRequest(f.rt, f.host, queen, { request_id: 'hreq_0000000001f6' });
+  assert.ok(f.doc.requests[old.id]);
+  assert.ok(!f.doc.requests[settled.id]);
+  assert.ok((await compact(f)).answers_awaiting_action.some(x => x.request_id === old.id));
 });

@@ -149,7 +149,14 @@ export function requestReceipt(rt, r, callerId, { row = false } = {}) {
   };
 }
 function prune(d) {
-  const closed = Object.values(d.requests).filter(r => r.state === 'resolved' || (r.state === 'answered' && r.delivery?.state === 'delivered')).sort((a, b) => b.updatedAt - a.updatedAt || b.id.localeCompare(a.id));
+  const followUps = new Map();
+  const awaiting = r => {
+    const cell = d.cells?.[r.cellId];
+    if (!cell) return false;
+    if (!followUps.has(cell.id)) followUps.set(cell.id, queenFollowUps(d, cell.id));
+    return answerAwaitingQueen(d, cell, r, followUps.get(cell.id));
+  };
+  const closed = Object.values(d.requests).filter(r => r.state === 'resolved' || (r.state === 'answered' && r.delivery?.state === 'delivered' && !awaiting(r))).sort((a, b) => b.updatedAt - a.updatedAt || b.id.localeCompare(a.id));
   for (const r of closed.slice(HISTORY_CAP)) {
     preserveRequestAudience(d, r);
     delete d.requests[r.id];

@@ -1,5 +1,5 @@
 import { requestDisplay } from '../public/request-state.js';
-import { notifyMissedInput, acknowledgeRecoveredAnswers, settleAnswers } from './missed-input.js';
+import { notifyMissedInput, acknowledgeRecoveredAnswers, settleAnswers, settleByReply, answerAwaitingQueen, queenFollowUps } from './missed-input.js';
 import { sessionReference } from './session-links.js';
 import { beadReferences } from '../public/bead-references.js';
 import { hiveLink } from '../public/deep-links.js';
@@ -75,12 +75,14 @@ function prune(d, cellId, list, removed) {
   const visible = new Set(humanConversationDoc(d, cellId).conversation[cellId].map(m => m.id));
   const quoted = new Set();
   for (const m of list) if (unsettledMessage(m)) for (const id of linkedTargets(m)) quoted.add(id);
+  const cell = d.cells?.[cellId];
+  const followUps = cell && queenFollowUps(d, cellId);
   const gone = [];
   let excess = list.length - CELL_MESSAGE_CAP;
   for (let i = 0; i < list.length && excess > 0;) {
     const m = list[i];
     const r = m.requestId && d.requests?.[m.requestId];
-    const heldRequest = r && (r.state === 'open' || (r.state === 'answered' && r.delivery?.state !== 'delivered'));
+    const heldRequest = r && (r.state === 'open' || (r.state === 'answered' && r.delivery?.state !== 'delivered') || (cell && answerAwaitingQueen(d, cell, r, followUps)));
     const settled = !heldRequest && (m.author !== 'human' || m.acknowledgedAt || m.response?.withdrawn || m.response?.closed) && !unsettledMessage(m) && !quoted.has(m.id);
     if (settled) {
       const topic = d.threads[cellId]?.[m.threadId];
@@ -88,6 +90,7 @@ function prune(d, cellId, list, removed) {
         topic.humanSequenceBase = publicSequenceBase(d, cellId, topic) + 1;
         topic.humanPruneRevision = (topic.humanPruneRevision || 0) + 1;
       }
+      if (cell) settleByReply(d, cell, m);
       const rec = settlement(m);
       for (const record of rec) gone.push(record);
       removed.push(m.id);
@@ -868,6 +871,7 @@ async function publishMessage(rt, host, actor, { text: body, bead_id, reply_to, 
         m.ack = { required: true, rev: 0, state: null };
       }
       list.push(m);
+      settleByReply(d, cell, m);
       touch(t, m);
       topic = t.id;
       if (!joined) noteNewTopic(d, cell.id, { thread: t, beadId, messageId: id, sessionId: actor.sessionId, explicit: Boolean(newTopic) });

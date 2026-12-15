@@ -1524,6 +1524,9 @@ for (const legacy of [false, true]) test(`queen answers stay answered after ${le
       }
     });
     await f.create(worker, { title: 'Trigger prune' });
+    assert.ok(f.rt.metadata.read().requests[asked.id]);
+    f.conv.acknowledgeInput(f.rt, f.actor, { message_ids: [asked.id] });
+    await f.create(worker, { title: 'Trigger prune again' });
   }
   const doc = f.rt.metadata.read();
   assert.equal(doc.requests[asked.id], undefined);

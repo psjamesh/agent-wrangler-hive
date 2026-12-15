@@ -15,10 +15,20 @@ export function queenRequest(doc, cell, request) {
 
 const outstandingAnswer = (doc, cell, r) => r.cellId === cell.id && r.state === 'answered' && r.answer?.author === 'human' && missed(r.delivery) && queenRequest(doc, cell, r);
 
+const queenReply = m => m.author === 'session' && m.role === 'queen' && !m.requestId && Boolean(m.replyTo);
+
 export function queenFollowUps(doc, cellId) {
   const latest = new Map();
-  for (const m of doc.conversation?.[cellId] || []) if (m.author === 'session' && m.role === 'queen' && !m.requestId && m.replyTo && m.at > (latest.get(m.replyTo) || 0)) latest.set(m.replyTo, m.at);
+  for (const m of doc.conversation?.[cellId] || []) if (queenReply(m) && m.at > (latest.get(m.replyTo) || 0)) latest.set(m.replyTo, m.at);
   return latest;
+}
+
+export function settleByReply(doc, cell, m) {
+  if (!queenReply(m)) return;
+  for (const r of Object.values(doc.requests || {})) {
+    if (r.messageId !== m.replyTo || r.cellId !== cell.id || r.state !== 'answered' || r.answer?.author !== 'human' || r.answerSettled || m.at <= (r.answer.at || 0) || !queenRequest(doc, cell, r)) continue;
+    r.answerSettled = { sessionId: m.sessionId, at: m.at, messageId: m.id };
+  }
 }
 
 export function answerAwaitingQueen(doc, cell, r, followUps = queenFollowUps(doc, cell.id)) {
