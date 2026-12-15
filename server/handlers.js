@@ -16,6 +16,7 @@ import { checkRetire, retireCell, reopenCell } from './retire.js';
 import { launchQueen, reconcileLaunch, sendActivationBrief, validateHandoverSource } from './sessions.js';
 import { cleanSessionExt } from './session-ext.js';
 import { checkWorkstream, completeWorkstream, suggestBeadCompletion, archiveWorkstream, showWorkstream, reopenWorkstream, dismissRestoreNotice } from './workstreams.js';
+import { withinGrace, deliverSoon } from './background-delivery.js';
 import { recordHumanInput, recordHumanReaction, deliver, markReceived, renameThread, resolveDeepLink, threadHistory, threadList, topicRelations, inboxPage, acknowledgeMessage, autoReadMessages, undoAcknowledge, withdrawMessage, undoWithdraw, humanConversationDoc } from './conversation.js';
 
 export class HumanError extends Error {}
@@ -160,7 +161,10 @@ const nominate = humanHandler('hive-queen-nominate', () => {
   throw new HumanError('Launch a new queen instead of nominating an existing session.');
 });
 
-const brief = humanHandler('hive-queen-brief', async ({ msg, host, rt }) => ({ brief: await sendActivationBrief(rt, host, { cellId: str(msg.cellId, 80) }) }));
+const brief = humanHandler('hive-queen-brief', async ({ msg, host, rt }) => {
+  const sent = await withinGrace(rt, () => sendActivationBrief(rt, host, { cellId: str(msg.cellId, 80) }), { label: 'queen brief' });
+  return { brief: sent.pending ? { state: 'pending' } : sent.value };
+});
 
 const launch = humanHandler('hive-queen-launch', ({ msg, host, rt }) => launchQueen(rt, host, { cellId: str(msg.cellId, 80), ...pickLaunch(msg), instructions: msg.instructions }));
 
@@ -193,7 +197,7 @@ const sendMessage = humanHandler('hive-send', async ({ msg, host, rt }) => {
   const fresh = msg.newThread && typeof msg.newThread === 'object' ? { title: str(msg.newThread.title, 2000), beadId: str(msg.newThread.beadId, 80) } : null;
   const saved = await recordHumanInput(rt, { cellId, text: msg.text, beadId: str(msg.beadId, 80), replyTo: str(msg.replyTo, 80), threadId: str(msg.threadId, 80), newThread: fresh, images: msg.images, ackRev: Number.isInteger(msg.ackRev) ? msg.ackRev : null, readThrough: str(msg.readThrough, 80) });
   rt.changed();
-  const delivery = await deliver(rt, host, { cellId, messageId: saved.id }).catch((err) => ({ state: 'failed', error: err.message }));
+  const delivery = await deliverSoon(rt, host, cellId, saved.id);
   return { messageId: saved.id, threadId: saved.threadId, ackSettled: saved.ackSettled, markedRead: saved.markedRead, delivery };
 });
 
@@ -246,7 +250,7 @@ const ack = humanHandler('hive-ack', async ({ msg, host, rt }) => {
   const saved = await recordHumanReaction(rt, { ...args, reaction: str(msg.reaction, 20) });
   if (!saved.created) return saved;
   rt.changed();
-  const delivery = await deliver(rt, host, { cellId: args.cellId, messageId: saved.reactionMessageId }).catch(err => ({ state: 'failed', error: err.message }));
+  const delivery = await deliverSoon(rt, host, args.cellId, saved.reactionMessageId);
   return { ...saved, delivery };
 });
 
@@ -262,9 +266,11 @@ const withdrawUndo = humanHandler('hive-withdraw-undo', ({ msg, rt }) => undoWit
 
 const autoRead = humanHandler('hive-auto-read', ({ msg, rt }) => autoReadMessages(rt, { cellId: str(msg.cellId, 80), messages: msg.messages }));
 
-const resend = humanHandler('hive-deliver', async ({ msg, host, rt }) => ({
-  delivery: await deliver(rt, host, { cellId: str(msg.cellId, 80), messageId: str(msg.messageId, 80), force: msg.force === true }),
-}));
+const resend = humanHandler('hive-deliver', async ({ msg, host, rt }) => {
+  const messageId = str(msg.messageId, 80);
+  const sent = await withinGrace(rt, () => deliver(rt, host, { cellId: str(msg.cellId, 80), messageId, force: msg.force === true }), { label: `delivery of ${messageId}` });
+  return { delivery: sent.pending ? { message_id: messageId, state: 'pending' } : sent.value };
+});
 
 const received = humanHandler('hive-mark-received', ({ msg, rt }) => markReceived(rt, { cellId: str(msg.cellId, 80), messageId: str(msg.messageId, 80) }));
 
@@ -292,7 +298,7 @@ const beadSuggest = humanHandler('hive-bead-suggest-completion', async ({ msg, h
   const saved = await suggestBeadCompletion(rt, { cellId: str(msg.cellId, 80), beadId: str(msg.beadId, 80) });
   rt.changed();
   const delivery = saved.created
-    ? await deliver(rt, host, { cellId: str(msg.cellId, 80), messageId: saved.id }).catch(err => ({ state: 'failed', error: err.message }))
+    ? await deliverSoon(rt, host, str(msg.cellId, 80), saved.id)
     : saved.delivery;
   return { messageId: saved.id, threadId: saved.threadId, created: saved.created, delivery };
 });

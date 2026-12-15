@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { actionMetadata } from '../public/action-diagnostics.js';
-import client, { send } from '../public/client.js';
+import client, { send, notice } from '../public/client.js';
 import { humanHandler, configHandlers } from '../server/handlers.js';
 
 const secret = 'private message body';
@@ -161,4 +161,108 @@ test('a late pushed reply is logged and shown without repeating the original cal
   assert.deepEqual(notices, [{ severity: 'error', text: 'The action was refused.' }]);
   assert.equal(replies.length, 1);
   assert.equal(replies[0].timeout, true);
+});
+
+function pendingClient(t, { notify = true } = {}) {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 500000 });
+  const toasts = [], cards = [], withdrawn = [];
+  let resolve;
+  const ui = { toast: n => { toasts.push(n); return true; }, withdraw: id => { withdrawn.push(id); } };
+  if (notify) ui.notify = card => { cards.push(card); return new Promise(() => {}); };
+  client.register({ api: {
+    ui,
+    act(type) {
+      if (type === 'hive-action-diagnostic') return Promise.resolve({ ok: true });
+      return new Promise(yes => { resolve = yes; });
+    },
+  }, register() {} });
+  return { toasts, cards, withdrawn, reply: value => { resolve(value); return new Promise(queueMicrotask); } };
+}
+
+test('a timed-out message names the action, links to its topic and suppresses the caller\'s error toast', async t => {
+  const f = pendingClient(t);
+  const replies = [];
+  const requestId = send({ type: 'hive-send', cellId: 'cell_demo', threadId: 'thr_demo', text: secret }, {
+    quiet: true,
+    onReply: frame => { replies.push(frame); if (!frame.ok) notice(frame.error, { severity: 'error' }); },
+  });
+  t.mock.timers.tick(30000);
+  assert.equal(replies[0].timeout, true);
+  assert.equal(f.cards.length, 1);
+  assert.equal(f.cards[0].id, `pending:${requestId}`);
+  assert.match(f.cards[0].title, /^Sending your message is taking longer than usual/);
+  assert.match(f.cards[0].body, /closes when Hive replies/);
+  assert.deepEqual(f.cards[0].actions, [{ id: 'open', label: 'Open topic', primary: true }]);
+  assert.ok(!JSON.stringify(f.cards).includes(secret));
+  assert.deepEqual(f.toasts, [], 'the caller\'s sticky timeout toast is not shown');
+  notice('Something else failed.', { severity: 'error' });
+  assert.equal(f.toasts.length, 1, 'other notices still show');
+});
+
+test('a late successful reply dismisses the pending card and confirms the action', async t => {
+  const f = pendingClient(t);
+  const requestId = send({ type: 'hive-send', cellId: 'cell_demo', threadId: 'thr_demo' }, { quiet: true, onReply() {} });
+  t.mock.timers.tick(30000);
+  assert.equal(f.cards.length, 1);
+  assert.deepEqual(f.withdrawn, []);
+  t.mock.timers.tick(19000);
+  await f.reply({ ok: true, data: { ok: true, messageId: 'msg_demo' } });
+  assert.deepEqual(f.withdrawn, [`pending:${requestId}`]);
+  assert.equal(f.toasts.length, 1);
+  assert.equal(f.toasts[0].severity, 'success');
+  assert.equal(f.toasts[0].text, 'Your message was sent.');
+  assert.equal(f.toasts[0].actions[0].label, 'Open topic');
+});
+
+test('a late failed reply replaces the pending card with its error, once', async t => {
+  const f = pendingClient(t);
+  const requestId = send({ type: 'hive-request-answer', request_id: 'hreq_000000000001' }, { quiet: true, onReply() {} });
+  t.mock.timers.tick(30000);
+  assert.match(f.cards[0].title, /^Saving your answer/);
+  await f.reply({ ok: true, data: { ok: false, error: 'This request changed.' } });
+  assert.deepEqual(f.withdrawn, [`pending:${requestId}`]);
+  assert.deepEqual(f.toasts.map(n => [n.severity, n.text]), [['error', 'Saving your answer failed: This request changed.']]);
+});
+
+test('without board cards the pending notice falls back to a linked warning toast', async t => {
+  const f = pendingClient(t, { notify: false });
+  send({ type: 'hive-bead-rename', cellId: 'cell_demo', beadId: 'hive-demo', title: 'New name' }, { quiet: true, onReply: frame => notice(frame.error, { severity: 'error' }) });
+  t.mock.timers.tick(30000);
+  assert.equal(f.toasts.length, 1);
+  assert.equal(f.toasts[0].severity, 'warning');
+  assert.match(f.toasts[0].text, /^Renaming the cell is taking longer than usual/);
+  assert.equal(f.toasts[0].actions[0].label, 'Open cell');
+  await f.reply({ ok: true, data: { ok: true } });
+  assert.equal(f.toasts.at(-1).text, 'The cell was renamed.');
+});
+
+test('read-only actions keep the plain timeout behaviour', async t => {
+  const f = pendingClient(t);
+  send({ type: 'hive-thread-history', cellId: 'cell_demo', threadId: 'thr_demo' }, { quiet: true });
+  t.mock.timers.tick(30000);
+  assert.deepEqual(f.cards, []);
+  assert.equal(f.toasts.length, 1);
+  assert.match(f.toasts[0].text, /^No reply from the server yet/);
+});
+
+test('a late reply reaches onLateReply once and never repeats onReply', async t => {
+  const f = pendingClient(t);
+  const replies = [], late = [];
+  send({ type: 'hive-send', cellId: 'cell_demo', threadId: 'thr_demo' }, { quiet: true, onReply: r => replies.push(r), onLateReply: r => late.push(r) });
+  t.mock.timers.tick(30000);
+  assert.deepEqual(late, []);
+  await f.reply({ ok: true, data: { ok: true, messageId: 'msg_demo' } });
+  assert.equal(replies.length, 1);
+  assert.equal(replies[0].timeout, true);
+  assert.equal(late.length, 1);
+  assert.equal(late[0].ok, true);
+  assert.equal(late[0].messageId, 'msg_demo');
+});
+
+test('a late save that was not delivered reports that once, through the client', async t => {
+  const f = pendingClient(t);
+  send({ type: 'hive-send', cellId: 'cell_demo', threadId: 'thr_demo' }, { quiet: true, onReply() {}, onLateReply() {} });
+  t.mock.timers.tick(30000);
+  await f.reply({ ok: true, data: { ok: true, messageId: 'msg_demo', delivery: { state: 'failed', error: 'Not reachable' } } });
+  assert.deepEqual(f.toasts.map(n => [n.severity, n.text]), [['error', 'Saved, but not delivered: Not reachable.']]);
 });

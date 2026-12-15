@@ -3183,3 +3183,94 @@ test('a reply quote in the single stream stays plain text', (t) => {
   assert.equal(out.list.querySelector('.hive-quote-jump'), null);
   assert.match(out.list.querySelector('.hive-quote').textContent, /↪ Original/);
 });
+
+test('a late message send shows a waiting note in the composer, then clears the draft when it lands', (t) => {
+  const f = fixture(t);
+  const notices = [];
+  f.ctx.notice = (text, opts) => notices.push({ text, ...opts });
+  f.send(f.draw());
+  f.replies.at(-1).onReply({ ok: false, timeout: true, error: 'No reply from the server yet. The action may still complete; check before repeating it.' });
+  let out = f.draw();
+  assert.match(out.composer.querySelector('.hive-composer-status').textContent, /has not replied yet/);
+  assert.equal(out.textarea.value, 'Hello queen', 'the draft is kept while the reply is late');
+  const button = out.composer.querySelector('.hive-btn-primary');
+  assert.ok(Object.hasOwn(button.attributes, 'disabled'), 'a late send cannot be posted twice');
+  assert.equal(button.textContent, 'Sending…');
+  const count = f.sent.length;
+  button.fire('click');
+  assert.equal(f.sent.length, count);
+  f.replies.at(-1).onLateReply({ ok: true, threadId: 'thr_late', delivery: { state: 'pending' } });
+  out = f.draw();
+  assert.equal(out.composer.querySelector('.hive-composer-status'), null);
+  assert.equal(out.textarea.value, '');
+  assert.ok(!Object.hasOwn(out.composer.querySelector('.hive-btn-primary').attributes, 'disabled'));
+  assert.deepEqual(notices, [], 'the pending card, not the composer, reports a late outcome');
+});
+
+test('a failed message send keeps the draft and shows the error in the composer until it is sent again', (t) => {
+  const f = fixture(t);
+  f.send(f.draw());
+  f.replies.at(-1).onReply({ ok: false, error: 'This hive is off.' });
+  let out = f.draw();
+  const status = out.composer.querySelector('.hive-composer-status');
+  assert.equal(status.attributes.role, 'alert');
+  assert.match(status.textContent, /Not sent: This hive is off\. Your draft is kept/);
+  assert.equal(out.textarea.value, 'Hello queen');
+  out.composer.querySelector('.hive-btn-primary').fire('click');
+  assert.equal(f.draw().composer.querySelector('.hive-composer-status'), null, 'sending again clears the error');
+  f.replies.at(-1).onReply({ ok: true, threadId: 'thr_ok' });
+  assert.equal(f.draw().composer.querySelector('.hive-composer-status'), null);
+});
+
+test('a request answer shows in place: chosen option while sending, error to retry, waiting while late', (t) => {
+  const f = fixture(t);
+  const r = { id: 'hreq_inplace', title: 'Decision', body: 'Choose', audience: 'human', state: 'open', revision: 1, routeRevision: 1, options: [{ id: 'a', label: 'A (Recommended)' }, { id: 'b', label: 'B' }] };
+  f.cell.requests = { [r.id]: r };
+  const sent = [], callbacks = [], notices = [];
+  let pending = false;
+  const ctx = { busy: () => pending, notice: (text, opts) => notices.push({ text, ...opts }), send: (frame, cb) => { sent.push(frame); callbacks.push(cb); pending = true; } };
+  const draw = () => requestCard(r, { cell: f.cell, ui: f.ui, ctx });
+  draw().querySelectorAll('.hive-request-option')[1].fire('click');
+  let card = draw();
+  assert.equal(sent[0].option_id, 'b');
+  assert.match(card.querySelector('.hive-request-status').textContent, /Sending your answer/);
+  const chosen = card.querySelectorAll('.hive-request-option')[1];
+  assert.match(chosen.attributes.class, /is-selected/);
+  assert.equal(chosen.attributes['aria-pressed'], 'true');
+  assert.ok(card.querySelectorAll('.hive-request-option').every(b => Object.hasOwn(b.attributes, 'disabled')));
+
+  pending = false;
+  callbacks[0].onReply({ ok: false, error: 'This request changed.' });
+  card = draw();
+  const error = card.querySelector('.hive-request-status');
+  assert.equal(error.attributes.role, 'alert');
+  assert.match(error.textContent, /Not saved: This request changed\. You can try again/);
+  assert.ok(card.querySelectorAll('.hive-request-option').every(b => !Object.hasOwn(b.attributes, 'disabled')), 'the answer can be retried');
+
+  card.querySelectorAll('.hive-request-option')[1].fire('click');
+  assert.equal(sent[1].receipt, sent[0].receipt, 'a retry replays the same receipt');
+  pending = false;
+  callbacks[1].onReply({ ok: false, timeout: true, error: 'No reply from the server yet. The action may still complete; check before repeating it.' });
+  card = draw();
+  assert.match(card.querySelector('.hive-request-status').textContent, /Hive has not replied yet/);
+  assert.match(card.querySelectorAll('.hive-request-option')[1].attributes.class, /is-selected/);
+
+  Object.assign(r, { state: 'answered', revision: 2, answer: { author: 'human', optionId: 'b' }, delivery: { state: 'pending', attempts: [{ id: 'try', at: Date.now() }] } });
+  const before = notices.length;
+  callbacks[1].onLateReply({ ok: true, request: r });
+  card = draw();
+  assert.equal(notices.length, before, 'a late success does not repeat the toast');
+  assert.equal(card.querySelector('.hive-request-status'), null);
+  assert.match(card.textContent, /Choice: B \(b\)/);
+  assert.match(card.textContent, /Answer delivery: pending/);
+  assert.match(card.textContent, /Hive is delivering it to the requester/);
+});
+
+test('a failed answer delivery says so on the card and offers to send it again', (t) => {
+  const f = fixture(t);
+  const r = { id: 'hreq_failed', title: 'Decision', body: 'Choose', audience: 'human', state: 'answered', revision: 3, routeRevision: 1, answer: { author: 'human', text: 'Yes' }, delivery: { state: 'failed', error: 'Not reachable.', attempts: [{ id: 'try', at: Date.now() }] } };
+  const card = requestCard(r, { cell: f.cell, ui: f.ui, ctx: { busy: () => false, notice() {}, send() {} } });
+  assert.match(card.textContent, /Answer delivery: failed — Not reachable\./);
+  assert.match(card.textContent, /saved but was not delivered/);
+  assert.deepEqual(card.querySelector('.hive-request-actions').querySelectorAll('button').map(b => b.textContent), ['Send answer again', 'Dismiss']);
+});
