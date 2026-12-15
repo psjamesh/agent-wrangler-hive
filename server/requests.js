@@ -14,6 +14,7 @@ import { isSessionId } from './bead-model.js';
 import { HiveError } from './ops.js';
 import { STORE_PROMPT_STATES } from './beads.js';
 import { safeDeliver } from './sessions.js';
+import { withinGrace } from './background-delivery.js';
 import { hiveLink } from '../public/deep-links.js';
 import { noteNewTopic } from './thread-drift.js';
 import { candidateTopics, refuseMissingDestination, newTopicArg, originThreadFor, refuseDuplicateTopic, requireSingleDestination, sessionBeadIds } from './destinations.js';
@@ -389,7 +390,7 @@ const sameAnswer = (r, args) => {
   }
   return (r.answer?.text || null) === (args.text?.trim() || null) && (r.answer?.optionId || null) === (args.option_id || null);
 };
-async function answer(rt, host, r, args, author, sessionId = null) {
+async function answer(rt, host, r, args, author, sessionId = null, { background = false } = {}) {
   const fields = answerFields(r, args);
   const files = author === 'human' && Array.isArray(args.images) ? args.images : [];
   const attachmentId = files.length ? newId('msg') : null;
@@ -407,9 +408,17 @@ async function answer(rt, host, r, args, author, sessionId = null) {
     if (kept.length) await removeAttachments(rt, r.cellId, attachmentId);
     throw error;
   }
-  const delivered = await deliverAnswer(rt, host, saved);
-  await reconcileRequestSubjects(rt, host);
-  return rt.metadata.read().requests?.[r.id] || delivered;
+  const finish = async () => {
+    const delivered = await deliverAnswer(rt, host, saved);
+    await reconcileRequestSubjects(rt, host);
+    return delivered;
+  };
+  if (!background) {
+    const delivered = await finish();
+    return rt.metadata.read().requests?.[r.id] || delivered;
+  }
+  const sent = await withinGrace(rt, finish, { label: `answer delivery for ${r.id}` });
+  return rt.metadata.read().requests?.[r.id] || (sent.pending ? saved : sent.value);
 }
 async function deliverAnswer(rt, host, r) {
   const target = session(host, r.requesterSessionId);
@@ -439,7 +448,7 @@ export async function humanAnswer(rt, host, args) {
   bounded(args.receipt, 'receipt', 80, true);
   const r = humanGet(rt, host, args.request_id);
   if (r.receipt === args.receipt && r.answer?.author === 'human' && sameAnswer(r, args) && r.answer.inputRevision === args.revision && r.answer.inputRouteRevision === args.route_revision) return r;
-  return answer(rt, host, humanRequest(rt, host, args), args, 'human');
+  return answer(rt, host, humanRequest(rt, host, args), args, 'human', null, { background: true });
 }
 export async function dismissRequest(rt, host, args) {
   bounded(args.receipt, 'receipt', 80, true);
@@ -451,7 +460,7 @@ export async function dismissRequest(rt, host, args) {
     x.resolution = { reason: 'dismissed', by: 'human', at: Date.now() };
     if (!x.answer) x.resolutionDelivery = { state: 'pending', attempts: [] };
   });
-  return resolved.answer ? resolved : notifyResolution(rt, host, old.id);
+  return resolved.answer ? resolved : latest(rt, old.id, await withinGrace(rt, () => notifyResolution(rt, host, old.id), { label: `resolution notice for ${old.id}` }));
 }
 export function listMine(rt, host, id, cellId) {
   caller(rt, host, id); reconcileRequests(rt, host);
@@ -470,7 +479,10 @@ export async function retryDelivery(rt, host, args) {
   if (r.state !== 'answered' || !r.answer || args.revision !== r.revision || args.route_revision !== r.routeRevision) fail('Review the current answered request before retrying.', 'conflict');
   if (r.delivery.state === 'delivered') return r;
   if (['uncertain', 'pending'].includes(r.delivery.state) && !args.confirm_uncertain) fail('Check receipt first; explicitly confirm retry of an uncertain delivery.', 'uncertain');
-  return deliverAnswer(rt, host, r);
+  return latest(rt, r.id, await withinGrace(rt, () => deliverAnswer(rt, host, r), { label: `answer delivery for ${r.id}` }));
+}
+function latest(rt, id, sent) {
+  return sent.pending ? structuredClone(get(rt, id)) : sent.value;
 }
 export function requestContext(rt, actor, { bead_id } = {}) {
   const all = values(rt).filter(r => r.cellId === actor.cell.id && (!bead_id || r.beadId === bead_id || rt.metadata.read().threads?.[actor.cell.id]?.[r.threadId]?.beadId === bead_id));

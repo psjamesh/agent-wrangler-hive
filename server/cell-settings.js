@@ -1,7 +1,8 @@
 import { exportedGraph } from './admission.js';
 import { HiveError, LIMITS, text, beadIdArg, ensureWritable, refuseSnapshot, withLocks, journaled } from './ops.js';
 import { HUMAN_ACTOR, normalizeIssue, descendantIds } from './bead-model.js';
-import { recordHumanSettingsInput, deliver } from './conversation.js';
+import { recordHumanSettingsInput } from './conversation.js';
+import { deliverSoon } from './background-delivery.js';
 
 function editableCell(rt, cellId) {
   ensureWritable(rt);
@@ -47,7 +48,7 @@ export async function saveCellGoal(rt, host, { cellId, goal, acceptance, expecte
       cellId, beadId: cell.rootBeadId, newThread: { title: 'Hive goal edited', beadId: cell.rootBeadId },
       text: `I edited this hive’s Goal and Done when in settings. Read the updated goal and acceptance on ${cell.rootBeadId} and use them for this hive’s work.`,
     });
-    const delivery = await deliver(rt, host, { cellId, messageId: saved.id }).catch(err => ({ state: 'failed', error: err.message }));
+    const delivery = await deliverSoon(rt, host, cellId, saved.id);
     let updatedAt = written?.updated_at;
     if (!updatedAt) {
       const fresh = await rt.beads.show(cell.rootBeadId);
