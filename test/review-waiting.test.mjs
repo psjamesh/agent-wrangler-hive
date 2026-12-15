@@ -303,6 +303,6 @@ test('snapshot details preserve the board brief when no goal was confirmed', t =
   const cell = { id: 'captured', snapshot: { brief: 'The captured board intention' } };
   assert.equal(view.hasPanels(cell, null), true);
   const details = view.beadDetails({ hive: { beads: {} }, api: {}, graph: {}, ui: { selectedBeadId: () => null } }, cell);
-  assert.match(words(details), /Board brief, not a confirmed goal:.*The captured board intention/s);
+  assert.match(words(details), /Board brief, not a confirmed description:.*The captured board intention/s);
   assert.equal(walk(details).some(el => ['input', 'textarea'].includes(el.tag)), false);
 });

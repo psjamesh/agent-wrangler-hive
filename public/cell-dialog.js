@@ -4,6 +4,7 @@ import { launchDraft, launchFields, launchSummary, instructionsField } from './w
 import { disposeExtLaunch, extLaunchFields, readExtLaunch, validateExtLaunch } from './ext-launch-fields.js';
 
 const FORM = 'cell-dialog';
+const DESCRIPTION_HINT = 'What this hive is for. The queen works from this.';
 const FOCUSABLE = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [href], [tabindex]:not([tabindex="-1"])';
 
 let seq = 0;
@@ -105,13 +106,13 @@ export function cellDialog(ctx) {
         }
         if (!mine) {
           ctx.notice(`${what} (closed earlier) finished: the hive was added. Open it from All hives.`, { severity: 'info' });
-          if (frame.rootError) ctx.notice(`Its goal was not created: ${frame.rootError}`, { severity: 'error' });
+          if (frame.rootError) ctx.notice(`Its description was not created: ${frame.rootError}`, { severity: 'error' });
           if (frame.launchError) ctx.notice(`Its queen did not launch: ${frame.launchError}. Launch it again from the hive; the task is kept.`, { severity: 'error' });
           return;
         }
         ui.setForm(FORM, null);
         disposeExtLaunch(FORM);
-        if (frame.rootError) ctx.notice(`The hive was added, but its goal was not created: ${frame.rootError}`, { severity: 'error' });
+        if (frame.rootError) ctx.notice(`The hive was added, but its description was not created: ${frame.rootError}`, { severity: 'error' });
         if (frame.launchError) ctx.notice(`The hive was added, but its queen did not launch: ${frame.launchError}. Launch it again from the hive; the task is kept.`, { severity: 'error' });
         if (mode === 'new') ui.openCell(frame.cellId);
         else {
@@ -123,11 +124,20 @@ export function cellDialog(ctx) {
   };
 
   const field = (label, control, hint) => h('label', { class: 'hive-field' }, h('span', {}, label), control, hint ? h('small', { class: 'hive-muted' }, hint) : null);
+  const queenId = 'hive-dialog-queen';
+  const toggleQueen = () => {
+    const open = !ui.form(FORM)?.queenOpen;
+    set({ queenOpen: open });
+    if (open) requestAnimationFrame(() => document.getElementById(queenId)?.querySelector(FOCUSABLE)?.focus());
+  };
   const queenRow = launching
     ? h('div', { class: 'hive-queen-summary' },
       h('span', { class: 'hive-fact-label' }, 'Queen'),
       h('span', {}, `Launches a new session: ${launchSummary(api, v)}`),
-      h('button', { type: 'button', class: 'hive-link-btn', onclick: () => set({ more: true }) }, 'Change'))
+      h('button', { type: 'button', class: 'hive-link-btn', 'aria-expanded': v.queenOpen ? 'true' : 'false', 'aria-controls': queenId, onclick: toggleQueen, 'data-focus-key': 'dialog-queen-change' }, v.queenOpen ? 'Hide' : 'Change'))
+    : null;
+  const queenSettings = launching && v.queenOpen
+    ? h('div', { class: 'hive-dialog-grid', id: queenId, role: 'group', 'aria-label': 'Queen launch settings' }, launchFields(api, v, (next) => set(next), (p) => patch(p)))
     : null;
   const extFields = launching ? extLaunchFields(api, FORM, { draft: launchDraft(api, v), graph: ctx.boardGraph }) : null;
 
@@ -141,15 +151,14 @@ export function cellDialog(ctx) {
   });
 
   const moreBody = [
-    mode === 'adopt' ? field('Goal', h('textarea', { rows: '2', value: v.goal || '', oninput: (e) => patch({ goal: e.target.value }), 'data-focus-key': 'dialog-goal' }), 'Optional. You can work the goal out with the queen later.') : null,
+    mode === 'adopt' ? field('Description', h('textarea', { rows: '2', value: v.goal || '', oninput: (e) => patch({ goal: e.target.value }), 'data-focus-key': 'dialog-goal' }), DESCRIPTION_HINT) : null,
     field('Done when', h('textarea', { rows: '2', value: v.acceptance || '', oninput: (e) => patch({ acceptance: e.target.value }), 'data-focus-key': 'dialog-acceptance' })),
-    launching ? h('div', { class: 'hive-dialog-grid' }, launchFields(api, v, (next) => set(next), (p) => patch(p))) : null,
   ];
   const more = disclosure({
     id: 'hive-dialog-more',
     label: 'More options',
     open: Boolean(v.more),
-    summary: launching ? 'Done when, agent, model, effort, auto-compaction, folder' : (mode === 'adopt' ? 'Goal, done when' : 'Done when'),
+    summary: mode === 'adopt' ? 'Description, done when' : 'Done when',
     onToggle: () => set({ more: !v.more }),
     body: moreBody,
   });
@@ -157,8 +166,9 @@ export function cellDialog(ctx) {
   const body = mode === 'new'
     ? [
       field('Name', h('input', { type: 'text', required: true, maxlength: '200', value: v.name || '', oninput: (e) => patch({ name: e.target.value }), 'data-focus-key': 'dialog-name', 'data-autofocus': '' })),
-      field('Goal', h('textarea', { rows: '2', value: v.goal || '', placeholder: 'Optional. The outcome you want; you can refine it with the queen.', oninput: (e) => patch({ goal: e.target.value }), 'data-focus-key': 'dialog-goal' })),
+      field('Description', h('textarea', { rows: '2', value: v.goal || '', placeholder: 'Optional', oninput: (e) => patch({ goal: e.target.value }), 'data-focus-key': 'dialog-goal' }), DESCRIPTION_HINT),
       queenRow,
+      queenSettings,
       extFields,
       handoverFields(hive, v, set),
       how,
@@ -172,6 +182,7 @@ export function cellDialog(ctx) {
         taskGone ? 'The task you chose is no longer available. Choose a task and its queen again.' : null)
         : h('p', { class: 'hive-muted', 'data-autofocus': '', tabindex: '-1' }, 'Every task on the board is already a hive.'),
       queenRow,
+      queenSettings,
       extFields,
       taskId ? handoverFields(hive, v, set, taskId) : null,
       tasks.length ? how : null,

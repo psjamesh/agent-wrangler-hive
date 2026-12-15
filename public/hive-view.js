@@ -84,7 +84,7 @@ function cellTile(ctx, cell) {
     lineHeight: 16,
     classes: `hive-cell${cell.retired ? ' is-retired' : (cell.enabled ? '' : ' is-off')}${warn ? ' needs-queen' : ''}${cell.snapshot ? ' is-snapshot' : ''}`,
     mark: cell.retired ? outcomeMark(cell.retired) : null,
-    ariaLabel: `${name}. ${working} working, ${held} held, not working. ${goal ? `Goal: ${goal}. ` : ''}${detail}. ${owed ? `Attention: ${owed}. ` : ''}${queen}. Enter opens the hive; Shift and an arrow key moves it.`,
+    ariaLabel: `${name}. ${working} working, ${held} held, not working. ${goal ? `Description: ${goal}. ` : ''}${detail}. ${owed ? `Attention: ${owed}. ` : ''}${queen}. Enter opens the hive; Shift and an arrow key moves it.`,
     title: false,
     info: { name, goal, detail, owed, queen, activity: cell.workActivity || [], activitySummary: `${working} working, ${held} held, not working`, beads: hive.beads, graph },
   };
@@ -791,7 +791,7 @@ export function renderHive(ctx) {
     let body;
     if (!cell.enabled && !cell.retired) body = h('div', { class: 'hive-stage hive-stage-note' }, h('p', {}, 'This hive is off. Its record is kept; turn it on to see its work and to let agents use it.'));
     else if (panels.inspecting) body = panels.inspectbar;
-    else if (!root) body = h('div', { class: 'hive-stage hive-stage-note' }, h('p', {}, 'The hive goal is not in the store yet. See "To reconcile" above.'));
+    else if (!root) body = h('div', { class: 'hive-stage hive-stage-note' }, h('p', {}, 'The hive description is not in the store yet. See "To reconcile" above.'));
     else {
       const sig = mapInputs(ctx, cell);
       if (cached.sig !== sig || cached.map?.parentNode !== cached.top || ui.form('wsMenu')) {

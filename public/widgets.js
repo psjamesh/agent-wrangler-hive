@@ -70,11 +70,11 @@ export function attentionEl(ctx, { cellId = null } = {}) {
     if (cell.rootBeadId || !cell.setup || cell.setup.state === 'ready') continue;
     if (cell.setup.state === 'pending') continue;
     items.push(h('li', { class: 'hive-attention-item' },
-      h('div', {}, h('strong', {}, cell.setup.state === 'uncertain' ? 'Hive goal: outcome unknown' : 'Hive goal not created'), ` · ${taskName(graph, cell.taskId)}`),
+      h('div', {}, h('strong', {}, cell.setup.state === 'uncertain' ? 'Hive description: outcome unknown' : 'Hive description not created'), ` · ${taskName(graph, cell.taskId)}`),
       cell.setup.error ? h('div', { class: 'hive-muted' }, cell.setup.error) : null,
       h('div', { class: 'hive-actions' },
         cell.setup.state === 'failed'
-          ? h('button', { type: 'button', class: 'hive-btn', onclick: () => send({ type: 'hive-cell-root-retry', cellId: cell.id }) }, 'Create the goal again')
+          ? h('button', { type: 'button', class: 'hive-btn', onclick: () => send({ type: 'hive-cell-root-retry', cellId: cell.id }) }, 'Create the description again')
           : h('button', { type: 'button', class: 'hive-btn', onclick: () => send({ type: 'hive-op-reconcile', opId: cell.setup.opId }) }, 'Check the store'))));
   }
   if (!items.length) return null;

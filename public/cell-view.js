@@ -289,12 +289,12 @@ function beadDetails(ctx, cell) {
   if (!bead) {
     const root = hive.beads[cell.rootBeadId];
     return h('section', { class: 'hive-panel hive-details', tabindex: '-1', 'data-focus-key': 'panel:details', 'aria-label': 'Details', 'data-pane': 'details', dataset: { scrollKey: `details:${cell.id}:goal` } },
-      h('h3', {}, 'Hive goal'),
+      h('h3', {}, 'Hive description'),
       root ? waitingSection(ctx, root) : null,
       root ? pullRequestsSection(ctx, root) : null,
       root?.goal ? markdown(api, root.goal) : cell.snapshot?.brief
-        ? [h('p', { class: 'hive-muted' }, 'Board brief, not a confirmed goal:'), markdown(api, cell.snapshot.brief)]
-        : h('p', { class: 'hive-muted' }, cell.snapshot ? 'No goal was confirmed on the captured board.' : 'No goal written yet.'),
+        ? [h('p', { class: 'hive-muted' }, 'Board brief, not a confirmed description:'), markdown(api, cell.snapshot.brief)]
+        : h('p', { class: 'hive-muted' }, cell.snapshot ? 'No description was confirmed on the captured board.' : 'No description written yet.'),
       root?.acceptance ? [h('h4', {}, 'Done when'), markdown(api, root.acceptance)] : null,
       h('p', { class: 'hive-muted' }, 'Select a cell or a cluster to see its details here. Use the queen pill to manage the queen, and Settings for its instructions.'));
   }
@@ -313,7 +313,7 @@ function beadDetails(ctx, cell) {
   return h('section', { class: 'hive-panel hive-details', tabindex: '-1', 'data-focus-key': 'panel:details', 'aria-label': 'Cell details', 'data-pane': 'details', dataset: { scrollKey: `details:${cell.id}:${bead.id}` } },
     h('div', { class: 'hive-details-head' },
       inCell ? beadTitle(ctx, cell, bead) : h('h3', {}, bead.title),
-      h('button', { type: 'button', class: 'hive-quiet-btn', onclick: () => ui.selectBead(null), title: 'Show the hive goal' }, 'Hive goal')),
+      h('button', { type: 'button', class: 'hive-quiet-btn', onclick: () => ui.selectBead(null), title: 'Show the hive description' }, 'Hive description')),
     waitingSection(ctx, bead),
     !cell.snapshot && !cell.retired && bead.status !== 'closed' && bead.kind === 'workstream' && detail.bead ? workerProfileForm(ctx, cell, detail.bead) : null,
     cell.snapshot ? null : proposedControl(ctx, cell, bead),
