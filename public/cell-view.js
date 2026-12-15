@@ -268,7 +268,7 @@ export function legend(snapshot = false) {
 // A hive that is off still shows its conversation, so what each side owes
 // stays in reach.
 function hasPanels(cell, root) {
-  if (!cell.snapshot && Object.keys(cell.requests || {}).length) return true;
+  if (!cell.snapshot && (cell.requestTotal ?? Object.keys(cell.requests || {}).length)) return true;
   if (cell.snapshot) return Boolean(root || cell.snapshot.brief);
   return cell.enabled || isRetired(cell) ? Boolean(root) : Boolean(cell.inbox);
 }

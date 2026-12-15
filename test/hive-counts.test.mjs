@@ -590,3 +590,52 @@ test('with several hives a store needing the human raises one card and one modal
     assert.equal(f.view.badge(f.graph), 0);
   } finally { f.view.unmount(root); host.remove(); }
 });
+
+test('an open hive on the compact board graph loads and shows its full conversation', async t => {
+  const f = fixture(t);
+  const { compactForBoard } = await import('../server/projection.js');
+  const tid = n => `thr_${String(n).padStart(12, '0')}`;
+  f.doc.threads[f.cell.id] = Object.fromEntries(Array.from({ length: 6 }, (_, i) => [tid(i), { id: tid(i), title: `Old topic ${i}`, createdAt: i }]));
+  f.doc.conversation[f.cell.id] = Array.from({ length: 6 }, (_, i) => ({ id: `m${i}`, threadId: tid(i), author: 'session', sessionId: 'worker', text: `Reply ${i}`, at: i + 1, ack: { required: true, rev: 1, state: { kind: 'read' } } }));
+  f.doc.conversation[f.cell.id].push({ id: 'new', threadId: tid(5), author: 'session', sessionId: 'worker', text: 'Unread', at: 10, ack: { required: true, rev: 1 } });
+  f.draw();
+  const { graph } = compactForBoard(f.hive);
+  const details = new Map(compactForBoard(f.hive).details);
+  assert.deepEqual(graph.cells.cell_test.messages.map(m => m.id), ['new']);
+  f.graph.hive = { ...graph, backend: { ...graph.backend, state: 'ready' } };
+  const acts = [], stored = new Map();
+  let view;
+  client.register({ api: { state: () => ({ hive: f.graph.hive }), settings: () => ({ beeLevel: 0, showBees: false }), storage: { get: k => stored.get(k), set: (k, v) => stored.set(k, v), remove: k => stored.delete(k) }, act: async (type, args) => { acts.push([type, args]); return { ok: true, data: { ok: true, metaEpoch: graph.metaEpoch, ...details.get(args.cellId) } }; } }, register(kind, value) { if (kind === 'view') view = value; } });
+  const savedStyle = globalThis.getComputedStyle;
+  globalThis.getComputedStyle = () => ({ getPropertyValue: () => '' });
+  t.after(() => { globalThis.getComputedStyle = savedStyle; });
+  const root = new Element('div');
+  document.body.append(root);
+  view.mount(root);
+  try {
+    view.update(root, null, f.graph);
+    assert.deepEqual(acts, []);
+    stored.set('cell', JSON.stringify('cell_test'));
+    view.update(root, null, f.graph);
+    assert.deepEqual(acts.map(([type, args]) => [type, args.cellId]), [['hive-cell-detail', 'cell_test']]);
+    assert.match(root.textContent, /Old topic 0/, 'topics show while the conversation loads');
+    assert.match(root.textContent, /Loading this hive’s full conversation/);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.doesNotMatch(root.textContent, /Loading this hive’s full conversation/);
+    view.update(root, null, f.graph);
+    assert.equal(acts.length, 1);
+    f.doc.conversation[f.cell.id].push({ id: 'later', threadId: tid(0), author: 'session', sessionId: 'worker', text: 'A later reply', at: 20, ack: { required: true, rev: 1, state: { kind: 'read' } } });
+    f.draw();
+    const next = compactForBoard(f.hive);
+    details.clear();
+    for (const [id, d] of next.details) details.set(id, d);
+    f.graph.hive = { ...next.graph, backend: { ...next.graph.backend, state: 'ready' } };
+    view.update(root, null, f.graph);
+    assert.equal(acts.length, 2);
+    assert.equal(acts[1][1].known, graph.cells.cell_test.detailKey);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.match(root.textContent, /A later reply/);
+    view.update(root, null, f.graph);
+    assert.equal(acts.length, 2);
+  } finally { view.unmount(root); }
+});

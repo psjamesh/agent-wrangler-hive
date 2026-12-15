@@ -580,6 +580,7 @@ export function renderConversation(args) {
     ? renderTopics(args)
     : { ...renderStream(args), head: null, scrollKey: `messages:${cell.id}`, follow: true, focusKey: `composer:${cell.id}` };
   out.toast = null;
+  if (cell.detailLoading && out.head) out.head.append(h('p', { class: 'hive-muted hive-detail-loading', role: 'status' }, 'Loading this hive’s full conversation…'));
   const result = cell.enabled ? out : { ...out, textarea: null, composer: h('p', { class: 'hive-muted' }, cell.retired ? 'This hive is retired. Reopen it to send messages.' : 'This hive is off. Turn it on to send messages.') };
   conversationViews.set(ui, { sig, out: result });
   return result;

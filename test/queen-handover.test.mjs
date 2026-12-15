@@ -11,7 +11,7 @@ import { createManifest, skillsFor, hideTool } from '../server/manifest.js';
 function fixture() {
   let doc = { cells: { cell: { id: 'cell', taskId: 'task', enabled: true, queenSessionId: 'old', queens: [{ sessionId: 'old', via: 'nominated' }], queenGeneration: 1 } }, launches: {}, bindings: {} };
   const board = new Map([['old', { sessionId: 'old', taskId: 'task', name: 'Old queen', agent: 'codex', runtime: 'local', mailCapable: true }], ['cross', { sessionId: 'cross', taskId: 'other', name: 'Context', agent: 'claude', runtime: 'local', mailCapable: true }]]);
-  const rt = { pendingParticipants: new Map(), metadata: { read: () => doc, cell: (id) => doc.cells[id], mutate(fn) { const d = structuredClone(doc); fn(d); doc = d; } }, changed() {}, log() {}, projection: () => ({}) };
+  const rt = { pendingParticipants: new Map(), metadata: { read: () => doc, cell: (id) => doc.cells[id], mutate(fn) { const d = structuredClone(doc); fn(d); doc = d; } }, changed() {}, log() {}, boardProjection: () => ({}) };
   let spawned;
   const host = { stores: { hive: rt }, tasks: { get: (id) => ({ name: id }) }, sessions: { get: (id) => board.get(id), list: () => [...board.values()], spawn: async (opts) => { spawned = opts; onBeforeDispatch({ sessionId: 'fresh', ext: opts.ext.hive, host }); assert.equal(doc.cells.cell.queenSessionId, 'fresh'); assert(skillsFor({ sessionId: 'fresh', host }).includes('hive-queen')); assert.equal(hideTool({ host, caller: 'fresh', tool: 'hive_context' }), false); return { sessionId: 'fresh' }; } } };
   return { rt, host, board, doc: () => doc, spawned: () => spawned };

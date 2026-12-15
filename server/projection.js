@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { workActivity } from './work-activity.js';
 import { schedulesForCell } from './routines.js';
 import { liveClaimant } from './tracking.js';
@@ -59,11 +60,7 @@ function projectConversation(doc, cellId) {
   const human = inboxSlice(doc, cellId, 'human');
   const queen = inboxSlice(doc, cellId, 'queen');
   const requests = Object.fromEntries(Object.entries(doc.requests || {}).filter(([, r]) => r.cellId === cellId));
-  const listed = new Set([...human.ids, ...queen.ids, ...Object.values(requests).filter(r => r.state === 'open' || needsHuman(r)).map(r => r.messageId)]);
-  const open = new Set(list.filter((m) => (m.author === 'human' && !m.acknowledgedAt) || listed.has(m.id)).map((m) => m.threadId));
-  const first = new Set([...listed, ...[...open].flatMap((id) => ['human', 'queen'].map((k) => index.get(id)?.awaiting[k]?.newest.id)).filter(Boolean)]);
-  const held = (m) => (m.author === 'human' && !m.acknowledgedAt) || first.has(m.id);
-  const quoted = new Set(list.filter((m) => first.has(m.id)).flatMap(linkedTargets));
+  const { open, pinned } = pinnedMessages(list, [...human.ids, ...queen.ids], requests, (id, k) => index.get(id)?.awaiting[k]?.newest.id);
   const all = ownThreads(records).sort(byRecent);
   const shown = all.filter((t, i) => i < THREAD_PAGE || open.has(t.id));
   const room = new Map(shown.map((t) => [t.id, THREAD_WINDOW]));
@@ -73,7 +70,7 @@ function projectConversation(doc, cellId) {
     const m = list[i];
     const inRun = room.get(m.threadId) > 0;
     if (inRun) from.set(m.threadId, m.id);
-    if (held(m) || quoted.has(m.id)) keep.add(i);
+    if (pinned(m)) keep.add(i);
     else if (inRun) {
       room.set(m.threadId, room.get(m.threadId) - 1);
       keep.add(i);
@@ -89,6 +86,18 @@ function projectConversation(doc, cellId) {
     threadsAfter: all.length > THREAD_PAGE ? { id: all[THREAD_PAGE - 1].id, lastAt: all[THREAD_PAGE - 1].lastAt } : null,
     inbox: { human, queen, enabledAt: doc.inbox?.[cellId]?.enabledAt || null, backlog: human.count + queen.count > INBOX_BACKLOG },
   };
+}
+
+// Messages every view of a hive keeps whatever its history window: the
+// inboxes, open requests and the human's unanswered messages, each open
+// topic's newest awaiting message, and what those quote.
+function pinnedMessages(list, inboxIds, requests, newest) {
+  const listed = new Set([...inboxIds, ...Object.values(requests).filter(r => r.state === 'open' || needsHuman(r)).map(r => r.messageId)]);
+  const unanswered = (m) => m.author === 'human' && !m.acknowledgedAt;
+  const open = new Set(list.filter((m) => unanswered(m) || listed.has(m.id)).map((m) => m.threadId));
+  const first = new Set([...listed, ...[...open].flatMap((id) => ['human', 'queen'].map((k) => newest(id, k))).filter(Boolean)]);
+  const quoted = new Set(list.filter((m) => first.has(m.id)).flatMap(linkedTargets));
+  return { open, pinned: (m) => unanswered(m) || first.has(m.id) || quoted.has(m.id) };
 }
 
 // What the browser half reads from the board graph. Built only when the
@@ -212,4 +221,47 @@ export function projectForGraph({ runtime, snapshot }) {
     operations,
     launches,
   });
+}
+
+const DETAIL_FIELDS = ['messages', 'requests'];
+const requestMark = (r) => ({
+  id: r.id, cellId: r.cellId, threadId: r.threadId, messageId: r.messageId, state: r.state,
+  ...(r.answer ? { answer: { author: r.answer.author } } : {}),
+  ...(r.resolution ? { resolution: { reason: r.resolution.reason } } : {}),
+  ...(r.delivery ? { delivery: { state: r.delivery.state, attempts: r.delivery.attempts?.length ? [{ id: r.delivery.attempts.at(-1).id }] : [] } } : {}),
+});
+
+// The overview's form of one hive: what the map, badges, notifications and
+// global inbox read, without the conversation history. Topic summaries and
+// the messages projectConversation pins stay, with their requests and every
+// request that needs the human; every other request keeps the state a
+// pending action card settles on. detailKey names the full messages and
+// requests, which the open hive reads through hive-cell-detail.
+export function compactCell(cell) {
+  if (!Array.isArray(cell.messages)) return { cell, detail: null };
+  const detail = Object.fromEntries(DETAIL_FIELDS.map((k) => [k, cell[k]]));
+  const key = createHash('sha256').update(JSON.stringify(detail)).digest('hex').slice(0, 24);
+  const topics = new Map((cell.threads || []).map((t) => [t.id, t]));
+  const { pinned } = pinnedMessages(cell.messages, [...(cell.inbox?.human?.ids || []), ...(cell.inbox?.queen?.ids || [])], cell.requests || {}, (id, k) => topics.get(id)?.awaiting?.[k]?.newest.id);
+  const messages = cell.messages.filter(pinned);
+  const shown = new Set(messages.map((m) => m.id));
+  const all = Object.entries(cell.requests || {});
+  const kept = ([, r]) => needsHuman(r) || shown.has(r.messageId);
+  const requests = Object.fromEntries(all.filter(kept));
+  const requestMarks = Object.fromEntries(all.filter((e) => !kept(e)).map(([id, r]) => [id, requestMark(r)]));
+  return {
+    cell: { ...cell, messages, requests, requestMarks, requestTotal: all.length, detailKey: key },
+    detail: { key, ...detail },
+  };
+}
+
+export function compactForBoard(full) {
+  const cells = {};
+  const details = new Map();
+  for (const [id, cell] of Object.entries(full.cells || {})) {
+    const out = compactCell(cell);
+    cells[id] = out.cell;
+    if (out.detail) details.set(id, out.detail);
+  }
+  return { graph: { ...full, cells }, details };
 }
