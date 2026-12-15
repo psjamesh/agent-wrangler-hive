@@ -262,3 +262,33 @@ test('a hierarchy-refresh admission timeout cancels its snapshot read', async ()
   await assert.rejects(waitForHierarchy(f.rt, { timeoutMs: 20 }), { code: 'busy' });
   assert.equal(seen?.aborted, true);
 });
+
+test('a post-write launch catch-up withdraws its refresh at the admission deadline', async () => {
+  const { waitForHierarchy } = await import('../server/access.js');
+  const f = fixture();
+  f.rt.beads.writeJobs = 0;
+  await f.rt.snapshots.refresh();
+  f.rt.beads.writeJobs++;
+  let seen;
+  f.setRead((opts) => { seen = opts?.signal; return new Promise(() => {}); });
+  await assert.rejects(waitForHierarchy(f.rt, { timeoutMs: 20, read: (signal) => f.rt.snapshots.ensureFresh({ signal }) }), { code: 'busy' });
+  assert.equal(seen?.aborted, true);
+});
+
+test('a caller that withdraws while joining a running refresh starts no follow-on read', async () => {
+  const { waitForHierarchy } = await import('../server/access.js');
+  const f = fixture();
+  f.rt.beads.writeJobs = 0;
+  await f.rt.snapshots.refresh();
+  f.rt.beads.writeJobs++;
+  let finish;
+  let reads = 0;
+  f.setRead(() => { reads += 1; return new Promise((resolve) => { finish = () => resolve(f.current()); }); });
+  f.rt.snapshots.invalidate();
+  await new Promise(setImmediate);
+  f.rt.beads.writeJobs++;
+  await assert.rejects(waitForHierarchy(f.rt, { timeoutMs: 20, read: (signal) => f.rt.snapshots.ensureFresh({ signal }) }), { code: 'busy' });
+  finish();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(reads, 1, 'the withdrawn caller does not queue another read after the running one');
+});

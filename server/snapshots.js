@@ -126,6 +126,7 @@ export function createSnapshotCache({ beads, onChange = () => {}, log = () => {}
     // reach it through refresh(), invalidate() or the periodic sweep.
     async ensureFresh({ signal = null } = {}) {
       if (running) await running.catch(() => {});
+      if (signal?.aborted) throw signal.reason ?? new Error('Snapshot refresh cancelled.');
       if (!isCurrent()) return current;
       const writes = beads.writeJobs;
       if (typeof writes === 'number' && loadedWrites === writes && !current.error && api.hierarchyCurrent) return current;
