@@ -32,7 +32,7 @@ async function fixture(t) {
   Object.defineProperty(rt.beads, 'status', { value: { state: 'ready' } });
   rt.beads.probe = async () => ({ state: 'ready' });
   rt.beads.loadSnapshot = async () => graph;
-  rt.snapshots = { graph, current: { error: null }, refresh: async () => ({}), invalidate() {} };
+  rt.snapshots = { graph, current: { error: null }, refresh: async () => ({}), ensureFresh: async () => ({}), invalidate() {} };
   rt.recheck = async () => ({});
   const host = { agents: { list: async () => testAgents() }, version: '1.70.0', stores: { hive: rt }, tasks: { forSession: () => ({ taskId: 'task' }) }, sessions: { list: () => [{ sessionId: queen }], get: sid => ({ sessionId: sid, taskId: 'task', archived: sid === worker }) }, links: { get: () => [{ type: 'pr', url: pr }] } };
   rt.attach(host);

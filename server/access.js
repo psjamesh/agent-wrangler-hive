@@ -87,8 +87,8 @@ export function requireQueen(actor, what) {
 
 // The cell a bead belongs to: the nearest ancestor (or itself) that is an
 // enabled cell's root.
-export function cellOfBead(rt, beadId) {
-  const beads = rt.snapshots.graph.beads;
+export function cellOfBead(rt, beadId, graph = rt.snapshots.graph) {
+  const beads = graph.beads;
   const roots = new Map();
   for (const cell of rt.metadata.cells()) if (cell.rootBeadId) roots.set(cell.rootBeadId, cell);
   const seen = new Set();
@@ -108,16 +108,25 @@ export function requireCompleteHierarchy(rt) {
 }
 
 // Only read-only admission may be retried; callers perform effects afterwards.
+// `read` receives an AbortSignal that fires when the deadline passes, so a
+// read still queued is dropped and a running one is stopped.
 export async function waitForHierarchy(rt, { read, refresh = false, timeoutMs = 10000 } = {}) {
   const deadline = Date.now() + timeoutMs;
   let backoff = 250;
-  const busy = () => Object.assign(new AccessError('Hive is still catching up with a hierarchy change. It is safe to retry in about 1 second. No action was retried.'), { code: 'busy', hierarchyBusy: true, noWrite: true });
+  const busy = () => {
+    const hierarchy = rt.beads.hierarchy?.writing || rt.snapshots.hierarchyCurrent === false;
+    const message = hierarchy
+      ? 'Hive is still catching up with a hierarchy change. It is safe to retry in a few seconds. No action was retried.'
+      : `Hive's Beads reads are queued behind other work and did not finish within ${Math.round(timeoutMs / 1000)} seconds. It is safe to retry in a few seconds. No action was retried.`;
+    return Object.assign(new AccessError(message), { code: 'busy', hierarchyBusy: true, readQueued: !hierarchy, noWrite: true });
+  };
   async function bounded(fn) {
     const remaining = deadline - Date.now();
     if (remaining <= 0) throw busy();
+    const controller = new AbortController();
     let timer;
     try {
-      return await Promise.race([Promise.resolve().then(fn), new Promise((_, reject) => { timer = setTimeout(() => reject(busy()), remaining); })]);
+      return await Promise.race([Promise.resolve().then(() => fn(controller.signal)), new Promise((_, reject) => { timer = setTimeout(() => { reject(busy()); controller.abort(); }, remaining); })]);
     } finally { clearTimeout(timer); }
   }
   while (true) {
@@ -125,13 +134,13 @@ export async function waitForHierarchy(rt, { read, refresh = false, timeoutMs = 
     if (rt.beads.status.state !== 'ready') throw Object.assign(new AccessError(`Hive's Beads store is not ready (${rt.beads.status.state}). ${storeWaitAdvice(rt.beads.status.state)}`), { code: 'setup-required', noWrite: true });
     if (rt.snapshots.current?.error) requireCompleteHierarchy(rt);
     if ((refresh || rt.snapshots.hierarchyCurrent === false) && !rt.beads.hierarchy?.writing) {
-      await bounded(() => rt.snapshots.refresh());
+      await bounded((signal) => rt.snapshots.refresh({ signal }));
       assertCurrent(rt);
       if (rt.snapshots.current?.error) requireCompleteHierarchy(rt);
     }
     if (rt.snapshots.hierarchyCurrent !== false) {
       const generation = rt.beads.hierarchy?.generation;
-      const result = read ? await bounded(read) : undefined;
+      const result = read ? await bounded((signal) => read(signal)) : undefined;
       assertCurrent(rt);
       if (rt.snapshots.current?.error) requireCompleteHierarchy(rt);
       if (rt.snapshots.hierarchyCurrent !== false && generation === rt.beads.hierarchy?.generation) return result;
@@ -145,28 +154,28 @@ export async function waitForHierarchy(rt, { read, refresh = false, timeoutMs = 
 
 // A bead an actor may change: it must sit under a cell the actor takes part
 // in. Passing another cell's ids does not reach it.
-export function requireBeadAccess(rt, actor, beadId) {
+export function requireBeadAccess(rt, actor, beadId, graph = rt.snapshots.graph) {
   requireCompleteHierarchy(rt);
-  const bead = rt.snapshots.graph.beads[beadId];
+  const bead = graph.beads[beadId];
   if (!bead) throw new AccessError(`Unknown cell ${beadId}. Call hive_context for current ids; a cell created outside Hive appears after the next refresh.`);
-  const cell = cellOfBead(rt, beadId);
+  const cell = cellOfBead(rt, beadId, graph);
   if (!cell) throw new AccessError(`Cell ${beadId} is not part of any Hive.`);
   const part = actor.cells.find((p) => p.cell.id === cell.id);
   if (!part) throw new AccessError(`Cell ${beadId} belongs to hive ${cell.id}, which you do not take part in.`);
   return { bead, cell, role: part.role };
 }
 
-export function requireNonHelper(rt, actor, what) {
-  if (isHelper(rt, actor.sessionId, actor.cell.id)) {
+export function requireNonHelper(rt, actor, what, graph = rt.snapshots.graph) {
+  if (isHelper(rt, actor.sessionId, actor.cell.id, graph)) {
     throw new AccessError(`Helper sessions cannot ${what}. Report back to the cell's holder.`);
   }
 }
 
-export function isHelper(rt, sessionId, cellId) {
+export function isHelper(rt, sessionId, cellId, graph = rt.snapshots.graph) {
   const cell = rt.metadata.cell(cellId);
   const bindings = (rt.metadata.read().bindings[cellId] || []).filter(b => b.active && b.sessionId === sessionId);
   if (cell?.queenSessionId === sessionId || bindings.some(b => b.role === 'coordinator')) return false;
   const session = rt.host?.sessions?.get(sessionId);
-  if (session && !session.archived && session.status !== 'exited' && Object.values(rt.snapshots.graph.beads).some(b => b.status !== 'closed' && b.assignee === `aw:${sessionId}`)) return false;
+  if (session && !session.archived && session.status !== 'exited' && Object.values(graph.beads).some(b => b.status !== 'closed' && b.assignee === `aw:${sessionId}`)) return false;
   return bindings.some(b => b.role === 'investigator' && (b.workerLaunchId || b.helper));
 }

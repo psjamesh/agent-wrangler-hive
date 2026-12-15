@@ -118,13 +118,13 @@ test('two hives share the final capacity slot and round-robin cursor', async () 
   assert.equal(f.spawned.length, 2); assert.equal(f.spawned[1].ext.hive.beadId, 'c');
 });
 
-for (const stage of ['provider', 'refresh', 'export', 'claim', 'pre-dispatch']) {
+for (const stage of ['provider', 'export', 'pre-dispatch', 'launch-read', 'claim']) {
   test(`changed queen during ${stage} prevents first worker action`, async () => {
     const f = pickupFixture(); await arm(f);
     const change = () => { f.doc().cells.cell.queenGeneration += 1; };
     if (stage === 'provider') { const original = f.host.agents.list; f.host.agents.list = async () => { const result = await original(); change(); return result; }; }
-    if (stage === 'refresh') { const original = f.rt.snapshots.refresh; let n = 0; f.rt.snapshots.refresh = async () => { const result = await original(); if (++n === 2) change(); return result; }; }
-    if (stage === 'export' || stage === 'pre-dispatch') { const original = f.rt.beads.loadSnapshot; let n = 0; f.rt.beads.loadSnapshot = async opts => { const result = await original(opts); if (++n === (stage === 'export' ? 2 : 3)) change(); return result; }; }
+    const read = { export: 2, 'pre-dispatch': 3, 'launch-read': 4 }[stage];
+    if (read) { const original = f.rt.beads.loadSnapshot; let n = 0; f.rt.beads.loadSnapshot = async opts => { const result = await original(opts); if (++n === read) change(); return result; }; }
     if (stage === 'claim') { const original = f.rt.beads.claim; f.rt.beads.claim = async (...args) => { change(); return original(...args); }; }
     await run(f);
     assert.equal(f.live.a.assignee || null, null);
@@ -696,11 +696,11 @@ for (const hazard of ['submitted', 'session', 'claim', 'binding', 'operation']) 
 for (const problem of ['hierarchy', 'snapshot', 'profile']) {
   test(`a ${problem} refusal before reservation keeps its retry budget`, async () => {
     const f = pickupFixture(); await arm(f);
-    const refresh = f.rt.snapshots.refresh;
-    let refreshes = 0;
-    f.rt.snapshots.refresh = async () => {
-      const result = await refresh();
-      if (++refreshes === 2) {
+    const load = f.rt.beads.loadSnapshot;
+    let loads = 0;
+    f.rt.beads.loadSnapshot = async (opts) => {
+      const result = await load(opts);
+      if (++loads === 2) {
         if (problem === 'hierarchy') f.rt.snapshots.hierarchyCurrent = false;
         if (problem === 'snapshot') f.rt.snapshots.current.error = 'partial read';
       }
@@ -766,4 +766,76 @@ for (const phase of ['export', 'applied']) test(`automatic startup uses its clai
   assert.equal(f.actions.length, 1);
   assert.equal(Object.values(f.doc().workerLaunches)[0].state, 'launched');
   assert.equal(f.live.a.assignee, 'aw:worker-1');
+});
+
+function countReads(f) {
+  const counts = { all: 0, refresh: 0 };
+  const load = f.rt.beads.loadSnapshot;
+  f.rt.beads.loadSnapshot = async (opts) => { if (opts?.all) counts.all += 1; return load(opts); };
+  const refresh = f.rt.snapshots.refresh;
+  f.rt.snapshots.refresh = async () => { counts.refresh += 1; return refresh(); };
+  return counts;
+}
+
+function addHives(f, n) {
+  for (let i = 1; i <= n; i += 1) {
+    const root = `root${i}`;
+    f.live[root] = { ...structuredClone(f.live.root), id: root, title: root };
+    f.doc().cells[`cell${i}`] = { ...structuredClone(f.doc().cells.cell), id: `cell${i}`, rootBeadId: root };
+  }
+  f.rt.snapshots.graph = f.graph();
+}
+
+test('an idle pickup pass across many hives reads no full export', async () => {
+  const f = pickupFixture();
+  addHives(f, 8);
+  const counts = countReads(f);
+  const mutate = f.rt.metadata.mutate;
+  let mutates = 0;
+  f.rt.metadata.mutate = (fn) => { mutates += 1; return mutate(fn); };
+  await run(f);
+  assert.equal(f.spawned.length, 0);
+  assert.equal(counts.all, 0);
+  assert.equal(mutates, 0, 'an idle pass writes no metadata');
+});
+
+test('hives with candidates share one full export per pass and launch from it', async () => {
+  const f = pickupFixture();
+  addHives(f, 8);
+  await arm(f);
+  const counts = countReads(f);
+  await run(f);
+  assert.equal(f.spawned.length, 1);
+  assert.equal(counts.all, 5, 'pass recheck, spawn admission, pre-dispatch, launch admission and the post-claim check');
+  assert.equal(counts.refresh, 2, 'the pass and the confirmed launch; admission no longer forces a refresh');
+});
+
+test('a stale snapshot candidate is rechecked against a fresh export before any launch', async () => {
+  const f = pickupFixture(); await arm(f);
+  f.rt.snapshots.refresh = async () => f.rt.snapshots.current;
+  f.rt.snapshots.ensureFresh = async () => f.rt.snapshots.current;
+  f.rt.snapshots.graph = f.graph();
+  f.live.a.assignee = 'aw:someone'; f.live.a.status = 'in_progress'; f.bump('a');
+  await run(f);
+  assert.equal(f.spawned.length, 0);
+  assert.equal(Object.keys(f.doc().workerLaunches).length, 0, 'readiness is not consumed by a stale candidate');
+});
+
+test('a pickup scheduled during a running pass runs again afterwards', async () => {
+  const f = pickupFixture();
+  const d = pickup.createPickupDispatcher({ runtime: f.rt, host: f.host, now: f.now });
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  let passes = 0;
+  const ensureFresh = f.rt.snapshots.ensureFresh;
+  f.rt.snapshots.ensureFresh = async () => { passes += 1; if (passes === 1) await gate; return ensureFresh(); };
+  const first = d.run();
+  d.schedule();
+  d.schedule();
+  release();
+  await first;
+  for (let i = 0; i < 400 && passes < 2; i += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(passes, 2, 'one follow-up pass serves every request that arrived during the first');
+  d.stop();
 });

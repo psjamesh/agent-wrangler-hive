@@ -19,7 +19,7 @@ function fixture() {
   const beads = {
     status: { state: 'ready' },
     hierarchy: { generation: 0, writing: false },
-    loadSnapshot: () => read(),
+    loadSnapshot: (opts) => read(opts),
     async linkMany() { calls++; stored = { ...graph, edges: [] }; },
   };
   const rt = {
@@ -98,10 +98,29 @@ test('hierarchy admission bounds a stuck export and leaves no write behind', asy
   f.setRead(() => new Promise(() => {}));
   await assert.rejects(waitForHierarchy(f.rt, { timeoutMs: 20 }), error => {
     assert.equal(error.code, 'busy');
-    assert.match(error.message, /safe to retry.*1 second/i);
+    assert.match(error.message, /hierarchy change.*safe to retry in a few seconds/i);
     return true;
   });
   assert.equal(f.calls, 0);
+  assert.deepEqual(f.doc.operations, {});
+});
+
+test('a timed-out admission read is cancelled and reported as queued reads, not a hierarchy change', async () => {
+  const { waitForHierarchy } = await import('../server/access.js');
+  const f = fixture();
+  await f.rt.snapshots.refresh();
+  assert.equal(f.rt.snapshots.hierarchyCurrent, true);
+  let seen = null;
+  const read = (signal) => { seen = signal; return new Promise(() => {}); };
+  await assert.rejects(waitForHierarchy(f.rt, { read, timeoutMs: 20 }), error => {
+    assert.equal(error.code, 'busy');
+    assert.equal(error.hierarchyBusy, true);
+    assert.equal(error.readQueued, true);
+    assert.match(error.message, /Beads reads are queued behind other work/);
+    assert.doesNotMatch(error.message, /hierarchy change/);
+    return true;
+  });
+  assert.equal(seen?.aborted, true);
   assert.deepEqual(f.doc.operations, {});
 });
 
@@ -231,4 +250,45 @@ test('hierarchy admission reports an unavailable backend without a transient wai
     assert.doesNotMatch(error.message, /hierarchy change/i);
     return true;
   });
+});
+
+test('a hierarchy-refresh admission timeout cancels its snapshot read', async () => {
+  const { waitForHierarchy } = await import('../server/access.js');
+  const f = fixture();
+  await f.rt.snapshots.refresh();
+  f.rt.beads.hierarchy.generation++;
+  let seen;
+  f.setRead((opts) => { seen = opts?.signal; return new Promise(() => {}); });
+  await assert.rejects(waitForHierarchy(f.rt, { timeoutMs: 20 }), { code: 'busy' });
+  assert.equal(seen?.aborted, true);
+});
+
+test('a post-write launch catch-up withdraws its refresh at the admission deadline', async () => {
+  const { waitForHierarchy } = await import('../server/access.js');
+  const f = fixture();
+  f.rt.beads.writeJobs = 0;
+  await f.rt.snapshots.refresh();
+  f.rt.beads.writeJobs++;
+  let seen;
+  f.setRead((opts) => { seen = opts?.signal; return new Promise(() => {}); });
+  await assert.rejects(waitForHierarchy(f.rt, { timeoutMs: 20, read: (signal) => f.rt.snapshots.ensureFresh({ signal }) }), { code: 'busy' });
+  assert.equal(seen?.aborted, true);
+});
+
+test('a caller that withdraws while joining a running refresh starts no follow-on read', async () => {
+  const { waitForHierarchy } = await import('../server/access.js');
+  const f = fixture();
+  f.rt.beads.writeJobs = 0;
+  await f.rt.snapshots.refresh();
+  f.rt.beads.writeJobs++;
+  let finish;
+  let reads = 0;
+  f.setRead(() => { reads += 1; return new Promise((resolve) => { finish = () => resolve(f.current()); }); });
+  f.rt.snapshots.invalidate();
+  await new Promise(setImmediate);
+  f.rt.beads.writeJobs++;
+  await assert.rejects(waitForHierarchy(f.rt, { timeoutMs: 20, read: (signal) => f.rt.snapshots.ensureFresh({ signal }) }), { code: 'busy' });
+  finish();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(reads, 1, 'the withdrawn caller does not queue another read after the running one');
 });

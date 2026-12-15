@@ -1317,11 +1317,12 @@ function requireFolderKindChange(rt, cellId, graph, current, kind) {
   }
 }
 
-export async function claimBead(rt, actor, { bead_id }, { launchId = null, revalidateCapacity = false, validate = () => {} } = {}) {
+export async function claimBead(rt, actor, { bead_id }, { launchId = null, revalidateCapacity = false, validate = () => {}, graph = null } = {}) {
   actor = await waitForWritable(rt, actor);
-  requireNonHelper(rt, actor, 'claim beads');
+  const view = (typeof graph === 'function' ? await graph() : graph) || rt.snapshots.graph;
+  requireNonHelper(rt, actor, 'claim beads', view);
   const id = beadIdArg(bead_id, 'bead_id');
-  const { cell, bead } = requireBeadAccess(rt, actor, id);
+  const { cell, bead } = requireBeadAccess(rt, actor, id, view);
   if (cell.rootBeadId === id) throw new HiveError('The hive goal is not claimed; claim a piece of work under it.');
   if (GROUP_KINDS.has(bead.kind)) throw new HiveError(clusterWorkRefusal(id), 'refused');
   if (bead.status === 'closed') throw new HiveError(`Cell ${id} is closed.`);
@@ -1329,7 +1330,7 @@ export async function claimBead(rt, actor, { bead_id }, { launchId = null, reval
   const who = actorFor(actor.sessionId);
   const out = await withLocks([ADMISSION_LOCK, `bead:${id}`], () => journaled(rt, { kind: 'claim', cellId: cell.id, actor: who, summary: `Claim ${id}`, beadIds: [id], intent: { beadId: id, assignee: who } }, async (opId, phase) => {
     const res = await rt.beads.claim(id, who, (context) => {
-      requireNonHelper(rt, actor, 'claim beads');
+      requireNonHelper(rt, actor, 'claim beads', exportedGraph(context));
       context.pickupOperationId = opId;
       if (archiveFenced(rt.metadata.read(), actor.sessionId)) throw new HiveError(fencedMessage(actor.sessionId), 'conflict');
       validate(context);

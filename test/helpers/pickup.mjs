@@ -16,7 +16,7 @@ export function pickupFixture(limit = 8) {
   const bump = id => { live[id].updated_at = `v${++version}`; };
   const rt = {
     metadata: { lifetime: new RuntimeLifetime(), read: () => doc, cell: id => doc.cells[id], cells: () => Object.values(doc.cells), mutate: fn => { rt.metadata.lifetime.assertCurrent(); const next = structuredClone(doc); const r = fn(next); doc = next; return r; } },
-    snapshots: { graph: graph(), current: { error: null, loadedAt: 1 }, hierarchyCurrent: true, refresh: async () => { rt.snapshots.graph = graph(); return rt.snapshots.current; }, invalidate() {} },
+    snapshots: { graph: graph(), current: { error: null, loadedAt: 1 }, hierarchyCurrent: true, refresh: async () => { rt.snapshots.graph = graph(); return rt.snapshots.current; }, ensureFresh: () => rt.snapshots.refresh(), invalidate() {} },
     settings: { get: () => limit }, pendingParticipants: new Map(), changed() {}, log() {},
     beads: {
       status: { state: 'ready' }, loadSnapshot: async () => graph(), show: async id => structuredClone(live[id]),
