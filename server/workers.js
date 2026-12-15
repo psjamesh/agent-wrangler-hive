@@ -345,7 +345,8 @@ export async function workerLaunchContext({ sid, task, ext, reason, host }) {
         try { await notifyClaimedElsewhereWake(rt, host, launchId, sid, target, otherHolder); }
         catch (noticeError) { rt.log(`hive: could not notify queen of refused resume: ${noticeError.message}`); }
       }
-      return { refuse: `${refusalPrefix(reason)}: ${err.message}` };
+      const detail = err.hierarchyBusy && !claimApplied ? 'Hive is still catching up with a hierarchy change; it is safe to try again in a moment.' : err.message;
+      return { refuse: `${refusalPrefix(reason)}: ${detail}`, retryable: Boolean(err.hierarchyBusy) };
     }
   });
 }

@@ -1938,6 +1938,21 @@ test('a resume refused because another session holds the claim tells the queen o
   assert.equal(f.live.a.assignee, 'aw:third');
 });
 
+test('a resume refused while the hierarchy is busy is marked retryable without claiming nothing was retried', async () => {
+  const f = fixture(2);
+  await dormantWorker(f);
+  const load = f.rt.beads.loadSnapshot;
+  f.rt.beads.loadSnapshot = async () => { throw Object.assign(new Error('Hive is still catching up with a hierarchy change. It is safe to retry in about 1 second. No action was retried.'), { code: 'busy', hierarchyBusy: true, noWrite: true }); };
+  const out = await restore(f);
+  assert.equal(out.refuse, 'Hive refused to resume this existing worker session; nothing new was started: Hive is still catching up with a hierarchy change; it is safe to try again in a moment.');
+  assert.equal(out.retryable, true);
+  f.rt.beads.loadSnapshot = load;
+  f.live.a.assignee = 'aw:replacement';
+  const other = await restore(f);
+  assert.match(other.refuse, /already claimed by aw:replacement/);
+  assert.equal(other.retryable, false);
+});
+
 test('a claimed-elsewhere refusal without PR links, or on first dispatch, sends nothing and keeps the startup wording', async () => {
   const f = fixture(2);
   await dormantWorker(f);
@@ -2690,7 +2705,7 @@ test('a reviewer startup export timeout leaves a cancelled review and a refused 
   const result = reviews.requestReview(f.rt, f.host, f.actor(), { bead_id: 'a', intent: 'review' }).catch(error => error);
   await reading;
   t.mock.timers.tick(10000);
-  assert.match((await result).message, /safe to retry/);
+  assert.match((await result).message, /safe to try again/);
   assert.equal(Object.values(f.doc().workerLaunches)[0].state, 'refused');
   assert.equal(Object.values(f.doc().reviews)[0].state, 'cancelled');
   assert.equal(f.live.a.assignee, null);
@@ -2857,7 +2872,7 @@ test('a reviewer post-admission hierarchy timeout cancels its definite failed st
   const result = reviews.requestReview(f.rt, f.host, f.actor(), { bead_id: 'a', intent: 'review' }).catch(error => error);
   await reading;
   t.mock.timers.tick(10000);
-  assert.match((await result).message, /safe to retry/);
+  assert.match((await result).message, /safe to try again/);
   assert.equal(Object.values(f.doc().workerLaunches)[0].state, 'refused');
   assert.equal(Object.values(f.doc().reviews)[0].state, 'cancelled');
   assert.equal(capacity(f.rt).used, 0);
