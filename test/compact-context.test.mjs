@@ -99,6 +99,21 @@ test('compact view lists the 10 most recently closed cells as short rows', async
   assert.equal((await compact(f, { include_closed: true })).closed_beads.length, 30);
 });
 
+test('a closed cell without closedAt keeps its legacy place in closed_beads and sorts by updatedAt in recently_closed', async t => {
+  const f = fixture(t);
+  Object.assign(f.rt.snapshots.graph.beads['done-0'], { closedAt: null, updatedAt: new Date(500).toISOString() });
+  const legacy = ['done-0', ...Array.from({ length: 29 }, (_, i) => `done-${29 - i}`)];
+  assert.deepEqual((await full(f)).closed_beads.map(b => b.bead_id), legacy.slice(0, 20));
+  assert.deepEqual((await compact(f, { include_closed: true })).closed_beads.map(b => b.bead_id), legacy);
+  const rows = (await compact(f)).recently_closed;
+  assert.deepEqual(rows.map(r => r.bead_id), legacy.slice(1, 11));
+
+  Object.assign(f.rt.snapshots.graph.beads['done-0'], { updatedAt: new Date(99000).toISOString() });
+  const top = (await compact(f)).recently_closed[0];
+  assert.equal(top.bead_id, 'done-0');
+  assert.equal(top.closed_at, undefined);
+});
+
 test('compact view drops merged and closed PRs and keeps a compact review on open cells', async t => {
   const f = fixture(t);
   const pr = (n, state, beadId) => ({ url: `https://github.com/example/repo/pull/${n}`, number: n, state, headSha: 'a'.repeat(40), associations: [{ cellId: 'cell', beadId }] });

@@ -260,6 +260,11 @@ const COMPACT_RECENT_MESSAGES = 5;
 const COMPACT_RECENTLY_CLOSED = 10;
 const CLOSE_REASON_CHARS = 160;
 
+function recentlyClosed(closed) {
+  const stamp = (b) => String(b.closedAt || b.updatedAt || '');
+  return [...closed].sort((a, b) => stamp(b).localeCompare(stamp(a))).slice(0, COMPACT_RECENTLY_CLOSED);
+}
+
 function closedRow(b) {
   const line = String(b.closeReason || b.summary || '').split('\n')[0].trim();
   const reason = b.outcome && line.startsWith(`${b.outcome}: `) ? line.slice(b.outcome.length + 2) : line;
@@ -290,8 +295,7 @@ export async function buildContext(rt, host, actor, { include_closed = false, be
     const ids = cell.rootBeadId && beads[cell.rootBeadId] ? descendantIds(beads, cell.rootBeadId) : new Set();
     const all = [...ids].map((id) => beads[id]).filter(Boolean);
     const open = all.filter((b) => b.status !== 'closed');
-    const closedStamp = (b) => String(b.closedAt || b.updatedAt || '');
-    const closed = all.filter((b) => b.status === 'closed').sort((a, b) => closedStamp(b).localeCompare(closedStamp(a)));
+    const closed = all.filter((b) => b.status === 'closed').sort((a, b) => String(b.closedAt).localeCompare(String(a.closedAt)));
     const doc = rt.metadata.read();
     const launches = Object.values(doc.launches || {}).filter(l => l.cellId === cell.id);
     const currentLaunch = launches.findLast(l => l.sessionId === cell.queenSessionId && !l.superseded && !['abandoned', 'dismissed'].includes(l.state));
@@ -344,7 +348,7 @@ export async function buildContext(rt, host, actor, { include_closed = false, be
       beads: open.map((b) => compactBead(rt, b, { full: true, cell, brief: compact })),
       ...(compact && !include_closed ? {} : { closed_beads: (include_closed ? closed : closed.slice(0, 20)).map((b) => compactBead(rt, b, { full: false, brief: compact })) }),
       closed_count: closed.length,
-      ...(compact ? { recently_closed: closed.slice(0, COMPACT_RECENTLY_CLOSED).map(closedRow) } : {}),
+      ...(compact ? { recently_closed: recentlyClosed(closed).map(closedRow) } : {}),
       pull_requests: compact ? openPullRequests : pullRequests,
       ...(compact ? { pull_requests_omitted: pullRequests.length - openPullRequests.length } : {}),
       links: edges.filter((e) => ids.has(e.dependent) && ids.has(e.prerequisite)).map((e) => ({ dependent: e.dependent, prerequisite: e.prerequisite, type: e.type, blocking: e.blocking })),
