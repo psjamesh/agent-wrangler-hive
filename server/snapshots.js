@@ -1,5 +1,6 @@
 const EMPTY = Object.freeze({ beads: Object.freeze({}), edges: Object.freeze([]) });
 const RETRY_AFTER_ERROR_MS = 30000;
+const REUSE_MAX_AGE_MS = 15000;
 
 function deepFreeze(obj) {
   if (obj === null || typeof obj !== 'object' || Object.isFrozen(obj)) return obj;
@@ -121,15 +122,15 @@ export function createSnapshotCache({ beads, onChange = () => {}, log = () => {}
         && beads.status.state === 'ready' && loadedGeneration === h.generation);
     },
     refresh,
-    // Reuses the snapshot when no Hive write job has started since its read
-    // was queued; otherwise waits for a refresh. Changes made outside Hive
-    // reach it through refresh(), invalidate() or the periodic sweep.
+    // Reuses a snapshot younger than REUSE_MAX_AGE_MS when no Hive write job
+    // has started since its read was queued; otherwise waits for a refresh.
+    // The age limit bounds how long changes made outside Hive stay unseen.
     async ensureFresh({ signal = null } = {}) {
       if (running) await running.catch(() => {});
       if (signal?.aborted) throw signal.reason ?? new Error('Snapshot refresh cancelled.');
       if (!isCurrent()) return current;
       const writes = beads.writeJobs;
-      if (typeof writes === 'number' && loadedWrites === writes && !current.error && api.hierarchyCurrent) return current;
+      if (typeof writes === 'number' && loadedWrites === writes && !current.error && api.hierarchyCurrent && Date.now() - current.loadedAt < REUSE_MAX_AGE_MS) return current;
       return refresh({ signal });
     },
     invalidate,

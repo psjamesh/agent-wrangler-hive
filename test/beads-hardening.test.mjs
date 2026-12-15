@@ -276,3 +276,21 @@ test('reads do not count as write jobs; writes and compound jobs do', async (t) 
   await f.adapter.close('hive-a', 'done', 'aw:queen').catch(() => {});
   assert.equal(f.adapter.writeJobs, before + 1);
 });
+
+test('cancelling a queued read never signals the write running ahead of it', async (t) => {
+  const clock = fakeTimers();
+  const f = await hardenedAdapter(t, { clock, script: (args) => (args[0] === 'close' ? behave.manual() : behave.ok('')) });
+  const write = f.adapter.close('hive-a', 'done', 'aw:queen').catch((err) => err);
+  const controller = new AbortController();
+  const read = f.adapter.loadSnapshot({ signal: controller.signal }).catch((err) => err);
+  await flush();
+  assert.equal(f.spawned.length, 1);
+  assert.equal(f.spawned[0].args[0], 'close');
+  controller.abort();
+  assert.equal((await read).cancelled, true);
+  assert.deepEqual(f.spawned[0].child.kills, []);
+  f.spawned[0].finish('{"id":"hive-a"}');
+  await write;
+  await flush();
+  assert.equal(f.spawned.length, 1, 'the cancelled read never started');
+});

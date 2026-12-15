@@ -212,3 +212,23 @@ test('ensureFresh passes its signal to the refresh it starts', async () => {
   assert.ok((await waiting) instanceof Error);
   assert.equal(signals[0].aborted, true);
 });
+
+test('ensureFresh rereads a snapshot older than its reuse limit so outside changes surface', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1000000 });
+  const { beads, gates } = gatedBeads();
+  beads.writeJobs = 0;
+  const cache = createSnapshotCache({ beads });
+  const first = cache.ensureFresh();
+  await flush();
+  gates[0].resolve();
+  await first;
+  t.mock.timers.tick(14000);
+  await cache.ensureFresh();
+  assert.equal(gates.length, 1);
+  t.mock.timers.tick(2000);
+  const aged = cache.ensureFresh();
+  await flush();
+  assert.equal(gates.length, 2);
+  gates[1].resolve();
+  await aged;
+});
