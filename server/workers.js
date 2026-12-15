@@ -229,10 +229,14 @@ async function notifyClaimedElsewhereWake(rt, host, launchId, sid, beadId, holde
   });
 }
 
-// The admission read stays the better view of the hierarchy until a hierarchy
-// write starts; after that the snapshot, which waits for one, is used.
-function admittedScope(rt, admitted) {
-  return admitted.generation === rt.beads.hierarchy?.generation && !rt.beads.hierarchy?.writing ? admitted.graph : rt.snapshots.graph;
+// The admission read is reused until any Hive write job or hierarchy change
+// starts; after that the snapshot is brought up to date within the admission
+// budget, joining the refresh that write already started.
+async function admittedScope(rt, admitted) {
+  const h = rt.beads.hierarchy;
+  if (admitted.generation === h?.generation && !h?.writing && admitted.writes === rt.beads.writeJobs) return admitted.graph;
+  await waitForHierarchy(rt, { read: () => rt.snapshots.ensureFresh() });
+  return rt.snapshots.graph;
 }
 
 export async function workerLaunchContext({ sid, task, ext, reason, host }) {
@@ -262,8 +266,9 @@ export async function workerLaunchContext({ sid, task, ext, reason, host }) {
       await withLock(ADMISSION_LOCK, async () => {
         const context = { sid, task, ext, initial, restoring };
         const expected = rt.metadata.read().workerLaunches[launchId];
-        const graph = await waitForHierarchy(rt, { read: (signal) => rt.beads.loadSnapshot({ all: true, signal }) });
-        admitted = { graph, generation: rt.beads.hierarchy?.generation };
+        let writes;
+        const graph = await waitForHierarchy(rt, { read: (signal) => { writes = rt.beads.writeJobs; return rt.beads.loadSnapshot({ all: true, signal }); } });
+        admitted = { graph, generation: rt.beads.hierarchy?.generation, writes };
         const current = gateAuthority(rt, host, launchId, context, expected, graph);
         const { launch: l, requester } = current;
         if (initial && l.source === 'automatic') assertPickupAuthorization(rt, host, l, graph);
@@ -300,7 +305,7 @@ export async function workerLaunchContext({ sid, task, ext, reason, host }) {
         await claimBead(rt, actor, { bead_id: target }, { launchId: held ? null : launchId, revalidateCapacity: restoring, graph: () => admittedScope(rt, admitted), validate: (context) => {
           if (initial && launch.source === 'automatic') assertPickupAuthorization(rt, host, launch, exportedGraph(context), { ownOperationId: context.pickupOperationId, checkHierarchy: false });
           if (initial) {
-            const requester = coordinatorAuthority(rt, host, { sessionId: launch.requestedBy, cell: { id: launch.cellId } });
+            const requester = coordinatorAuthority(rt, host, { sessionId: launch.requestedBy, cell: { id: launch.cellId } }, { graph: exportedGraph(context) });
             requireLaunchScope(requester, exportedGraph(context), target);
           }
           else resolveCaller(rt, host, sid, launch.cellId);
@@ -319,7 +324,7 @@ export async function workerLaunchContext({ sid, task, ext, reason, host }) {
         assertPickupClaimed(rt, host, launch, claimedGraph, sid);
       }
       await waitForWritable(rt);
-      const scope = admittedScope(rt, admitted);
+      const scope = await admittedScope(rt, admitted);
       const fresh = gateAuthority(rt, host, launchId, { sid, task, ext, initial, restoring }, launch, scope);
       const access = requireBeadAccess(rt, fresh.requester, target, scope);
       if (access.cell.id !== launch.cellId) throw new HiveError('The worker cell moved to another hive.');

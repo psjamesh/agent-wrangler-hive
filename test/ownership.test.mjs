@@ -24,7 +24,7 @@ function fixture(limit = 1) {
   const graph = () => buildGraph(Object.values(live));
   const rt = {
     metadata: { read: () => doc, cell: (id) => doc.cells[id], cells: () => Object.values(doc.cells), cellForTask: (id) => Object.values(doc.cells).find((c) => c.taskId === id), mutate: (fn) => { const next = structuredClone(doc); const r = fn(next); doc = next; return r; } },
-    snapshots: { graph: graph(), current: { error: null, loadedAt: 1 }, refresh: async () => { rt.snapshots.graph = graph(); return rt.snapshots.current; }, invalidate() {} },
+    snapshots: { graph: graph(), current: { error: null, loadedAt: 1 }, refresh: async () => { rt.snapshots.graph = graph(); return rt.snapshots.current; }, ensureFresh: () => rt.snapshots.refresh(), invalidate() {} },
     settings: { get: () => limit }, pendingParticipants: new Map(), changed() {}, log() {},
     beads: {
       status: { state: 'ready' }, loadSnapshot: async () => graph(), show: async (id) => structuredClone(live[id]),
@@ -3169,4 +3169,53 @@ test('carry keeps evidence the builder writes while the receipt is being recorde
   assert.ok(labels.includes('Concurrent builder evidence'));
   assert.ok(labels.some(label => /pure rebase carried forward/.test(label)));
   assert.equal(record().commit, NEW_HEAD);
+});
+
+test('a holder review launch is refused when the builder releases after the reviewer admission read', async () => {
+  const f = holderFixture('codex'); await launchRecording(f);
+  f.rt.beads.writeJobs = 0;
+  f.rt.beads.hierarchy = { generation: 0, writing: false };
+  const mutate = f.rt.metadata.mutate;
+  let released = false;
+  f.rt.metadata.mutate = (fn) => {
+    const out = mutate(fn);
+    if (!released && Object.values(f.doc().workerLaunches).some((l) => l.role === 'reviewer' && l.state === 'binding')) {
+      released = true;
+      f.live.a.assignee = null; f.live.a.status = 'open';
+      f.rt.beads.writeJobs += 1;
+    }
+    return out;
+  };
+  await assert.rejects(reviews.requestReview(f.rt, f.host, f.worker('builder'), { bead_id: 'a', intent: 'review' }), /coordinator|queen|attach/i);
+  assert.equal(released, true);
+});
+
+test('worker resume uses its admission read for helper authority inside the claim', async () => {
+  const f = fixture(8);
+  f.board.set('worker-1', { sessionId: 'worker-1', taskId: 'task', status: 'idle' });
+  f.doc().bindings.cell = [{ sessionId: 'worker-1', beadId: 'b', role: 'investigator', helper: true, active: true }];
+  f.doc().workerLaunches.wl = { id: 'wl', cellId: 'cell', taskId: 'task', beadId: 'a', sessionId: 'worker-1', requestedBy: 'queen', role: 'worker', state: 'launched' };
+  f.live.a.assignee = 'aw:worker-1'; f.live.a.status = 'in_progress';
+  const result = await workers.workerLaunchContext({ sid: 'worker-1', task: { id: 'task' }, reason: 'resume', host: f.host });
+  assert.equal(result?.refuse, undefined);
+});
+
+test('helper startup notices a claim release that followed its admission read', async () => {
+  const f = holderFixture();
+  f.rt.beads.hierarchy = { generation: 0, writing: false };
+  f.rt.beads.writeJobs = 0;
+  f.doc().workerLaunches.wl = { id: 'wl', cellId: 'cell', taskId: 'task', beadId: 'a', sessionId: 'helper', requestedBy: 'builder', role: 'investigator', state: 'binding' };
+  const mutate = f.rt.metadata.mutate;
+  let changed = false;
+  f.rt.metadata.mutate = (fn) => {
+    const out = mutate(fn);
+    if (!changed && f.doc().workerLaunches.wl.state === 'binding') {
+      changed = true;
+      f.live.a.assignee = null; f.live.a.status = 'open';
+      f.rt.beads.writeJobs += 1;
+    }
+    return out;
+  };
+  const result = await workers.workerLaunchContext({ sid: 'helper', task: { id: 'task' }, reason: 'spawn', ext: { workerLaunchId: 'wl' }, host: f.host });
+  assert.match(result?.refuse || '', /queen|coordinator|hold/i);
 });

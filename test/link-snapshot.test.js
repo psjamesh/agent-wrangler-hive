@@ -19,7 +19,7 @@ function fixture() {
   const beads = {
     status: { state: 'ready' },
     hierarchy: { generation: 0, writing: false },
-    loadSnapshot: () => read(),
+    loadSnapshot: (opts) => read(opts),
     async linkMany() { calls++; stored = { ...graph, edges: [] }; },
   };
   const rt = {
@@ -250,4 +250,15 @@ test('hierarchy admission reports an unavailable backend without a transient wai
     assert.doesNotMatch(error.message, /hierarchy change/i);
     return true;
   });
+});
+
+test('a hierarchy-refresh admission timeout cancels its snapshot read', async () => {
+  const { waitForHierarchy } = await import('../server/access.js');
+  const f = fixture();
+  await f.rt.snapshots.refresh();
+  f.rt.beads.hierarchy.generation++;
+  let seen;
+  f.setRead((opts) => { seen = opts?.signal; return new Promise(() => {}); });
+  await assert.rejects(waitForHierarchy(f.rt, { timeoutMs: 20 }), { code: 'busy' });
+  assert.equal(seen?.aborted, true);
 });

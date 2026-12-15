@@ -134,7 +134,7 @@ export async function waitForHierarchy(rt, { read, refresh = false, timeoutMs = 
     if (rt.beads.status.state !== 'ready') throw Object.assign(new AccessError(`Hive's Beads store is not ready (${rt.beads.status.state}). ${storeWaitAdvice(rt.beads.status.state)}`), { code: 'setup-required', noWrite: true });
     if (rt.snapshots.current?.error) requireCompleteHierarchy(rt);
     if ((refresh || rt.snapshots.hierarchyCurrent === false) && !rt.beads.hierarchy?.writing) {
-      await bounded(() => rt.snapshots.refresh());
+      await bounded((signal) => rt.snapshots.refresh({ signal }));
       assertCurrent(rt);
       if (rt.snapshots.current?.error) requireCompleteHierarchy(rt);
     }

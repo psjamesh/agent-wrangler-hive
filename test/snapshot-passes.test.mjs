@@ -145,3 +145,49 @@ test('ensureFresh always reads when the adapter has no write counter', async () 
   gates[1].resolve();
   await second;
 });
+
+test('a refresh whose only waiters withdraw stops its read and leaves the snapshot unchanged', async () => {
+  const signals = [];
+  const beads = {
+    status: { state: 'ready' },
+    hierarchy: { generation: 0, writing: false },
+    probe: async () => beads.status,
+    loadSnapshot: (opts) => new Promise((resolve, reject) => {
+      signals.push(opts?.signal);
+      opts?.signal?.addEventListener('abort', () => reject(Object.assign(new Error('cancelled'), { cancelled: true })));
+    }),
+  };
+  const cache = createSnapshotCache({ beads });
+  const before = cache.current;
+  const controller = new AbortController();
+  const waiting = cache.refresh({ signal: controller.signal }).catch((err) => err);
+  await flush();
+  controller.abort();
+  assert.ok((await waiting) instanceof Error);
+  await flush();
+  assert.equal(signals[0].aborted, true);
+  assert.equal(cache.current.error, before.error);
+  assert.equal(cache.current.revision, before.revision);
+});
+
+test('a refresh shared with a caller that has no signal keeps running when one waiter withdraws', async () => {
+  const { beads, gates } = gatedBeads();
+  const seen = [];
+  const load = beads.loadSnapshot;
+  beads.loadSnapshot = (opts) => { seen.push(opts?.signal); return load(opts); };
+  const cache = createSnapshotCache({ beads });
+  cache.invalidate();
+  await flush();
+  const controller = new AbortController();
+  const withdrawn = cache.refresh({ signal: controller.signal }).catch((err) => err);
+  const kept = cache.refresh();
+  gates[0].resolve();
+  await flush();
+  assert.equal(gates.length, 2, 'both callers share the second pass');
+  controller.abort();
+  assert.ok((await withdrawn) instanceof Error);
+  assert.equal(seen[1].aborted, false);
+  gates[1].resolve();
+  await kept;
+  assert.equal(gates.length, 2);
+});

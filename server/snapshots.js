@@ -20,7 +20,7 @@ export function createSnapshotCache({ beads, onChange = () => {}, log = () => {}
   let loadedGeneration = null;
   let loadedWrites = null;
 
-  async function doRefresh() {
+  async function doRefresh(signal = null) {
     if (!isCurrent()) return current;
     const status = beads.status.state === 'ready' ? beads.status : await beads.probe();
     if (!isCurrent()) return current;
@@ -32,7 +32,7 @@ export function createSnapshotCache({ beads, onChange = () => {}, log = () => {}
     const generation = beads.hierarchy?.generation ?? null;
     const writes = beads.writeJobs ?? null;
     try {
-      const { snapshotError = null, ...loaded } = await beads.loadSnapshot();
+      const { snapshotError = null, ...loaded } = await beads.loadSnapshot(signal ? { signal } : undefined);
       if (!isCurrent()) return current;
       const graph = deepFreeze(loaded);
       current = { revision: current.revision + 1, loadedAt: Date.now(), error: snapshotError, graph };
@@ -41,6 +41,7 @@ export function createSnapshotCache({ beads, onChange = () => {}, log = () => {}
       loadedWrites = writes;
     } catch (err) {
       if (!isCurrent()) return current;
+      if (err?.cancelled && signal?.aborted) return current;
       lastErrorAt = Date.now();
       log(`hive: snapshot refresh failed: ${err.message}${err.diagnostics ? ` ${JSON.stringify(err.diagnostics)}` : ''}`);
       current = { ...current, revision: current.revision + 1, error: err.message, errorDetail: err.diagnostics || null };
@@ -59,14 +60,19 @@ export function createSnapshotCache({ beads, onChange = () => {}, log = () => {}
     }
   }
 
+  let passController = null;
+
   async function drain() {
     try {
       while (isCurrent() && waiters.some((w) => w.target > passes)) {
         const pass = ++passes;
+        passController = new AbortController();
         try {
-          settleWaiters(pass, await doRefresh());
+          settleWaiters(pass, await doRefresh(passController.signal));
         } catch (err) {
           settleWaiters(pass, null, err);
+        } finally {
+          passController = null;
         }
       }
     } finally {
@@ -76,10 +82,24 @@ export function createSnapshotCache({ beads, onChange = () => {}, log = () => {}
   }
 
   // Each caller waits for the first pass that starts after its call, never
-  // for passes requested later, so continuous refreshes cannot hold it.
-  function refresh() {
+  // for passes requested later, so continuous refreshes cannot hold it. A
+  // caller's signal withdraws only that caller; the running read is stopped
+  // once every caller waiting on it has withdrawn.
+  function refresh({ signal = null } = {}) {
     if (!isCurrent()) return Promise.resolve(current);
-    const waiting = new Promise((resolve, reject) => waiters.push({ target: passes + 1, resolve, reject }));
+    if (signal?.aborted) return Promise.reject(signal.reason ?? new Error('Snapshot refresh cancelled.'));
+    let waiter;
+    const waiting = new Promise((resolve, reject) => {
+      waiter = { target: passes + 1, resolve, reject };
+      waiters.push(waiter);
+    });
+    signal?.addEventListener?.('abort', () => {
+      const at = waiters.indexOf(waiter);
+      if (at < 0) return;
+      waiters.splice(at, 1);
+      waiter.reject(signal.reason ?? new Error('Snapshot refresh cancelled.'));
+      if (passController && !waiters.some((w) => w.target <= passes)) passController.abort();
+    }, { once: true });
     if (!running) running = drain();
     return waiting;
   }
