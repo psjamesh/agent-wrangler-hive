@@ -202,6 +202,11 @@ export class HiveRuntime {
 
   detach() {
     this.pickup?.stop();
+    try {
+      this.metadata.flush();
+    } catch (err) {
+      this.log(`hive: could not save Hive metadata: ${err.message}`);
+    }
     this.metadata.lifetime.stop();
     this.prLabels?.stop();
     this.approvalFollow?.stop();

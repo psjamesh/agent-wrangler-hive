@@ -574,6 +574,7 @@ test('failed and uncertain reaction delivery remain durable and are not retried 
 test('completion suggestions are anchored human input, deduplicated concurrently until answered', async t => {
   const { suggestBeadCompletion } = await import('./workstreams.js');
   const f = await fixture(t);
+  f.rt.metadata.mutate(d => { d.cells[f.cell.id].rootBeadId = 'root'; });
   f.cell.rootBeadId = 'root';
   f.rt.snapshots.hierarchyCurrent = true;
   f.rt.snapshots.graph.beads = {
