@@ -1953,6 +1953,84 @@ test('a resume refused while the hierarchy is busy is marked retryable without c
   assert.equal(other.retryable, false);
 });
 
+const busyError = () => Object.assign(new Error('busy'), { code: 'busy', hierarchyBusy: true, noWrite: true });
+
+function busyOnce(f, launchId, phase) {
+  const mutate = f.rt.metadata.mutate;
+  const refresh = f.rt.snapshots.refresh;
+  const load = f.rt.beads.loadSnapshot;
+  const state = { fired: false };
+  const restore = () => {
+    f.rt.metadata.mutate = mutate;
+    f.rt.snapshots.refresh = refresh;
+    f.rt.beads.loadSnapshot = load;
+    f.rt.snapshots.hierarchyCurrent = true;
+  };
+  if (phase === 'admission') {
+    f.rt.beads.loadSnapshot = async (options) => {
+      if (!state.fired && options?.all) { state.fired = true; throw busyError(); }
+      return load(options);
+    };
+    return { state, restore };
+  }
+  f.rt.metadata.mutate = (fn) => {
+    const out = mutate(fn);
+    const launch = f.doc().workerLaunches[launchId];
+    if (!state.fired && (phase === 'binding' ? launch.state === 'binding' : launch.claimApplied && launch.state === 'binding')) {
+      state.fired = true;
+      f.rt.snapshots.hierarchyCurrent = false;
+      f.rt.snapshots.refresh = async () => { throw busyError(); };
+    }
+    return out;
+  };
+  return { state, restore };
+}
+
+for (const [role, phase] of [['worker', 'admission'], ['worker', 'binding'], ['worker', 'claimed'], ['reviewer', 'admission'], ['reviewer', 'binding'], ['helper', 'admission'], ['helper', 'binding']]) test(`a ${role} resume refused as busy at ${phase} is retryable and its retry starts the session`, async () => {
+  const f = fixture(3);
+  let sid;
+  if (role === 'reviewer') {
+    reviewFixture(f); await dispatchFixture(f);
+    sid = (await reviews.requestReview(f.rt, f.host, f.actor(), { bead_id: 'a', intent: 'review' })).session_id;
+  } else {
+    sid = (await dormantWorker(f)).session_id;
+    if (role === 'helper') sid = (await workers.spawnWorker(f.rt, f.host, f.actor(), { bead_id: 'a', intent: 'help' }, { role: 'investigator' })).session_id;
+  }
+  const launchId = Object.values(f.doc().workerLaunches).find((l) => l.sessionId === sid).id;
+  assert.equal(f.doc().workerLaunches[launchId].role, role === 'helper' ? 'investigator' : role);
+  const before = f.doc().workerLaunches[launchId].state;
+  const busy = busyOnce(f, launchId, phase);
+  const context = { sid, task: { id: 'task' }, reason: 'resume', host: f.host };
+  const out = await workers.workerLaunchContext(context);
+  assert.equal(busy.state.fired, true);
+  assert.equal(out.retryable, true);
+  assert.doesNotMatch(out.refuse, /No action was retried/);
+  if (phase === 'claimed') assert.equal(f.doc().workerLaunches[launchId].state, 'claimed');
+  else {
+    assert.match(out.refuse, /safe to try again in a moment/);
+    assert.equal(f.doc().workerLaunches[launchId].state, before);
+  }
+  busy.restore();
+  assert.equal(await workers.workerLaunchContext(context), undefined);
+  assert.equal(f.doc().workerLaunches[launchId].state, 'launched');
+  if (role === 'reviewer') assert.equal(Object.values(f.doc().reviews)[0].state, 'in_review');
+  if (role === 'worker') assert.equal(f.live.a.assignee, `aw:${sid}`);
+});
+
+test('a first worker dispatch refused as busy is not marked retryable', async () => {
+  const f = fixture(2);
+  await dispatchFixture(f);
+  let refusal;
+  f.host.sessions.spawn = async (options) => {
+    workers.workerBeforeDispatch({ sessionId: 'worker-1', ext: options.ext.hive, host: f.host });
+    f.rt.beads.loadSnapshot = async () => { throw busyError(); };
+    refusal = await workers.workerLaunchContext({ sid: 'worker-1', task: { id: 'task' }, reason: 'spawn', host: f.host });
+    throw new Error(refusal.refuse);
+  };
+  await assert.rejects(workers.spawnWorker(f.rt, f.host, f.actor(), { bead_id: 'a', intent: 'build' }), /safe to try again/);
+  assert.equal(refusal.retryable, false);
+});
+
 test('a claimed-elsewhere refusal without PR links, or on first dispatch, sends nothing and keeps the startup wording', async () => {
   const f = fixture(2);
   await dormantWorker(f);
