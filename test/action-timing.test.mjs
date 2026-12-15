@@ -244,3 +244,17 @@ test('read-only actions keep the plain timeout behaviour', async t => {
   assert.equal(f.toasts.length, 1);
   assert.match(f.toasts[0].text, /^No reply from the server yet/);
 });
+
+test('a late reply reaches onLateReply once and never repeats onReply', async t => {
+  const f = pendingClient(t);
+  const replies = [], late = [];
+  send({ type: 'hive-send', cellId: 'cell_demo', threadId: 'thr_demo' }, { quiet: true, onReply: r => replies.push(r), onLateReply: r => late.push(r) });
+  t.mock.timers.tick(30000);
+  assert.deepEqual(late, []);
+  await f.reply({ ok: true, data: { ok: true, messageId: 'msg_demo' } });
+  assert.equal(replies.length, 1);
+  assert.equal(replies[0].timeout, true);
+  assert.equal(late.length, 1);
+  assert.equal(late[0].ok, true);
+  assert.equal(late[0].messageId, 'msg_demo');
+});

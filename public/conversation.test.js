@@ -3193,10 +3193,17 @@ test('a late message send shows a waiting note in the composer, then clears the 
   let out = f.draw();
   assert.match(out.composer.querySelector('.hive-composer-status').textContent, /has not replied yet/);
   assert.equal(out.textarea.value, 'Hello queen', 'the draft is kept while the reply is late');
+  const button = out.composer.querySelector('.hive-btn-primary');
+  assert.ok(Object.hasOwn(button.attributes, 'disabled'), 'a late send cannot be posted twice');
+  assert.equal(button.textContent, 'Sending…');
+  const count = f.sent.length;
+  button.fire('click');
+  assert.equal(f.sent.length, count);
   f.replies.at(-1).onLateReply({ ok: true, threadId: 'thr_late', delivery: { state: 'pending' } });
   out = f.draw();
   assert.equal(out.composer.querySelector('.hive-composer-status'), null);
   assert.equal(out.textarea.value, '');
+  assert.ok(!Object.hasOwn(out.composer.querySelector('.hive-btn-primary').attributes, 'disabled'));
   assert.deepEqual(notices, [], 'the pending card, not the composer, reports a late outcome');
 });
 

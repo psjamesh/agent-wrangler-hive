@@ -235,7 +235,7 @@ function inlineReply({ cell, t, key, target, ui, ctx, warning }) {
   };
   const submit = () => {
     const raw = textarea.value;
-    if (!raw.trim() || guard.over() || ctx.busy('hive-send')) return;
+    if (!raw.trim() || guard.over() || sending(ui, ctx, draftKey)) return;
     ui.holdMessages?.(key);
     sendTopicMessage({
       cell, t, ui, ctx, draftKey, raw, target, readThrough: null,
@@ -247,13 +247,13 @@ function inlineReply({ cell, t, key, target, ui, ctx, warning }) {
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); e.stopPropagation?.(); submit(); }
     else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation?.(); close(); }
   };
-  const busy = ctx.busy('hive-send');
+  const busy = sending(ui, ctx, draftKey);
   const row = h('div', { class: 'hive-composer-row hive-inline-reply-row' },
     h('span'),
     h('div', { class: 'hive-composer-send' },
       h('button', { type: 'button', class: 'hive-link-btn', 'data-focus-key': `inline-reply-cancel:${key}`, onclick: close }, 'Cancel'),
       h('button', { type: 'button', class: 'hive-btn hive-btn-primary', 'data-focus-key': `inline-reply-send:${key}`, 'data-focus-fallback': replyFocus, disabled: busy, onclick: submit }, busy ? 'Sending…' : 'Send reply')));
-  const guard = lengthGuard(ui, ctx, textarea, row, null);
+  const guard = lengthGuard(ui, ctx, textarea, row, null, draftKey);
   li.dataset.replyTo = target.id;
   li.onkeydown = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation?.(); close(); } };
   li.onclick = e => e.stopPropagation?.();
@@ -434,11 +434,11 @@ function unreadIn(t, msgs, ackOf, snapshot) {
   return Math.max(0, n + ackDelta(known, ackOf, snapshot));
 }
 
-function composerRow({ ctx, onSubmit, label }) {
+function composerRow({ ui, ctx, key, onSubmit, label }) {
   return h('div', { class: 'hive-composer-row' },
     h('span'),
     h('div', { class: 'hive-composer-send' },
-      h('button', { type: 'button', class: 'hive-btn hive-btn-primary', disabled: ctx.busy('hive-send'), onclick: onSubmit }, ctx.busy('hive-send') ? 'Sending…' : label)));
+      h('button', { type: 'button', class: 'hive-btn hive-btn-primary', disabled: sending(ui, ctx, key), onclick: onSubmit }, sending(ui, ctx, key) ? 'Sending…' : label)));
 }
 
 const SEND_WAITING = 'Hive has not replied yet. Your message may still be sent; this updates when Hive replies.';
@@ -451,12 +451,22 @@ export function trackSend(ui, key, handle) {
   const statusKey = sendStatusKey(key);
   ui.dropForm(statusKey);
   const settle = (frame, late) => {
-    if (frame.timeout) { ui.setForm(statusKey, { text: SEND_WAITING }); return; }
+    if (frame.timeout) { ui.setForm(statusKey, { text: SEND_WAITING, waitingSince: Date.now() }); return; }
     if (frame.ok) ui.setForm(statusKey, null);
     else ui.setForm(statusKey, { error: true, text: `Not sent: ${frame.error || 'Could not send.'} Your draft is kept; send it again to retry.` });
     handle(frame, late);
   };
   return { onReply: frame => settle(frame, false), onLateReply: frame => settle(frame, true) };
+}
+
+// A late send keeps its composer busy: hive-send has no receipt, so sending
+// the kept draft again would post it twice. A reply that never comes frees it
+// after the longest delivery wait.
+const SEND_WAIT_MAX_MS = 6 * 60 * 1000;
+function sending(ui, ctx, key) {
+  if (ctx.busy('hive-send')) return true;
+  const s = ui.form(sendStatusKey(key));
+  return Boolean(s?.waitingSince && Date.now() - s.waitingSince < SEND_WAIT_MAX_MS);
 }
 
 function sendStatus(ui, key) {
@@ -474,7 +484,7 @@ function attachImages(composer, row, panel) {
 // A draft may be longer than a message can be, for instance one kept from
 // before topics with its title added. It stays whole, and Send waits until
 // it is short enough.
-function lengthGuard(ui, ctx, textarea, row, images) {
+function lengthGuard(ui, ctx, textarea, row, images, key) {
   const max = ui.messageMax;
   const send = row.querySelector('.hive-btn-primary');
   const note = h('p', { class: 'hive-composer-limit', role: 'status', 'aria-live': 'polite' });
@@ -483,7 +493,7 @@ function lengthGuard(ui, ctx, textarea, row, images) {
     const n = over();
     note.hidden = !n;
     note.textContent = n ? `This message is ${n.toLocaleString()} characters over the ${max.toLocaleString()}-character limit. Shorten it to send.` : '';
-    if (send) send.disabled = Boolean(n) || images?.busy() || ctx.busy('hive-send');
+    if (send) send.disabled = Boolean(n) || images?.busy() || sending(ui, ctx, key);
   };
   const save = textarea.oninput;
   textarea.oninput = e => { save?.(e); update(); };
@@ -908,7 +918,7 @@ function newTopicComposer({ cell, beads, ui, ctx }) {
   const submit = () => {
     const raw = textarea.value;
     const value = raw.trim();
-    if (!value || guard.over() || images.busy() || ctx.busy('hive-send')) return;
+    if (!value || guard.over() || images.busy() || sending(ui, ctx, key)) return;
     ui.setDraftFor(key, raw);
     const rev = ui.draftRev(key);
     const sentImages = images.snapshot();
@@ -928,15 +938,15 @@ function newTopicComposer({ cell, beads, ui, ctx }) {
     anchor ? ['About ', h('span', { class: 'hive-chip' }, beads[anchor]?.title || 'removed item'), ' ',
       h('button', { type: 'button', class: 'hive-link-btn', onclick: () => ui.setTopicAbout(cell.id, '') }, 'Make hive-wide')]
       : ['Hive-wide', reattach ? [' ', h('button', { type: 'button', class: 'hive-link-btn', onclick: () => ui.setTopicAbout(cell.id, null) }, `About "${beads[reattach].title}"`)] : null]);
-  const row = composerRow({ ctx, onSubmit: submit, label: 'Send' });
-  const guard = lengthGuard(ui, ctx, textarea, row, images);
+  const row = composerRow({ ui, ctx, key, onSubmit: submit, label: 'Send' });
+  const guard = lengthGuard(ui, ctx, textarea, row, images, key);
   const composer = composerShell(ui, key, { class: 'hive-composer hive-new-topic' },
     h('div', { class: 'hive-composer-head' }, aboutEl),
     textarea,
     sendStatus(ui, key),
     guard.note,
     row);
-  attachImages(composer, row, imageComposer({ ui, key, textarea, root: composer, onChange: guard.update, disabled: ctx.busy('hive-send') }));
+  attachImages(composer, row, imageComposer({ ui, key, textarea, root: composer, onChange: guard.update, disabled: sending(ui, ctx, key) }));
   return { composer, textarea, focusKey: `composer:${key}` };
 }
 
@@ -1138,7 +1148,7 @@ function threadView({ cell, hive, beads, graph, api, ui, ctx, t, window, epoch }
   const replyTarget = replyId ? byId.get(replyId) : null;
   const submit = () => {
     const raw = textarea.value;
-    if (!raw.trim() || guard.over() || images.busy() || ctx.busy('hive-send')) return;
+    if (!raw.trim() || guard.over() || images.busy() || sending(ui, ctx, key)) return;
     const shown = searching ? null : msgs.at(-1);
     sendTopicMessage({
       cell, t, ui, ctx, draftKey: key, raw, target: replyTarget, images, readThrough: shown,
@@ -1191,13 +1201,13 @@ function threadView({ cell, hive, beads, graph, api, ui, ctx, t, window, epoch }
     hintLinks.cellId ? linkBeads(h('span', {}, warning), hintLinks) : h('span', {}, warning),
     h('div', { class: 'hive-request-actions' },
       h('button', { type: 'button', class: 'hive-link-btn', 'data-focus-key': `topic-answer:${key}`, disabled: ctx.busy('hive-send'), onclick: moveAnswer }, 'Answer it'),
-      h('button', { type: 'button', class: 'hive-link-btn', 'data-focus-key': `topic-message:${key}`, disabled: ctx.busy('hive-send'), onclick: submit }, 'Send as message')));
+      h('button', { type: 'button', class: 'hive-link-btn', 'data-focus-key': `topic-message:${key}`, disabled: sending(ui, ctx, key), onclick: submit }, 'Send as message')));
   const saveDraft = textarea.oninput;
   textarea.oninput = () => { saveDraft(); updateHint(); };
   updateHint();
   sendOnCtrlEnter(textarea, submit);
-  const row = composerRow({ ctx, onSubmit: submit, label: 'Send' });
-  const guard = lengthGuard(ui, ctx, textarea, row, images);
+  const row = composerRow({ ui, ctx, key, onSubmit: submit, label: 'Send' });
+  const guard = lengthGuard(ui, ctx, textarea, row, images, key);
   const composer = composerShell(ui, key, { class: 'hive-composer' },
     replyTarget ? h('div', { class: 'hive-quote' }, `Replying to: ${replyTarget.text.slice(0, 120)} `,
       h('button', { type: 'button', class: 'hive-link-btn', onclick: () => ui.setReplyFor(key, null) }, 'Cancel')) : null,
@@ -1207,7 +1217,7 @@ function threadView({ cell, hive, beads, graph, api, ui, ctx, t, window, epoch }
     sendStatus(ui, key),
     guard.note,
     row);
-  attachImages(composer, row, imageComposer({ ui, key, textarea, root: composer, onChange: guard.update, disabled: ctx.busy('hive-send') }));
+  attachImages(composer, row, imageComposer({ ui, key, textarea, root: composer, onChange: guard.update, disabled: sending(ui, ctx, key) }));
   const widen = e => { if (e.key === 'Escape') ui.selectConversationMessage?.(cell.id, t.id, null); };
   head.addEventListener('keydown', widen);
   composer.onkeydown = widen;
@@ -1234,7 +1244,7 @@ function renderStream({ cell, hive, graph, api, ui, ctx }) {
   const submit = () => {
     const raw = textarea.value;
     const value = raw.trim();
-    if (!value || ctx.busy('hive-send')) return;
+    if (!value || sending(ui, ctx, key)) return;
     const cellId = cell.id;
     const replyTo = ui.replyFor(cellId);
     ui.setDraftFor(cellId, raw);
@@ -1269,7 +1279,7 @@ function renderStream({ cell, hive, graph, api, ui, ctx }) {
     sendStatus(ui, key),
     h('div', { class: 'hive-composer-row' },
       h('span'),
-      h('button', { type: 'button', class: 'hive-btn hive-btn-primary', disabled: ctx.busy('hive-send'), onclick: submit }, ctx.busy('hive-send') ? 'Sending…' : 'Send')));
+      h('button', { type: 'button', class: 'hive-btn hive-btn-primary', disabled: sending(ui, ctx, key), onclick: submit }, sending(ui, ctx, key) ? 'Sending…' : 'Send')));
   list = keepMessageList(ui, key, list, ctx);
   return { list, composer, textarea };
 }

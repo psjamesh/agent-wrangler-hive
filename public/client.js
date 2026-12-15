@@ -1424,6 +1424,7 @@ const overview = {
       state.graph = { sessions: graph.sessions, tasks: graph.tasks, hive: state.api.state()?.hive };
       if ('history' in graph) state.history = graph.history || [];
       state.requestNotifications?.(state.graph.hive);
+      state.pendingActions?.observe(state.graph.hive);
       state.watchdogNotifications?.(state.graph.hive);
       state.storeNotifications?.(state.graph.hive);
       settlePlacements();

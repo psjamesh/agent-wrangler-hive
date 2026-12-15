@@ -41,3 +41,37 @@ test('dispose withdraws cards still waiting', () => {
   pending.dispose();
   assert.deepEqual(withdrawn, ['pending:r1']);
 });
+
+function requestFixture(request) {
+  const toasts = [], withdrawn = [];
+  const api = { ui: { notify: () => new Promise(() => {}), withdraw: id => withdrawn.push(id) } };
+  let hive = { cells: { c1: { requests: { [request.id]: request } } } };
+  const pending = createPendingActions(() => api, { toast: (text, opts) => { toasts.push({ text, ...opts }); return true; }, getHive: () => hive });
+  return { pending, toasts, withdrawn, show: next => { hive = { cells: { c1: { requests: { [next.id]: next } } } }; pending.observe(hive); } };
+}
+
+test('a pending answer card closes when the graph shows the human answer, and the late reply adds nothing', () => {
+  const open = { id: 'hreq_000000000001', cellId: 'c1', threadId: 't', messageId: 'm', state: 'open' };
+  const f = requestFixture(open);
+  f.pending.timedOut('r1', { action: 'hive-request-answer', ids: { request_id: open.id } });
+  f.show({ ...open, state: 'answered', answer: { author: 'queen' } });
+  assert.deepEqual(f.withdrawn, [], 'a queen answer is not the human\'s');
+  f.show({ ...open, state: 'answered', answer: { author: 'human' } });
+  assert.deepEqual(f.withdrawn, ['pending:r1']);
+  assert.deepEqual(f.toasts.map(n => n.text), ['Your answer was saved.']);
+  assert.equal(f.pending.settled('r1', { ok: true }), false);
+  assert.equal(f.toasts.length, 1);
+});
+
+test('pending dismiss and retry cards close on their own graph change', () => {
+  const answered = { id: 'hreq_000000000002', cellId: 'c1', state: 'answered', answer: { author: 'human' }, delivery: { state: 'failed', attempts: [{ id: 'a1' }] } };
+  const f = requestFixture(answered);
+  f.pending.timedOut('dismiss', { action: 'hive-request-dismiss', ids: { request_id: answered.id } });
+  f.pending.timedOut('retry', { action: 'hive-request-retry', ids: { request_id: answered.id } });
+  f.show({ ...answered });
+  assert.deepEqual(f.withdrawn, [], 'an unchanged answered request is still pending');
+  f.show({ ...answered, delivery: { state: 'pending', attempts: [{ id: 'a1' }, { id: 'a2' }] } });
+  assert.deepEqual(f.withdrawn, ['pending:retry']);
+  f.show({ ...answered, state: 'resolved', resolution: { reason: 'dismissed' } });
+  assert.deepEqual(f.withdrawn, ['pending:retry', 'pending:dismiss']);
+});

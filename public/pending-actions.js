@@ -13,7 +13,6 @@ const ACTIONS = {
   'hive-request-retry': ['Retrying the answer delivery', 'The answer delivery was retried'],
   'hive-bead-rename': ['Renaming the cell', 'The cell was renamed'],
   'hive-bead-reparent': ['Moving the cell', 'The cell was moved'],
-  'hive-bead-move': ['Saving the map layout', 'The map layout was saved'],
   'hive-bead-release': ['Releasing the cell', 'The cell was released'],
   'hive-bead-pickup': ['Changing the cell\'s pickup', 'The cell\'s pickup was changed'],
   'hive-bead-proposed': ['Changing whether the cell is proposed', 'The cell was updated'],
@@ -60,9 +59,18 @@ export function pendingLink(ids = {}, hive = null) {
   return { href: hiveLink(cellId), label: 'Open hive' };
 }
 
+const REQUEST_ACTIONS = new Set(['hive-request-answer', 'hive-request-dismiss', 'hive-request-retry']);
+
+// What the graph shows once a request action has happened: an answer or
+// dismissal closes the request, and a retry starts a new delivery attempt.
+function requestMark(r) {
+  return r ? `${r.state}:${r.delivery?.attempts?.at(-1)?.id || ''}` : null;
+}
+
 // A Hive action the server has not answered within the client's wait gets
 // one card that names it and links to where its result shows. The card is
-// withdrawn when the late reply arrives, which then says how it ended.
+// withdrawn when the late reply arrives, or when the graph already shows a
+// request action done, and the outcome is then shown once.
 export function createPendingActions(getApi, { toast, getHive = () => null, open = href => openHiveLink(globalThis.window, href) } = {}) {
   const cards = new Map();
   const cardId = requestId => `pending:${requestId}`;
@@ -74,7 +82,8 @@ export function createPendingActions(getApi, { toast, getHive = () => null, open
       const link = pendingLink(metadata.ids, getHive());
       const title = `${words.doing} is taking longer than usual`;
       const body = `Hive has not replied yet. It may still finish, so check${link ? ' it' : ''} before trying again. This closes when Hive replies.`;
-      const entry = { words, link, card: false };
+      const requestRef = REQUEST_ACTIONS.has(metadata.action) ? metadata.ids?.request_id || null : null;
+      const entry = { words, link, card: false, request: requestRef ? { id: requestRef, action: metadata.action, mark: requestMark(findRequest(getHive(), requestRef)) } : null };
       if (typeof api?.ui?.notify === 'function') {
         try {
           entry.card = true;
@@ -89,6 +98,18 @@ export function createPendingActions(getApi, { toast, getHive = () => null, open
       if (!entry.card && !toast(`${title}. ${body}`, { severity: 'warning', ...(link ? { actions: [{ label: link.label, onClick: () => open(link.href) }] } : {}) })) return false;
       cards.set(requestId, entry);
       return true;
+    },
+    observe(hive) {
+      for (const [requestId, entry] of cards) {
+        if (!entry.request) continue;
+        const r = findRequest(hive, entry.request.id);
+        if (!r) continue;
+        const { action, mark } = entry.request;
+        const done = action === 'hive-request-answer' ? r.state !== 'open' && r.answer?.author === 'human'
+          : action === 'hive-request-dismiss' ? r.resolution?.reason === 'dismissed'
+            : requestMark(r) !== mark;
+        if (done) this.settled(requestId, { ok: true });
+      }
     },
     settled(requestId, frame) {
       const entry = cards.get(requestId);
