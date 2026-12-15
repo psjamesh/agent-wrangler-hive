@@ -10,6 +10,7 @@ import { buildGraph } from '../server/bead-model.js';
 const queen = '11111111-1111-4111-8111-111111111111';
 const worker = '22222222-2222-4222-8222-222222222222';
 const archived = '33333333-3333-4333-8333-333333333333';
+const peer = '44444444-4444-4444-8444-444444444444';
 const DAY = 24 * 60 * 60 * 1000;
 
 function fixture(t) {
@@ -22,7 +23,7 @@ function fixture(t) {
   issues.push(raw('stale', 'cluster', { assignee: `aw:${archived}`, status: 'in_progress' }));
   const cell = { id: 'cell', taskId: 'task', rootBeadId: 'root', enabled: true, queenSessionId: queen, queenGeneration: 1, blockedMigrations: { work: { at: 5 } } };
   const doc = { cells: { cell }, bindings: { cell: [{ active: true, sessionId: worker, beadId: 'work', role: 'worker' }] }, operations: {}, workerLaunches: {}, launches: {}, reviews: {}, requests: {}, conversation: { cell: [] }, threads: { cell: {} }, inbox: {}, prLabels: {}, ciWaits: {}, closeouts: {} };
-  const board = [queen, worker].map(sessionId => ({ sessionId, taskId: 'task', status: 'working' })).concat([{ sessionId: archived, taskId: 'task', archived: true }]);
+  const board = [queen, worker, peer].map(sessionId => ({ sessionId, taskId: 'task', status: 'working' })).concat([{ sessionId: archived, taskId: 'task', archived: true }]);
   const rt = { paths: { root: dir }, metadata: { read: () => doc, mutate: fn => fn(doc), cell: () => cell, cells: () => [cell], cellForTask: () => cell }, snapshots: { graph: buildGraph(issues), refresh: async () => {}, current: { loadedAt: 1, error: null } }, beads: { status: { state: 'ready' } }, pendingParticipants: new Map(), log() {}, changed() {} };
   const host = { schema, stores: { hive: rt }, tasks: { get: () => ({ name: 'Fixture' }), forSession: id => ({ taskId: board.find(s => s.sessionId === id)?.taskId }) }, sessions: { get: id => board.find(s => s.sessionId === id), forTask: () => board } };
   rt.host = host;
@@ -72,19 +73,19 @@ test('hive_context defaults to the compact view; detail full and include_closed 
   assert.ok(JSON.stringify(ctx).length < JSON.stringify(old).length / 2);
 });
 
-test('compact view keeps only open PRs and a compact review on open cells', async t => {
+test('compact view drops merged and closed PRs and keeps a compact review on open cells', async t => {
   const f = fixture(t);
   const pr = (n, state, beadId) => ({ url: `https://github.com/example/repo/pull/${n}`, number: n, state, headSha: 'a'.repeat(40), associations: [{ cellId: 'cell', beadId }] });
-  f.doc.prLabels = { a: pr(1, 'OPEN', 'work'), b: pr(2, 'MERGED', 'done-1'), c: pr(3, 'CLOSED', 'work') };
+  f.doc.prLabels = { a: pr(1, 'OPEN', 'work'), b: pr(2, 'MERGED', 'done-1'), c: pr(3, 'CLOSED', 'work'), d: pr(4, undefined, 'work') };
   f.doc.reviews.r = { id: 'r', cellId: 'cell', workBeadId: 'work', state: 'approved', commit: 'b'.repeat(40), summary: 'Long review prose. '.repeat(100), history: [{ summary: 'Old round. '.repeat(100) }], verdict: { value: 'approved', by: 'reviewer', at: 3, summary: 'Verdict prose. '.repeat(100) } };
   const ctx = await compact(f);
-  assert.deepEqual(ctx.pull_requests.map(p => p.number), [1]);
+  assert.deepEqual(ctx.pull_requests.map(p => p.number), [1, 4]);
   assert.equal(ctx.pull_requests_omitted, 2);
   const review = ctx.beads.find(b => b.bead_id === 'work').review;
   assert.deepEqual(review.verdict, { value: 'approved', by: 'reviewer', at: 3 });
   assert.equal(review.commit, 'b'.repeat(40));
   assert.doesNotMatch(JSON.stringify(review), /prose|Old round/);
-  assert.equal((await full(f)).pull_requests.length, 3);
+  assert.equal((await full(f)).pull_requests.length, 4);
 });
 
 test('compact view never hides pending human input, watchdog items or unsettled writes', async t => {
@@ -125,7 +126,8 @@ test('compact view never hides pending human input, watchdog items or unsettled 
   assert.equal(mine.delivery.state, 'uncertain');
   assert.equal(mine.answer.text, 'Human answer');
   assert.match(mine.warnings.join('\n'), /could not be confirmed/);
-  assert.deepEqual(c.recent_input_requests.map(r => r.id), ['hreq_000000000003']);
+  assert.deepEqual(c.recent_input_requests.map(r => [r.id, r.title]), [['hreq_000000000003', 'Request hreq_000000000003']]);
+  assert.equal(mine.title, 'Request hreq_000000000002');
   assert.equal(c.recent_input_requests_omitted, 1);
   assert.equal(c.recent_input_requests[0].body, undefined);
 });
@@ -134,7 +136,10 @@ test('long attention queues report exact totals in the compact view', async t =>
   const f = fixture(t);
   for (let i = 0; i < 60; i++) f.message({ author: 'human', sessionId: null, role: undefined, text: `Question ${i}`, response: { required: true, answers: [] } });
   for (let i = 0; i < 55; i++) f.request(`hreq_${String(100 + i).padStart(12, '0')}`, {});
+  for (let i = 0; i < 15; i++) f.request(`hreq_${String(200 + i).padStart(12, '0')}`, { requesterSessionId: queen, audience: 'human', state: 'answered', answer: { author: 'human', sessionId: null, text: `Answer ${i}`, at: Date.now() - i * 60000 }, delivery: { state: 'delivered', attempts: [{ id: 'a', at: 1, sessionId: queen }] } });
   const c = await compact(f);
+  assert.equal(c.my_requests.length, 15);
+  assert.ok(c.my_requests.every(r => /^Answer \d+$/.test(r.answer.text)));
   assert.equal(c.awaiting_response.length, 50);
   assert.equal(c.awaiting_response_total, 60);
   assert.equal(c.unacknowledged_input_total, 60);
@@ -142,7 +147,7 @@ test('long attention queues report exact totals in the compact view', async t =>
   assert.equal(c.input_requests_total, 55);
 });
 
-test('history reads one topic in bounded pages', async t => {
+test('history reads one topic in bounded pages and only what the caller may see', async t => {
   const f = fixture(t);
   for (let i = 0; i < 25; i++) f.message({});
   const first = (await contextTool.handler({ host: f.host, caller: queen }, { history: { thread_id: f.threadId, limit: 10 } })).structuredContent;
@@ -154,6 +159,17 @@ test('history reads one topic in bounded pages', async t => {
   assert.equal(next.messages.at(-1).text, 'Message 15');
   const unknown = await contextTool.handler({ host: f.host, caller: queen }, { history: { thread_id: 'thr_00000000ffff' } });
   assert.equal(unknown.isError, true);
+
+  const privateTopic = 'thr_000000000002';
+  f.doc.threads.cell[privateTopic] = { id: privateTopic, cellId: 'cell', title: 'Private request', beadId: 'work', count: 2, createdAt: 1, lastAt: 2, origin: 'request', requestId: 'hreq_00000000000f' };
+  f.doc.requests.hreq_00000000000f = { id: 'hreq_00000000000f', cellId: 'cell', threadId: privateTopic, messageId: 'msg_private01', title: 'SECRET question', body: 'SECRET body', state: 'open', audience: 'queen', requesterSessionId: worker, queenSessionId: queen, revision: 1, routeRevision: 1, contentRevision: 1 };
+  f.doc.conversation.cell.push({ id: 'msg_private01', cellId: 'cell', threadId: privateTopic, requestId: 'hreq_00000000000f', author: 'session', sessionId: worker, role: 'worker', text: 'SECRET question', at: 1 }, { id: 'msg_private02', cellId: 'cell', threadId: privateTopic, author: 'session', sessionId: queen, role: 'queen', replyTo: 'msg_private01', text: 'SECRET queen reply', at: 2 });
+  const read = caller => contextTool.handler({ host: f.host, caller }, { history: { thread_id: privateTopic } });
+  assert.deepEqual((await read(queen)).structuredContent.history.messages.map(m => m.message_id), ['msg_private01', 'msg_private02']);
+  const outsider = await read(peer);
+  assert.equal(outsider.isError, true);
+  assert.equal(outsider.content[0].text, (await contextTool.handler({ host: f.host, caller: peer }, { history: { thread_id: 'thr_00000000ffff' } })).content[0].text);
+  assert.doesNotMatch(JSON.stringify(outsider), /SECRET/);
 });
 
 test('bead scope is unchanged by the compact default', async t => {

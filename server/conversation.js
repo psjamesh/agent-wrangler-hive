@@ -1516,7 +1516,9 @@ export async function cellContextConversation(rt, host, actor, { recent = 20, be
     const waiting = list.filter(awaitingQueen);
     out.awaiting_response = waiting.slice(0, 50).map((m) => ({ ...shape(m), thread_title: threadIn(threads, m.threadId)?.title }));
     out.awaiting_response_total = waiting.length;
-    out.withdrawn_by_human = list.filter((m) => m.author === 'human' && m.response?.withdrawn && !m.response.answers?.length).slice(-50).map((m) => ({ ...shape(m), thread_title: threadIn(threads, m.threadId)?.title }));
+    const withdrawn = list.filter((m) => m.author === 'human' && m.response?.withdrawn && !m.response.answers?.length);
+    out.withdrawn_by_human = withdrawn.slice(-50).map((m) => ({ ...shape(m), thread_title: threadIn(threads, m.threadId)?.title }));
+    out.withdrawn_by_human_total = withdrawn.length;
     out.awaiting_human_acknowledgement = list.filter(unreadForHuman).length;
   }
   return render(out, actor);
