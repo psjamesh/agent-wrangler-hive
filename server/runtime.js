@@ -11,7 +11,7 @@ import { hivePaths } from './data-dir.js';
 import { MetadataStore } from './metadata-store.js';
 import { createBeadsAdapter, attentionAt } from './beads.js';
 import { createSnapshotCache } from './snapshots.js';
-import { projectForGraph } from './projection.js';
+import { projectForGraph, compactForBoard } from './projection.js';
 import { reconcileColours } from './colours.js';
 import { migrateRegions } from './region-migration.js';
 import { recover, afterWrite } from './recovery.js';
@@ -317,8 +317,21 @@ export class HiveRuntime {
     const snap = this.snapshots.current;
     const key = `${snap.revision}:${this.metadata.version}:${this.beads.status.checkedAt}:${this.beads.status.state}:${trackingKey(this)}:${workLimit(this)}:${[...helperSlots(this).keys()].join(',')}`;
     if (this._projection.key !== key) {
-      this._projection = { key, value: projectForGraph({ runtime: this, snapshot: snap }) };
+      this._projection = { key, value: projectForGraph({ runtime: this, snapshot: snap }), board: null };
     }
     return this._projection.value;
+  }
+
+  // The shared board graph carries each hive's compact form; the open
+  // hive's full conversation is read through cellDetail.
+  boardProjection() {
+    const full = this.projection();
+    if (!this._projection.board) this._projection.board = compactForBoard(full);
+    return this._projection.board.graph;
+  }
+
+  cellDetail(cellId) {
+    if (!this._projection.board) this.boardProjection();
+    return this._projection.board.details.get(cellId) || null;
   }
 }

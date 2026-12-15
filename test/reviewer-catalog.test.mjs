@@ -12,7 +12,7 @@ const catalog = () => [
 function fixture() {
   let doc = { cells: { c: { id: 'c' } } }, calls = 0, changes = 0;
   const agents = catalog();
-  const rt = { metadata: { lifetime: new RuntimeLifetime(), cell: id => doc.cells[id], mutate: fn => { const next = structuredClone(doc); fn(next); doc = next; } }, projection: () => ({}), changed: () => { changes++; } };
+  const rt = { metadata: { lifetime: new RuntimeLifetime(), cell: id => doc.cells[id], mutate: fn => { const next = structuredClone(doc); fn(next); doc = next; } }, boardProjection: () => ({}), changed: () => { changes++; } };
   const host = { sessions: { list: () => [] }, agents: { list: async () => { calls++; return structuredClone(agents); } }, stores: { hive: rt } };
   rt.host = host;
   return { rt, host, agents, cell: () => doc.cells.c, calls: () => calls, changes: () => changes };

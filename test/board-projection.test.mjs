@@ -1,0 +1,176 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import client, { createUi } from '../public/client.js';
+import { projectForGraph, compactForBoard } from '../server/projection.js';
+import { configHandlers } from '../server/handlers.js';
+import { needsRows, inboxRows } from '../public/global-inbox.js';
+import { cellMetrics } from '../public/cell-metrics.js';
+import { createCellDetails, overlayDetail } from '../public/cell-detail.js';
+
+const tid = (name) => `thr_${createHash('sha1').update(name).digest('hex').slice(0, 12)}`;
+const session = (id, threadId, at, extra = {}) => ({ id, threadId, author: 'session', sessionId: 'worker', role: 'worker', text: `Update ${id}`, at, ack: { required: true, rev: 1, state: { kind: 'read' } }, ...extra });
+
+function fixture() {
+  const conversation = [];
+  for (let t = 0; t < 30; t++) for (let i = 0; i < 4; i++) conversation.push(session(`m${t}-${i}`, tid(`topic${t}`), t * 10 + i));
+  conversation.push(session('unread1', tid('topic3'), 400, { ack: { required: true, rev: 1 } }));
+  conversation.push(session('unread2', tid('topic7'), 401, { ack: { required: true, rev: 1 } }));
+  conversation.push({ id: 'ask', threadId: tid('topic9'), author: 'human', text: 'What next?', at: 402, response: { required: true } });
+  conversation.push({ id: 'rmsg', threadId: tid('request'), author: 'session', sessionId: 'worker', requestId: 'r1', text: 'Decide', at: 403 });
+  conversation.push({ id: 'old-rmsg', threadId: tid('old-request'), author: 'session', sessionId: 'worker', requestId: 'r0', text: 'Old decision', at: 5 });
+  const requests = {
+    r1: { id: 'r1', cellId: 'live', audience: 'human', state: 'open', createdAt: 403, title: 'Decide', body: 'Choose', threadId: tid('request'), messageId: 'rmsg', requesterSessionId: 'worker' },
+    r0: { id: 'r0', cellId: 'live', audience: 'human', state: 'closed', createdAt: 5, title: 'Old decision', body: 'Old', threadId: tid('old-request'), messageId: 'old-rmsg', requesterSessionId: 'worker', answer: { text: 'Done' } },
+  };
+  const threads = Object.fromEntries([...new Set(conversation.map(m => m.threadId))].map((id, i) => [id, { id, title: `Topic ${i}`, createdAt: i }]));
+  const doc = { cells: { live: { id: 'live', taskId: 't1', enabled: true, rootBeadId: 'r', queenSessionId: 'q', position: { q: 0, r: 0 } } }, conversation: { live: conversation }, threads: { live: threads }, inbox: {}, bindings: {}, beadLayout: {}, arrangeAspect: {}, restoreNotices: {}, operations: {}, launches: {}, requests, archived: {} };
+  const runtime = { metadata: { read: () => doc, cells: () => Object.values(doc.cells) }, beads: { status: { state: 'ready' } }, paths: {} };
+  const project = () => projectForGraph({ runtime, snapshot: { graph: { beads: { r: { id: 'r', title: 'Live', kind: 'goal', status: 'in_progress' } }, edges: [] } } });
+  return { doc, project };
+}
+
+function uiFor() {
+  const values = new Map();
+  client.register({ api: { storage: { get: k => values.get(k), set: (k, v) => values.set(k, v), remove: k => values.delete(k) } }, register() {} });
+  return createUi();
+}
+
+test('the board graph keeps what the overview reads and leaves the conversation for the open hive', () => {
+  const f = fixture();
+  const full = f.project();
+  const { graph, details } = compactForBoard(full);
+  const before = full.cells.live, after = graph.cells.live;
+  assert.ok(JSON.stringify(graph).length < JSON.stringify(full).length / 3);
+  assert.deepEqual(Object.keys(after.requests), ['r1']);
+  assert.equal(after.requestTotal, 2);
+  assert.deepEqual(after.messages.map(m => m.id).sort(), ['ask', 'rmsg', 'unread1', 'unread2']);
+  assert.equal(after.threads.length, before.threads.length);
+  for (const t of after.threads) assert.equal(Boolean(t.slim), ![tid('topic3'), tid('topic7'), tid('topic9'), tid('request')].includes(t.id), t.id);
+  assert.deepEqual(after.inbox, before.inbox);
+  const detail = details.get('live');
+  assert.equal(detail.key, after.detailKey);
+  assert.deepEqual(detail.messages, before.messages);
+  assert.deepEqual(detail.requests, before.requests);
+  assert.deepEqual(detail.threads, before.threads);
+  const ui = uiFor();
+  const ctx = h => ({ hive: h, graph: { sessions: [] }, ui });
+  for (const kind of ['human', 'queen']) assert.deepEqual(inboxRows(ctx(graph), [after], kind), inboxRows(ctx(full), [before], kind), kind);
+  assert.deepEqual(needsRows(ctx(graph), [after]), needsRows(ctx(full), [before]));
+  assert.deepEqual(cellMetrics(ctx(graph), after), cellMetrics(ctx(full), before));
+});
+
+test('the detail key follows the conversation and nothing else', () => {
+  const f = fixture();
+  const key = () => compactForBoard(f.project()).graph.cells.live.detailKey;
+  const first = key();
+  f.doc.cells.live.position = { q: 4, r: 1 };
+  assert.equal(key(), first);
+  f.doc.conversation.live[0] = { ...f.doc.conversation.live[0], reaction: 'ok' };
+  f.doc.conversation.live.push(session('later', tid('topic29'), 500));
+  assert.notEqual(key(), first);
+});
+
+test('hive-cell-detail serves the cached detail and repeats nothing the tab holds', async () => {
+  const handler = configHandlers.find(h => h.type === 'hive-cell-detail');
+  const f = fixture();
+  const { details } = compactForBoard(f.project());
+  let changed = 0;
+  const rt = { cellDetail: id => details.get(id) || null, metadata: { epoch: 'e1' }, changed: () => { changed += 1; } };
+  const call = msg => new Promise(resolve => handler.handler(msg, { stores: { hive: rt } }, resolve));
+  const got = await call({ cellId: 'live' });
+  assert.equal(got.ok, true);
+  assert.equal(got.metaEpoch, 'e1');
+  assert.equal(got.messages.length, details.get('live').messages.length);
+  assert.deepEqual(await call({ cellId: 'live', known: got.key }), { op: 'hive-cell-detail', requestId: null, ok: true, cellId: 'live', key: got.key, metaEpoch: 'e1', unchanged: true });
+  const missing = await call({ cellId: 'gone' });
+  assert.equal(missing.ok, false);
+  assert.equal(changed, 0, 'a read never triggers a rebuild, even when it fails');
+});
+
+function board() {
+  const sent = [];
+  let clock = 0, changes = 0;
+  const details = createCellDetails({ send: (frame, opts) => sent.push({ frame, opts }), onChange: () => { changes += 1; }, now: () => clock });
+  return { sent, details, tick: ms => { clock += ms; }, changes: () => changes };
+}
+
+const compactHive = (key, extra = {}) => ({
+  metaEpoch: 'e1',
+  cells: {
+    live: { id: 'live', detailKey: key, messages: [{ id: 'new', threadId: 'b' }], threads: [{ id: 'b', title: 'B', lastAt: 2 }, { id: 'a', title: 'A', lastAt: 1, slim: true }], requests: { r2: { id: 'r2', state: 'open', audience: 'human' } }, ...extra },
+    other: { id: 'other', detailKey: 'x', messages: [], threads: [], requests: {} },
+  },
+});
+
+test('the open hive asks once for its detail and keeps the overview untouched', () => {
+  const b = board();
+  const hive = compactHive('k1');
+  assert.equal(b.details.apply(hive, null), hive);
+  const loading = b.details.apply(hive, 'live');
+  assert.equal(loading.cells.live.detailLoading, true);
+  assert.deepEqual(loading.cells.live.threads.map(t => t.id), ['b'], 'slim topics wait for the detail');
+  assert.equal(loading.cells.other, hive.cells.other);
+  b.details.apply(hive, 'live');
+  assert.equal(b.sent.length, 1);
+  assert.deepEqual(b.sent[0].frame, { type: 'hive-cell-detail', cellId: 'live' });
+  assert.equal(b.sent[0].opts.quiet, true);
+  b.sent[0].opts.onReply({ ok: true, cellId: 'live', key: 'k1', metaEpoch: 'e1', messages: [{ id: 'old', threadId: 'a' }, { id: 'new', threadId: 'b' }], threads: [{ id: 'b', title: 'B' }, { id: 'a', title: 'A', count: 1 }], requests: { r1: { id: 'r1', state: 'closed' }, r2: { id: 'r2', state: 'open' } }, threadsTruncated: false, threadsAfter: null });
+  assert.equal(b.changes(), 1);
+  const open = b.details.apply(hive, 'live');
+  assert.equal(open, b.details.apply(hive, 'live'), 'unchanged inputs keep the same object');
+  assert.deepEqual(open.cells.live.messages.map(m => m.id), ['old', 'new']);
+  assert.deepEqual(Object.keys(open.cells.live.requests), ['r1', 'r2']);
+  assert.equal(open.cells.live.threads.find(t => t.id === 'a').count, 1);
+  assert.equal(b.sent.length, 1);
+});
+
+test('a newer graph keeps the held detail, overlaid, until the current one arrives', () => {
+  const b = board();
+  b.details.apply(compactHive('k1'), 'live');
+  b.sent[0].opts.onReply({ ok: true, key: 'k1', metaEpoch: 'e1', messages: [{ id: 'old', threadId: 'a', text: 'held' }], threads: [{ id: 'a', title: 'A', count: 1 }], requests: { r1: { id: 'r1', state: 'open', audience: 'human' } } });
+  const next = compactHive('k2');
+  next.cells.live.messages = [{ id: 'old', threadId: 'a', text: 'edited' }, { id: 'newer', threadId: 'c' }];
+  next.cells.live.threads = [{ id: 'c', title: 'C' }, { id: 'a', title: 'A' }];
+  next.cells.live.requests = { r3: { id: 'r3', state: 'open', audience: 'human' } };
+  const cell = b.details.apply(next, 'live').cells.live;
+  assert.deepEqual(cell.messages.map(m => [m.id, m.text]), [['old', 'edited'], ['newer', undefined]]);
+  assert.deepEqual(cell.threads.map(t => t.id), ['c', 'a']);
+  assert.deepEqual(Object.keys(cell.requests).sort(), ['r1', 'r3']);
+  assert.equal(cell.detailLoading, undefined);
+  assert.equal(b.sent.length, 2);
+  assert.equal(b.sent[1].frame.known, 'k1');
+});
+
+test('a failed or stale reply is retried later rather than in a loop', () => {
+  const b = board();
+  const hive = compactHive('k1');
+  b.details.apply(hive, 'live');
+  b.sent[0].opts.onReply({ ok: false, error: 'busy' });
+  b.details.apply(hive, 'live');
+  assert.equal(b.sent.length, 1);
+  b.tick(5000);
+  b.details.apply(hive, 'live');
+  assert.equal(b.sent.length, 2);
+  b.sent[1].opts.onReply({ ok: true, key: 'k1', metaEpoch: 'e0', messages: [], threads: [], requests: {} });
+  assert.equal(b.details.apply(hive, 'live').cells.live.detailLoading, true, 'another epoch is never shown');
+  b.details.apply({ ...hive, metaEpoch: 'e2' }, 'live');
+  assert.equal(b.sent.length, 3, 'a new epoch asks again at once');
+});
+
+test('a reply the graph has not caught up with is not asked for again', () => {
+  const b = board();
+  const hive = compactHive('k1');
+  b.details.apply(hive, 'live');
+  b.sent[0].opts.onReply({ ok: true, key: 'k2', metaEpoch: 'e1', messages: [], threads: [], requests: {} });
+  b.details.apply(hive, 'live');
+  b.details.apply(hive, 'live');
+  assert.equal(b.sent.length, 1);
+  b.details.apply(compactHive('k2'), 'live');
+  assert.equal(b.sent.length, 1);
+});
+
+test('overlayDetail without a held copy hides slim topics', () => {
+  const cell = overlayDetail({ id: 'c', detailKey: 'k', messages: [], threads: [{ id: 'a', slim: true }, { id: 'b' }], requests: {} }, null);
+  assert.deepEqual(cell.threads, [{ id: 'b' }]);
+});

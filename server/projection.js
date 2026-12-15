@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { workActivity } from './work-activity.js';
 import { schedulesForCell } from './routines.js';
 import { liveClaimant } from './tracking.js';
@@ -212,4 +213,39 @@ export function projectForGraph({ runtime, snapshot }) {
     operations,
     launches,
   });
+}
+
+const DETAIL_FIELDS = ['messages', 'threads', 'requests', 'threadsTruncated', 'threadsAfter'];
+const slimThread = (t) => ({ id: t.id, title: t.title, ...(t.beadId ? { beadId: t.beadId } : {}), ...(t.beads?.length ? { beads: t.beads } : {}), lastAt: t.lastAt, slim: true });
+
+// The overview's form of one hive: what the map, badges, notifications and
+// global inbox read, without the conversation history. Messages on the first
+// page of either inbox and requests that need the human stay, with their
+// topics; every other topic is reduced to its title and links. detailKey
+// names the full conversation, which the open hive reads through
+// hive-cell-detail.
+export function compactCell(cell) {
+  if (!Array.isArray(cell.messages)) return { cell, detail: null };
+  const detail = Object.fromEntries(DETAIL_FIELDS.map((k) => [k, cell[k]]));
+  const key = createHash('sha256').update(JSON.stringify(detail)).digest('hex').slice(0, 24);
+  const requests = Object.fromEntries(Object.entries(cell.requests || {}).filter(([, r]) => needsHuman(r)));
+  const ids = new Set([...(cell.inbox?.human?.ids || []), ...(cell.inbox?.queen?.ids || []), ...Object.values(requests).map((r) => r.messageId)]);
+  const messages = cell.messages.filter((m) => ids.has(m.id));
+  const full = new Set([...messages.map((m) => m.threadId), ...Object.values(requests).map((r) => r.threadId)]);
+  const threads = (cell.threads || []).map((t) => (full.has(t.id) ? t : slimThread(t)));
+  return {
+    cell: { ...cell, messages, threads, requests, requestTotal: Object.keys(cell.requests || {}).length, detailKey: key },
+    detail: { key, ...detail },
+  };
+}
+
+export function compactForBoard(full) {
+  const cells = {};
+  const details = new Map();
+  for (const [id, cell] of Object.entries(full.cells || {})) {
+    const out = compactCell(cell);
+    cells[id] = out.cell;
+    if (out.detail) details.set(id, out.detail);
+  }
+  return { graph: { ...full, cells }, details };
 }

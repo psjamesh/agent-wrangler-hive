@@ -27,7 +27,7 @@ function runtimeOf(host) {
   return rt;
 }
 
-const READ_ONLY = new Set(['hive-image', 'hive-thread-relations', 'hive-bead-detail', 'hive-bead-search', 'hive-inbox-search']);
+const READ_ONLY = new Set(['hive-image', 'hive-thread-relations', 'hive-bead-detail', 'hive-bead-search', 'hive-inbox-search', 'hive-cell-detail']);
 
 export function humanHandler(type, run) {
   return {
@@ -47,7 +47,7 @@ export function humanHandler(type, run) {
         outcome = 'error';
         error = redactError(err);
         const known = err instanceof HumanError || typeof err?.code === 'string';
-        if (type !== 'hive-thread-relations' && type !== 'hive-bead-detail' && type !== 'hive-bead-search' && type !== 'hive-inbox-search') host?.stores?.hive?.changed?.();
+        if (!READ_ONLY.has(type) || type === 'hive-image') host?.stores?.hive?.changed?.();
         reply?.({ ...base, ok: false, error: known ? err.message : 'Hive could not complete that action.', code: err?.code || null });
         if (!known) host?.stores?.hive?.log?.(`hive: ${type} failed: ${redactError(err?.stack || err)}`);
       } finally {
@@ -211,6 +211,16 @@ const topicList = humanHandler('hive-thread-list', ({ msg, rt }) => threadList(r
 
 const detail = humanHandler('hive-bead-detail', ({ msg, rt }) => beadDetail(rt, { beadId: str(msg.beadId, 80) }));
 
+// The open hive's full conversation, as of the projection the board last
+// read. `known` names the copy the tab already holds.
+const cellDetailH = humanHandler('hive-cell-detail', ({ msg, rt }) => {
+  const cellId = str(msg.cellId, 80);
+  const got = cellId ? rt.cellDetail(cellId) : null;
+  if (!got) throw new HumanError('That hive is not on the board.');
+  const metaEpoch = rt.metadata.epoch;
+  return got.key === str(msg.known, 80) ? { cellId, key: got.key, metaEpoch, unchanged: true } : { cellId, metaEpoch, ...got };
+});
+
 const search = humanHandler('hive-bead-search', ({ msg, rt }) => searchBeads(rt, { cellId: str(msg.cellId, 80), query: str(msg.query, 200) }));
 
 const inboxSearch = humanHandler('hive-inbox-search', ({ msg, rt }) => searchInbox(rt, { cellIds: msg.cellIds, query: str(msg.query, 200) }));
@@ -361,4 +371,4 @@ const actionDiagnostic = {
 
 const routineH = humanHandler('hive-routine', ({ msg, rt, host }) => setRoutine(rt, host, { role: 'human', sessionId: null, cell: rt.metadata.cell(msg.cellId) }, { schedule_id: msg.scheduleId, action: msg.action, schedule: msg.schedule }));
 
-export const configHandlers = [actionDiagnostic, routineH, workerProfileH, pickupH, proposedH,requestAnswer, requestDismiss, requestRetry, detail, search, inboxSearch, deepLink, image, sendMessage, resend, received, inbox, ack, ackUndo, withdraw, withdrawUndo, autoRead, renameTopic, relations, topicHistory, topicList, createCell, adoptTask, retryRoot, enableCell, disableCell, retireCheck, retire, reopen, moveCell, moveBeads, reparent, nominate, brief, launch, renameCellH, renameBeadH, cellGoalH, setInstructions, watchdogSettings, reviewPolicyH, codexApprovalsH, reconcileLaunchH, reconcileOp, resolveOp, releaseBead, wsCheck, beadSuggest, wsComplete, wsArchive, wsShow, wsReopen, wsNoticeDismiss];
+export const configHandlers = [actionDiagnostic, routineH, workerProfileH, pickupH, proposedH,requestAnswer, requestDismiss, requestRetry, detail, cellDetailH, search, inboxSearch, deepLink, image, sendMessage, resend, received, inbox, ack, ackUndo, withdraw, withdrawUndo, autoRead, renameTopic, relations, topicHistory, topicList, createCell, adoptTask, retryRoot, enableCell, disableCell, retireCheck, retire, reopen, moveCell, moveBeads, reparent, nominate, brief, launch, renameCellH, renameBeadH, cellGoalH, setInstructions, watchdogSettings, reviewPolicyH, codexApprovalsH, reconcileLaunchH, reconcileOp, resolveOp, releaseBead, wsCheck, beadSuggest, wsComplete, wsArchive, wsShow, wsReopen, wsNoticeDismiss];

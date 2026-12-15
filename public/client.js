@@ -19,6 +19,7 @@ import { createPendingActions, TIMEOUT_TEXT } from './pending-actions.js';
 import { disposeConfirm } from './confirm-dialog.js';
 import { refreshCellPopover, disposeCellPopover } from './cell-popover.js';
 import { disposeConversation } from './conversation.js';
+import { createCellDetails } from './cell-detail.js';
 import { disposePanels } from './cell-view.js';
 import { disposeImages } from './attachments.js';
 import { h, clear, syncChildren, visibleBand, HIVE_ICON, setSessionLinkGuard, setSessionLinkAvailability } from './dom.js';
@@ -48,6 +49,7 @@ const state = {
   bees: null,
   beePending: null,
   graph: null,
+  rawHive: null,
   history: [],
   root: null,
   pending: new Map(),
@@ -1187,9 +1189,16 @@ function setView(root, view) {
   set('pane', view?.pane || null);
 }
 
+const cellDetails = createCellDetails({ send: (frame, opts) => send(frame, opts), onChange: () => { state.uiVersion += 1; rerender(); } });
+
+function boardHive() {
+  return cellDetails.apply(state.rawHive, state.ui?.cellId?.() || null);
+}
+
 export function rerender() {
   const root = state.root;
   if (!root || state.dragging) return;
+  if (state.graph && state.rawHive) state.graph.hive = boardHive();
   const hive = state.graph?.hive || null;
   if (!hive) {
     disposeMenuWatch();
@@ -1218,7 +1227,7 @@ export function rerender() {
   const focus = captureFocus(root);
   const ctx = { hive, graph: state.graph, boardGraph: state.boardGraph, api: state.api, send, busy, notice, ui: state.ui, uiVersion: state.uiVersion, beforeReplace: captureScroll, bees: beeControls };
   let out;
-  if (setupNeeded(hive) && (hive.metadataError || !Object.values(hive.cells || {}).some(c => Object.keys(c.requests || {}).length))) {
+  if (setupNeeded(hive) && (hive.metadataError || !Object.values(hive.cells || {}).some(c => c.requestTotal ?? Object.keys(c.requests || {}).length))) {
     out = { top: renderSetup(ctx) };
   } else {
     // A cell just created or added may be opened before the graph that
@@ -1421,7 +1430,8 @@ const overview = {
     if (graph) {
       state.boardGraph = graph;
       refreshExtLaunch(graph);
-      state.graph = { sessions: graph.sessions, tasks: graph.tasks, hive: state.api.state()?.hive };
+      state.rawHive = state.api.state()?.hive;
+      state.graph = { sessions: graph.sessions, tasks: graph.tasks, hive: state.rawHive };
       if ('history' in graph) state.history = graph.history || [];
       state.requestNotifications?.(state.graph.hive);
       state.pendingActions?.observe(state.graph.hive);

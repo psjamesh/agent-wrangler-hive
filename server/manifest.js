@@ -126,7 +126,7 @@ export function createManifest({ dir }) {
     codexPolicy,
     session: { onBeforeDispatch, onArchive, onResume },
     hooks: { 'session.beforeSpawn': beforeSpawn, 'session.spawned': spawned, 'session.prepare': prepareSession, 'session.launchContext': async (args) => (await workerLaunchContext(args)) ?? queenLaunchContext(args) },
-    graph: ({ host }) => ({ hive: { ...host.stores.hive.projection(), ...agentCatalogForGraph(host.stores.hive, host), handoverSources: handoverSources(host), keepAwake: host.stores.hive.evaluateKeepAwake?.() ?? null } }),
+    graph: ({ host }) => ({ hive: { ...host.stores.hive.boardProjection(), ...agentCatalogForGraph(host.stores.hive, host), handoverSources: handoverSources(host), keepAwake: host.stores.hive.evaluateKeepAwake?.() ?? null } }),
     sweeps: [{
       id: 'refresh',
       everyMs: REFRESH_EVERY_MS,
