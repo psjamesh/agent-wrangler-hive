@@ -89,7 +89,65 @@ const readable = (rt, r) => ({
   ...(r.answer?.attachments?.length ? { answer: { ...r.answer, attachments: withPaths(rt, r.cellId, r.answer.attachmentId, r.answer.attachments) } } : {}),
   link: link(r),
 });
-const present = r => ({ ...r, link: link(r), next_step: r.state === 'open' ? `${r.audience === 'queen' ? `Queued with queen ${r.queenSessionId}; the human has not been asked.` : 'The human has been asked.'} ${r.blocking ? 'End this turn and recover the answer with hive_list_my_requests or its delivery notice.' : 'Continue independent work and recover with hive_list_my_requests.'}` : 'Recover the attributed answer or resolution with hive_list_my_requests.' });
+const requesterStep = r => r.state === 'open' ? `${r.audience === 'queen' ? `Queued with queen ${r.queenSessionId}; the human has not been asked.` : 'The human has been asked.'} ${r.blocking ? 'End this turn and recover the answer with hive_list_my_requests or its delivery notice.' : 'Continue independent work and recover with hive_list_my_requests.'}` : 'Recover the attributed answer or resolution with hive_list_my_requests.';
+const present = r => ({ ...r, link: link(r), next_step: requesterStep(r) });
+const CHANNELS = ['delivery', 'queenNotification', 'resolutionDelivery', 'subjectNotification', 'storeReadyNotice'];
+const channelLabels = { delivery: 'Answer delivery', queenNotification: 'Queen notification', resolutionDelivery: 'Resolution notice', subjectNotification: 'Subject change notice', storeReadyNotice: 'Store-ready notice' };
+const channel = c => ({
+  state: c.state, ...(c.error ? { error: c.error } : {}), attempts: c.attempts?.length || 0,
+  ...(c.attempts?.length && c.state !== 'delivered' ? { latest_attempt: c.attempts.at(-1) } : {}), ...(c.episode ? { episode: c.episode } : {}),
+});
+const seededOnly = (r, f) => r[f].state === 'pending' && !r[f].attempts?.length && !(f === 'queenNotification' && r.state === 'open' && r.audience === 'queen');
+function deliveryWarnings(r) {
+  return CHANNELS.filter(f => ['uncertain', 'failed'].includes(r[f]?.state)).map(f => r[f].state === 'uncertain'
+    ? `${channelLabels[f]} could not be confirmed${r[f].error ? `: ${r[f].error}` : ''}. Check its receipt before retrying; never resend blindly.`
+    : `${channelLabels[f]} failed${r[f].error ? `: ${r[f].error}` : ''}. The record stays readable in Hive.`);
+}
+function queenStep(r) {
+  if (r.state === 'answered') {
+    const s = r.delivery?.state;
+    if (s === 'delivered') return 'Answer saved and delivered to the requester.';
+    if (s === 'failed') return 'Answer saved but not delivered; the requester can recover it with hive_list_my_requests. Do not answer again.';
+    if (s === 'uncertain') return 'Answer saved; delivery could not be confirmed. Check with hive_read_request before doing anything else. Do not answer again.';
+    return 'Answer saved; delivery to the requester is in progress. Do not answer again.';
+  }
+  if (r.state === 'resolved') return 'This request is closed. Read it with hive_read_request if you need its resolution.';
+  if (r.audience === 'human') return needsRewrite(r) ? 'Forwarded, but the requester has revised it since; refresh the rewrite with hive_forward_request and these revisions.' : 'Forwarded to the human; their answer goes to the requester. No further action is needed unless they ask.';
+  return 'Still queued with you. Answer it with hive_answer_request or forward it with hive_forward_request, using these revisions.';
+}
+function answerReceipt(rt, r, callerId) {
+  const a = r.answer;
+  if (!a) return undefined;
+  if (a.sessionId && a.sessionId === callerId) return {
+    author: a.author, sessionId: a.sessionId, at: a.at, optionId: a.optionId, contentRevision: a.contentRevision, inputRevision: a.inputRevision, inputRouteRevision: a.inputRouteRevision,
+    ...(a.answers ? { answers: a.answers.map(x => ({ questionId: x.questionId, optionId: x.optionId })) } : {}),
+  };
+  const { subjectPin, ...full } = readable(rt, r).answer;
+  return full;
+}
+export function requestReceipt(rt, r, callerId, { row = false } = {}) {
+  const warnings = [...(r.warning ? [r.warning] : []), ...deliveryWarnings(r), ...(needsRewrite(r) ? ['The human-facing rewrite describes an earlier version of this request.'] : [])];
+  const answer = answerReceipt(rt, r, callerId);
+  return {
+    ...(row ? {} : { schema: 'hive-request-receipt/1' }),
+    id: r.id, ...(row ? {} : { cellId: r.cellId }), beadId: r.beadId, threadId: r.threadId, messageId: r.messageId, link: link(r),
+    kind: r.kind, state: r.state, audience: r.audience, ...(r.routeReason ? { routeReason: r.routeReason } : {}), blocking: r.blocking,
+    revision: r.revision, routeRevision: r.routeRevision, contentRevision: r.contentRevision,
+    queenSessionId: r.queenSessionId, requesterSessionId: r.requesterSessionId,
+    ...(r.expiresAt ? { expiresAt: r.expiresAt } : {}),
+    ...(r.options?.length ? { option_ids: r.options.map(o => o.id) } : {}),
+    ...(r.questions?.length ? { questions: r.questions.map(q => ({ id: q.id, option_ids: (q.options || []).map(o => o.id) })) } : {}),
+    ...(r.attachments?.length ? { attachments: r.attachments.length } : {}),
+    ...(r.forwarded ? { forwarded: { by: r.forwarded.by, at: r.forwarded.at, contentRevision: r.forwarded.contentRevision } } : {}),
+    ...(r.subjectPin ? { subjectPin: r.answer?.subjectPin || r.subjectPin, ...(r.subjectObservation ? { subjectObservation: r.subjectObservation } : {}) } : {}),
+    ...(answer ? { answer } : {}),
+    ...(r.resolution ? { resolution: r.resolution } : {}),
+    ...Object.fromEntries(CHANNELS.filter(f => r[f] && !seededOnly(r, f)).map(f => [f, channel(r[f])])),
+    ...(warnings.length ? { warnings } : {}),
+    ...(r.store_notice ? { store_notice: r.store_notice } : {}),
+    ...(row ? {} : { next_step: callerId === r.requesterSessionId ? requesterStep(r) : queenStep(r) }),
+  };
+}
 function prune(d) {
   const closed = Object.values(d.requests).filter(r => r.state === 'resolved' || (r.state === 'answered' && r.delivery?.state === 'delivered')).sort((a, b) => b.updatedAt - a.updatedAt || b.id.localeCompare(a.id));
   for (const r of closed.slice(HISTORY_CAP)) {
@@ -466,6 +524,13 @@ export function listMine(rt, host, id, cellId) {
   caller(rt, host, id); reconcileRequests(rt, host);
   return values(rt).filter(r => r.requesterSessionId === id && (!cellId || r.cellId === cellId)).sort((a, b) => b.createdAt - a.createdAt).slice(0, HISTORY_CAP + OPEN_PER_SESSION).map(r => readable(rt, r));
 }
+export function readRequest(rt, host, id, args) {
+  caller(rt, host, id); reconcileRequests(rt, host);
+  const r = get(rt, args.request_id);
+  if (r.requesterSessionId !== id && participation(rt, host, id).find(p => p.cell.id === r.cellId)?.role !== 'queen') fail('Unknown or unavailable Hive request.');
+  const warnings = deliveryWarnings(r);
+  return { request: readable(rt, r), ...(warnings.length ? { warnings } : {}), next_step: id === r.requesterSessionId ? requesterStep(r) : queenStep(r) };
+}
 export async function withdrawRequest(rt, host, id, args) {
   caller(rt, host, id);
   const r = get(rt, args.request_id);
@@ -484,10 +549,34 @@ export async function retryDelivery(rt, host, args) {
 function latest(rt, id, sent) {
   return sent.pending ? structuredClone(get(rt, id)) : sent.value;
 }
-export function requestContext(rt, actor, { bead_id } = {}) {
+const SETTLED_RECENT_MS = 24 * 60 * 60 * 1000;
+const RECENT_ANSWERS = 10;
+const unsettledChannel = c => Boolean(c) && c.state !== 'delivered' && !(c.state === 'pending' && !c.attempts?.length);
+const unsettledRequest = r => r.state === 'open'
+  || (r.state === 'answered' && r.delivery?.state !== 'delivered')
+  || (r.state === 'resolved' && unsettledChannel(r.resolutionDelivery))
+  || (r.state !== 'resolved' && unsettledChannel(r.subjectNotification));
+
+export function requestContext(rt, actor, { bead_id, compact = false, now = Date.now() } = {}) {
   const all = values(rt).filter(r => r.cellId === actor.cell.id && (!bead_id || r.beadId === bead_id || rt.metadata.read().threads?.[actor.cell.id]?.[r.threadId]?.beadId === bead_id));
   const queued = actor.role === 'queen' ? all.filter(r => r.state === 'open' && (r.audience === 'queen' || needsRewrite(r))) : [];
   const changed = all.filter(r => r.state !== 'resolved' && r.subjectPin && r.subjectObservation && r.subjectObservation.revision !== r.subjectPin.revision);
+  if (compact) {
+    const mine = all.filter(r => r.requesterSessionId === actor.sessionId);
+    const recentAnswers = new Set(mine.filter(r => !unsettledRequest(r) && r.state === 'answered' && now - (r.answer?.at || 0) < SETTLED_RECENT_MS).sort((a, b) => b.answer.at - a.answer.at).slice(0, RECENT_ANSWERS));
+    const keptMine = mine.filter(r => unsettledRequest(r) || recentAnswers.has(r));
+    const others = all.filter(r => !queued.includes(r) && r.requesterSessionId !== actor.sessionId);
+    const keptOthers = others.filter(unsettledRequest);
+    return {
+      my_requests: keptMine.slice(-50).map(r => requestReceipt(rt, r, actor.sessionId, { row: true })), my_requests_total: keptMine.length, my_requests_omitted: mine.length - keptMine.length,
+      ...(actor.role === 'queen' ? {
+        input_requests: queued.slice(0, 50).map(r => readable(rt, r)), input_requests_total: queued.length,
+        recent_input_requests: keptOthers.slice(-50).map(r => requestReceipt(rt, r, actor.sessionId, { row: true })), recent_input_requests_total: keptOthers.length, recent_input_requests_omitted: others.length - keptOthers.length,
+        approval_subject_changes: changed.slice(-50).map(r => ({ request_id: r.id, bead_id: r.beadId, subject_pin: r.answer?.subjectPin || r.subjectPin, current: r.subjectObservation, notification: r.subjectNotification && channel(r.subjectNotification), text: requestSubjectText(r), link: link(r) })),
+        approval_subject_changes_total: changed.length,
+      } : {}),
+    };
+  }
   return {
     my_requests: all.filter(r => r.requesterSessionId === actor.sessionId).slice(-50).map(r => readable(rt, r)),
     ...(actor.role === 'queen' ? {

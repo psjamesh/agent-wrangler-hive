@@ -26,7 +26,7 @@ import { handoffQueen } from './queen-handoff.js';
 import { ungovernedDescendants } from './tracking.js';
 import { externalWatchAttention, watchFields } from './external-watch.js';
 import { BLOCKED_STATUS_HELP, descendantIds, openDescendants, LINK_TYPES, OUTCOMES, SETTABLE_STATUSES, RELEASE_STATUSES } from './bead-model.js';
-import { cellContextConversation, publish, acknowledgeInput, updateThread, setOriginTopic, topicsToRetitle, retitleBacklog } from './conversation.js';
+import { cellContextConversation, topicHistory, publish, acknowledgeInput, updateThread, setOriginTopic, topicsToRetitle, retitleBacklog } from './conversation.js';
 
 const KNOWN_CODES = new Set(['access', 'invalid', 'conflict', 'refused', 'uncertain', 'partial', 'failed', 'busy', 'setup-required', 'metadata-unavailable']);
 
@@ -155,10 +155,18 @@ export function hiveTool(spec, run) {
   };
 }
 
-function compactBead(rt, b, { full, cell }) {
-  b = { ...b, ...reviewFields(rt, b.id) };
+const reviewBrief = r => r && {
+  id: r.id, state: r.state, round: r.round, commit: r.commit, prUrl: r.prUrl, reviewerSessionId: r.reviewerSessionId,
+  ...(r.verdict ? { verdict: { value: r.verdict.value, by: r.verdict.by, at: r.verdict.at, ...(r.verdict.carriedFrom ? { carriedFrom: r.verdict.carriedFrom } : {}) } } : {}),
+  ...(r.carry ? { carry: { from: r.carry.from, to: r.carry.to, prUrl: r.carry.prUrl, at: r.carry.at } } : {}),
+};
+
+function compactBead(rt, b, { full, cell, brief = false }) {
+  const review = reviewFields(rt, b.id);
+  b = { ...b, ...review };
   const out = {
-    ...reviewFields(rt, b.id),
+    ...review,
+    ...(brief && review.review ? { review: reviewBrief(review.review) } : {}),
     waiting_for_review: OPEN_REVIEW_STATES.has(b.reviewState),
     pickup: pickupState(rt, rt.host, cell, b),
     bead_id: b.id,
@@ -181,10 +189,12 @@ function compactBead(rt, b, { full, cell }) {
     updated_at: b.updatedAt,
   };
   if (full) {
-    out.goal = b.goal || undefined;
-    out.acceptance = b.acceptance || undefined;
+    if (!brief) {
+      out.goal = b.goal || undefined;
+      out.acceptance = b.acceptance || undefined;
+    }
     out.summary = b.summary || undefined;
-    out.evidence = b.evidence.slice(-10);
+    if (!brief) out.evidence = b.evidence.slice(-10);
     out.attached_sessions = attachmentsFor(rt, rt.host, b.id);
     out.activity = deriveActivity(rt, rt.host, cell, b).state || undefined;
   }
@@ -248,13 +258,18 @@ function keepAwakeContext(status) {
   return { holding: status.holding, enabled: status.enabled, ac_only: status.acOnly, power: status.power, reason: status.detail };
 }
 
-export async function buildContext(rt, host, actor, { include_closed = false, bead_id, scope = 'cell', retitle_backlog = false } = {}) {
+const COMPACT_RECENT_MESSAGES = 5;
+const COMPACT_HINT = 'Compact view. Detail reads: hive_context scope bead with bead_id (any cell, open or closed), include_closed for closed cells, history for a topic\'s messages, hive_read_request for one request in full, detail full for everything.';
+
+export async function buildContext(rt, host, actor, { include_closed = false, bead_id, scope = 'cell', retitle_backlog = false, detail = 'full', history } = {}) {
   await rt.snapshots.refresh();
+  if (history) return { cell_id: actor.cell.id, history: topicHistory(rt, host, actor, history) };
   if (scope === 'bead') {
     actor = resolveCaller(rt, host, actor.sessionId, actor.cell.id);
     bead_id = scopedBeadId(rt, actor, bead_id);
   }
-  const out = await cellContextConversation(rt, host, actor, scope === 'bead' ? { bead_id } : {}, (conversation, actor) => {
+  const compact = scope !== 'bead' && detail === 'compact';
+  const out = await cellContextConversation(rt, host, actor, scope === 'bead' ? { bead_id } : compact ? { recent: COMPACT_RECENT_MESSAGES } : {}, (conversation, actor) => {
     if (scope === 'bead') return beadContext(rt, host, actor, bead_id, conversation);
     const cell = actor.cell;
     const { beads, edges } = rt.snapshots.graph;
@@ -283,7 +298,10 @@ export async function buildContext(rt, host, actor, { include_closed = false, be
       .map((op) => ({ op_id: op.id, kind: op.kind, state: op.state, summary: op.summary, actor: op.actor, error: op.error, bead_ids: op.beadIds, expected: ops.finishIntent(op) || op.intent || undefined, release_step: op.releaseStep, queen_told: ops.noticeReceipts(op)[cell.queenSessionId]?.state }));
     const crossEdges = edges.filter((e) => ids.has(e.dependent) !== ids.has(e.prerequisite) && (ids.has(e.dependent) || ids.has(e.prerequisite)));
     const focus = bead_id && beads[bead_id] && ids.has(bead_id) ? beads[bead_id] : null;
+    const pullRequests = waitingProjection(rt, cell, ids).pullRequests;
+    const openPullRequests = pullRequests.filter(pr => pr.state === 'OPEN');
     return {
+      ...(compact ? { detail: 'compact', note: COMPACT_HINT } : {}),
       cell: {
         cell_id: cell.id,
         task_id: cell.taskId,
@@ -307,12 +325,13 @@ export async function buildContext(rt, host, actor, { include_closed = false, be
         bindings: bindings.filter((b) => b.sessionId === actor.sessionId).map((b) => ({ bead_id: b.beadId, role: b.role })),
       },
       queen_launch: currentLaunch ? launchDecision(currentLaunch) : null,
-      queen_launches: launches.slice(-20).map(l => ({ ...launchDecision(l), historical: l.id !== currentLaunch?.id })),
+      ...(compact ? { queen_launches_total: launches.length } : { queen_launches: launches.slice(-20).map(l => ({ ...launchDecision(l), historical: l.id !== currentLaunch?.id })) }),
       focus: focus ? compactBead(rt, focus, { full: true, cell }) : undefined,
-      beads: open.map((b) => compactBead(rt, b, { full: true, cell })),
-      closed_beads: (include_closed ? closed : closed.slice(0, 20)).map((b) => compactBead(rt, b, { full: false })),
+      beads: open.map((b) => compactBead(rt, b, { full: true, cell, brief: compact })),
+      ...(compact && !include_closed ? {} : { closed_beads: (include_closed ? closed : closed.slice(0, 20)).map((b) => compactBead(rt, b, { full: false, brief: compact })) }),
       closed_count: closed.length,
-      pull_requests: waitingProjection(rt, cell, ids).pullRequests,
+      pull_requests: compact ? openPullRequests : pullRequests,
+      ...(compact ? { pull_requests_omitted: pullRequests.length - openPullRequests.length } : {}),
       links: edges.filter((e) => ids.has(e.dependent) && ids.has(e.prerequisite)).map((e) => ({ dependent: e.dependent, prerequisite: e.prerequisite, type: e.type, blocking: e.blocking })),
       cross_cell_links: crossEdges.map((e) => ({ dependent: e.dependent, prerequisite: e.prerequisite, type: e.type })),
       sessions,
@@ -334,11 +353,12 @@ export async function buildContext(rt, host, actor, { include_closed = false, be
         operations_note: ops_.length ? 'Writes that did not finish cleanly. Hive checks the store for each one\'s requested final state and settles it on its own when that state is there. For the rest, find out what happened (the holder of an item finishes it; never repeat a write blindly or take over a claim), then the queen or a coordinator records it with hive_reconcile_operation. This is bookkeeping for the agents, not a question for the human.' : undefined,
         claims_held_by_inactive_sessions: stale.map((s) => ({ session_id: s.session_id, claims: s.claims, status: s.known ? (s.archived ? 'archived' : sleepingReason(s) || s.status) : 'unknown' })),
         closeouts: closeoutContext(rt, host, cell),
+        ...(compact ? { ci_waits: Object.values(doc.ciWaits || {}).filter(w => w.cellId === cell.id && !w.acknowledgedAt).map(w => ({ ...w, bead_status: beads[w.beadId]?.status || 'unknown' })) } : {}),
         note: stale.length ? 'A session that stopped, went idle or was archived has not finished its work. Check its last state before releasing or reassigning a claim; never close a bead just because its session stopped.' : undefined,
       },
       schedules: schedulesForCell(rt, cell.id),
       ...conversation,
-      ...requests.requestContext(rt, actor),
+      ...requests.requestContext(rt, actor, { compact }),
       snapshot: { loaded_at: rt.snapshots.current.loadedAt, error: rt.snapshots.current.error, backend: rt.beads.status.state, ...(rt.beads.status.warning ? { backend_warning: rt.beads.status.warning } : {}) },
     };
   });
@@ -348,14 +368,20 @@ export async function buildContext(rt, host, actor, { include_closed = false, be
 
 export const contextTool = hiveTool({
   name: 'hive_context',
-  description: 'Read your Hive: its goal and acceptance, the human\'s queen instructions (how the queen should work), your role, every open cell with goal, acceptance, status, owner, waiting links and evidence, recent closed cells, links, the sessions involved and their AW status, operations that need reconciliation and recent conversation (plus, for the queen, human input not yet taken on board, human messages still awaiting your answer under awaiting_response, messages the human withdrew under withdrawn_by_human (do not answer those), and how many of your messages the human has not yet read, reacted to or replied to). Call it first when you start or resume. Workers and reviewers: use scope: \'bead\' with your bead_id for only that cell, its parent chain, direct links, visible topics, requests and reviews, and your own claims/bindings. Omit scope for the full hive (the queen default). The queen\'s attention.topics_to_retitle lists Hive-named topics with a human message still awaiting its answer: rename each in the turn you answer it. Any participant clearing older Hive-named topics passes retitle_backlog: true.',
-  inputSchema: ({ z, beadId }) => ({
+  description: 'Read your Hive. The default compact view gives its goal and acceptance, the human\'s queen instructions (how the queen should work), your role, every open cell (status, owner, summary, next action, waits, review state, CI wait), links, open PRs, the sessions involved and their AW status, and an attention section that is never trimmed: watchdog items, operations and launches to reconcile, closeouts, reviews awaiting verdict, unacknowledged CI waits, and for the queen human input not yet taken on board, human messages still awaiting your answer under awaiting_response, messages the human withdrew under withdrawn_by_human (do not answer those), queued requests in full and unsettled requests as receipts. Lists over 50 carry a _total. Closed cells, other PRs, older messages and settled requests stay out: use scope bead with a bead_id, include_closed, history for one topic, hive_read_request for one request, or detail full for the whole snapshot. Call it first when you start or resume. Workers and reviewers: use scope: \'bead\' with your bead_id for only that cell, its parent chain, direct links, visible topics, requests and reviews, and your own claims/bindings. The queen\'s attention.topics_to_retitle lists Hive-named topics with a human message still awaiting its answer: rename each in the turn you answer it. Any participant clearing older Hive-named topics passes retitle_backlog: true.',
+  inputSchema: ({ z, beadId, strictObject }) => ({
     scope: z.enum(['cell', 'bead']).optional().describe('Scope cell (default) returns the full hive. Workers use scope bead for a bounded cell read; bead_id defaults to your single claimed or bound cell, otherwise it is required.'),
-    include_closed: z.boolean().optional().describe('Hive scope only: include every closed cell, not just the 20 most recent.'),
+    include_closed: z.boolean().optional().describe('Hive scope only: include every closed cell. Otherwise the compact view leaves them out and detail full shows the 20 most recent.'),
     bead_id: beadId.optional().describe('Cell to focus on. With scope bead, restrict the read to this cell; otherwise also return it in full as focus.'),
     retitle_backlog: z.boolean().optional().describe('Also return retitle_backlog: topics the human started that still carry Hive\'s automatic name and that the queen has already answered, newest first, for renaming with hive_update_thread.'),
+    detail: z.enum(['compact', 'full']).optional().describe('Hive scope only. compact (default) keeps every attention item, open cells without goal, acceptance or evidence, open PRs, the last few messages and unsettled requests; closed cells, other PRs, older messages and settled requests are left to detail reads. full returns everything as before.'),
+    history: strictObject({
+      thread_id: z.string().min(1).max(80),
+      before: z.string().min(1).max(80).optional().describe('message_id to page back from; use next_before from the previous page.'),
+      limit: z.number().int().min(1).max(50).optional().describe('Messages to return, newest last. Default 20.'),
+    }).optional().describe('Read one topic\'s messages instead of the hive snapshot: returns only this bounded history.'),
   }),
-}, ({ rt, host, actor, args }) => buildContext(rt, host, actor, args));
+}, ({ rt, host, actor, args }) => buildContext(rt, host, actor, { ...args, detail: args.detail ?? 'compact' }));
 
 export const routineTool = hiveTool({
   name: 'hive_set_routine',
@@ -601,10 +627,13 @@ export const cancelReviewTool = hiveTool({
 }, ({ rt, host, actor, args }) => cancelReview(rt, host, actor, args));
 
 
-function requestTool(name, description, inputShape, run) {
+export const DEFAULT_REQUEST_DETAIL = 'full';
+
+function requestTool(name, description, inputShape, run, { receipt = false } = {}) {
   const inputSchema = ({ host }) => {
     const context = schemaContext(host.schema.z);
-    return context.hiveInput(inputShape(context));
+    const shape = inputShape(context);
+    return context.hiveInput(receipt ? { ...shape, response_detail: context.z.enum(['full', 'receipt']).optional().describe('receipt returns a compact write receipt: ids, link, state, audience, revision/routeRevision/contentRevision, delivery state, warnings and next_step. full (the current default) returns the whole request. Read the whole request later with hive_read_request.') } : shape);
   };
   return {
     name, description, inputSchema,
@@ -615,8 +644,11 @@ function requestTool(name, description, inputShape, run) {
       if (!resolveHiveId(args)) return error('Hive: hive_id and cell_id must agree.');
       const rt = host?.stores?.hive;
       if (!rt) return error('Hive is not active.');
+      const detail = args.response_detail ?? DEFAULT_REQUEST_DETAIL;
+      delete args.response_detail;
       try {
-        return result(await run(rt, host, caller, args));
+        const out = await run(rt, host, caller, args);
+        return result(receipt && detail === 'receipt' ? requests.requestReceipt(rt, out, caller) : out);
       }
       catch (err) {
         if (KNOWN_CODES.has(err?.code)) return error(err.message);
@@ -644,12 +676,13 @@ const requestTools = [
     new_topic: strictObject({ title: z.string().min(1).max(120), reason: z.string().min(1).max(500).describe('Why this subject needs its own topic rather than an existing one.'), distinct_from: z.union([z.string().max(80), z.array(z.string().max(80)).min(1).max(8)]).optional().describe('Only after Hive refused this title as a near-duplicate: every thread_id the refusal listed (at most eight). Say how this subject differs in reason.') }).optional().describe('Start a topic for an independent subject. Not with reply_to or thread_id. Hive refuses a title that closely matches an open topic for the same cell, its ancestors or its cluster, naming the match; continue it with thread_id instead.'),
     blocking: z.boolean().optional(),
     dedupe_key: z.string().max(120).optional(), expires_at: z.number().int().positive().optional().describe('Optional future Unix timestamp in milliseconds.'),
-  }), requests.createRequest),
+  }), requests.createRequest, { receipt: true }),
   requestTool('hive_observe_request_subject', 'Requester or current queen: report the current revision of a document pinned on a native approval request. Retains the original pin and answer; changed revisions show a warning and notify the queen. PR pins use shared core observations instead. This does not grant, revoke or require approval.', ({ z, requestIdArg }) => ({ request_id: requestIdArg, revision: z.string().min(1).max(200) }), requests.observeRequestSubject),
   requestTool('hive_list_my_requests', 'Recover your own native requests, audience, answers and delivery state. Remains available after leaving a hive. Human and queen answers are explicitly attributed. Does not read the Needs You extension.', ({ cellIdArg }) => ({ cell_id: cellIdArg }), (rt, host, caller, args) => ({ requests: requests.listMine(rt, host, caller, args.cell_id) })),
+  requestTool('hive_read_request', 'Read one native request in full by id: title, body, options, questions, attachments, answer, resolution and delivery state. The requester can read its own request, including after leaving the hive; the current queen can read any request in its hive, including worker requests. Use it to recover a request after a receipt or compaction instead of a whole hive_context.', ({ requestIdArg }) => ({ request_id: requestIdArg }), requests.readRequest),
   requestTool('hive_withdraw_request', 'Withdraw only your own native request, including when an answer arrived in chat. Remains available after leaving a hive. Never withdraw a legacy ibx request here.', ({ z, requestIdArg }) => ({ request_id: requestIdArg, reason: z.string().max(2000).optional() }), requests.withdrawRequest),
-  requestTool('hive_answer_request', 'Current queen only: answer a request still routed to you, within your own authority. It is attributed as a queen answer, never a human answer. Use current revisions from hive_context. For a request with questions, pass answers instead of option_id and text; omitted questions are delivered as skipped.', ({ z, strictObject, requestRevisionArgs }) => ({ ...requestRevisionArgs, option_id: z.string().max(32).optional().describe('Stable id from the current options.'), text: z.string().max(20000).optional().describe('Standalone answer or optional note with an option (up to 4000 characters for requests with options).'), answers: z.array(strictObject({ question_id: z.string().max(32), option_id: z.string().max(32).optional(), text: z.string().max(4000).optional() })).min(1).max(4).optional().describe('Requests with questions only: one entry per answered question, each with an option_id, text, or both.') }), requests.answerRequest),
-  requestTool('hive_forward_request', 'Current queen only: forward your queued native request to the human or refresh a stale rewrite on an open forwarded request. Supply optional human-facing title and body to rewrite its main text in plain English; the original is preserved behind a disclosure. An optional recommendation is shown separately. Preserves options and answer routing to the requester. For a request with questions, rewrite each question\'s title and body with questions. Before the human has ever seen the request, thread_id or reply_to sets or corrects its public destination: only the request message moves, into a topic the human can see; queen-worker discussion keeps its visibility, the change is revision-guarded and recorded in destinationHistory. Do not create a second standard request.', ({ z, requestRevisionArgs, questionRewriteSchema }) => ({ ...requestRevisionArgs, title: z.string().min(1).max(200).optional(), body: z.string().min(1).max(20000).optional(), questions: questionRewriteSchema.optional().describe('Plain-English rewrites of individual questions by id: title, body or both. Options are kept.'), recommendation: z.string().max(4000).optional(), thread_id: z.string().max(80).optional().describe('Public topic the request belongs in. Only before first human exposure.'), reply_to: z.string().max(80).optional().describe('Public message the request answers; it joins that topic. Only before first human exposure.') }), requests.forwardRequest),
+  requestTool('hive_answer_request', 'Current queen only: answer a request still routed to you, within your own authority. It is attributed as a queen answer, never a human answer. Use current revisions from hive_context. For a request with questions, pass answers instead of option_id and text; omitted questions are delivered as skipped.', ({ z, strictObject, requestRevisionArgs }) => ({ ...requestRevisionArgs, option_id: z.string().max(32).optional().describe('Stable id from the current options.'), text: z.string().max(20000).optional().describe('Standalone answer or optional note with an option (up to 4000 characters for requests with options).'), answers: z.array(strictObject({ question_id: z.string().max(32), option_id: z.string().max(32).optional(), text: z.string().max(4000).optional() })).min(1).max(4).optional().describe('Requests with questions only: one entry per answered question, each with an option_id, text, or both.') }), requests.answerRequest, { receipt: true }),
+  requestTool('hive_forward_request', 'Current queen only: forward your queued native request to the human or refresh a stale rewrite on an open forwarded request. Supply optional human-facing title and body to rewrite its main text in plain English; the original is preserved behind a disclosure. An optional recommendation is shown separately. Preserves options and answer routing to the requester. For a request with questions, rewrite each question\'s title and body with questions. Before the human has ever seen the request, thread_id or reply_to sets or corrects its public destination: only the request message moves, into a topic the human can see; queen-worker discussion keeps its visibility, the change is revision-guarded and recorded in destinationHistory. Do not create a second standard request.', ({ z, requestRevisionArgs, questionRewriteSchema }) => ({ ...requestRevisionArgs, title: z.string().min(1).max(200).optional(), body: z.string().min(1).max(20000).optional(), questions: questionRewriteSchema.optional().describe('Plain-English rewrites of individual questions by id: title, body or both. Options are kept.'), recommendation: z.string().max(4000).optional(), thread_id: z.string().max(80).optional().describe('Public topic the request belongs in. Only before first human exposure.'), reply_to: z.string().max(80).optional().describe('Public message the request answers; it joins that topic. Only before first human exposure.') }), requests.forwardRequest, { receipt: true }),
 ];
 export const handoffQueenTool = hiveTool({
   name: 'hive_handoff_queen',

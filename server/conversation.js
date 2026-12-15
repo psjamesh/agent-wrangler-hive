@@ -1496,27 +1496,7 @@ export async function cellContextConversation(rt, host, actor, { recent = 20, be
   const list = (doc.conversation[actor.cell.id] || []).filter(m => !bead_id || anchoredIds.has(m.threadId) || m.beadId === bead_id || contextOf(m)?.beadId === bead_id || m.relatedBeadIds?.includes(bead_id));
   const threadIds = new Set([...anchoredIds, ...list.map(m => m.threadId)]);
   const threads = bead_id ? Object.fromEntries(Object.entries(visibleThreads).filter(([id]) => threadIds.has(id))) : visibleThreads;
-  const shape = (m) => ({
-    message_id: m.id,
-    link: hiveLink(actor.cell.id, m.threadId, m.id),
-    from: m.scheduled ? 'schedule' : m.author === 'human' ? 'human' : m.sessionId,
-    scheduled: m.scheduled || undefined,
-    role: m.role,
-    text: m.text,
-    reaction: m.reaction || undefined,
-    attachments: m.attachments?.length ? m.attachments.map((a) => ({ ...a, file_path: `${messageDir(rt, actor.cell.id, m.id)}/${a.file}` })) : undefined,
-    bead_id: m.beadId || undefined,
-    about: contextOf(m)?.beadId || undefined,
-    reply_to: m.replyTo || undefined,
-    thread_id: m.threadId || undefined,
-    answers: m.answers?.length ? m.answers : undefined,
-    awaiting_answer: m.author === 'human' && m.response?.required ? awaitingQueen(m) : undefined,
-    withdrawn_by_human: m.author === 'human' && m.response?.withdrawn && !m.response.answers?.length ? true : undefined,
-    completion_suggestion: m.completionSuggestion || undefined,
-    settled_by_close: settledByClose(m) ? { bead_id: m.response.closed.beadId, outcome: m.response.closed.outcome } : undefined,
-    human_acknowledged: m.ack?.required ? (m.ack.state ? (m.ack.state.kind === 'read' ? 'seen' : m.ack.state.reaction || m.ack.state.kind) + (m.ack.state.emoji ? ` ${m.ack.state.emoji}` : '') : false) : undefined,
-    at: new Date(m.at).toISOString(),
-  });
+  const shape = m => contextMessage(rt, actor.cell.id, m);
   const out = {
     ...(origin ? { origin_topic: origin } : {}),
     attachments_inbox: inbox,
@@ -1530,8 +1510,9 @@ export async function cellContextConversation(rt, host, actor, { recent = 20, be
       }),
   };
   if (actor.role === 'queen') {
-    out.unacknowledged_input = list.filter((m) => m.author === 'human' && !m.acknowledgedAt).slice(-50)
-      .map((m) => ({ ...shape(m), thread_title: threadIn(threads, m.threadId)?.title, delivery: m.delivery?.state }));
+    const unacknowledged = list.filter((m) => m.author === 'human' && !m.acknowledgedAt);
+    out.unacknowledged_input = unacknowledged.slice(-50).map((m) => ({ ...shape(m), thread_title: threadIn(threads, m.threadId)?.title, delivery: m.delivery?.state }));
+    out.unacknowledged_input_total = unacknowledged.length;
     const waiting = list.filter(awaitingQueen);
     out.awaiting_response = waiting.slice(0, 50).map((m) => ({ ...shape(m), thread_title: threadIn(threads, m.threadId)?.title }));
     out.awaiting_response_total = waiting.length;
@@ -1539,6 +1520,42 @@ export async function cellContextConversation(rt, host, actor, { recent = 20, be
     out.awaiting_human_acknowledgement = list.filter(unreadForHuman).length;
   }
   return render(out, actor);
+}
+
+export function topicHistory(rt, host, actor, { thread_id, before, limit = 20 } = {}) {
+  actor = resolveCaller(rt, host, actor.sessionId, actor.cell.id);
+  const doc = audienceConversationDoc(rt.metadata.read(), actor.cell.id, actor);
+  const topic = threadIn(threadRecords(doc, actor.cell.id), thread_id);
+  if (!topic) throw new HiveError('Unknown topic in this hive.');
+  const mine = (doc.conversation[actor.cell.id] || []).filter(m => m.threadId === thread_id);
+  const end = before ? mine.findIndex(m => m.id === before) : mine.length;
+  if (end < 0) throw new HiveError('Unknown message in this topic.');
+  const start = Math.max(0, end - limit);
+  return { thread_id, title: topic.title, link: hiveLink(actor.cell.id, thread_id), messages: mine.slice(start, end).map(m => contextMessage(rt, actor.cell.id, m)), more: start > 0, ...(start > 0 ? { next_before: mine[start].id } : {}), earlier_removed: Boolean(topic.earlierRemoved) || undefined };
+}
+
+function contextMessage(rt, cellId, m) {
+  return {
+    message_id: m.id,
+    link: hiveLink(cellId, m.threadId, m.id),
+    from: m.scheduled ? 'schedule' : m.author === 'human' ? 'human' : m.sessionId,
+    scheduled: m.scheduled || undefined,
+    role: m.role,
+    text: m.text,
+    reaction: m.reaction || undefined,
+    attachments: m.attachments?.length ? m.attachments.map((a) => ({ ...a, file_path: `${messageDir(rt, cellId, m.id)}/${a.file}` })) : undefined,
+    bead_id: m.beadId || undefined,
+    about: contextOf(m)?.beadId || undefined,
+    reply_to: m.replyTo || undefined,
+    thread_id: m.threadId || undefined,
+    answers: m.answers?.length ? m.answers : undefined,
+    awaiting_answer: m.author === 'human' && m.response?.required ? awaitingQueen(m) : undefined,
+    withdrawn_by_human: m.author === 'human' && m.response?.withdrawn && !m.response.answers?.length ? true : undefined,
+    completion_suggestion: m.completionSuggestion || undefined,
+    settled_by_close: settledByClose(m) ? { bead_id: m.response.closed.beadId, outcome: m.response.closed.outcome } : undefined,
+    human_acknowledged: m.ack?.required ? (m.ack.state ? (m.ack.state.kind === 'read' ? 'seen' : m.ack.state.reaction || m.ack.state.kind) + (m.ack.state.emoji ? ` ${m.ack.state.emoji}` : '') : false) : undefined,
+    at: new Date(m.at).toISOString(),
+  };
 }
 
 export function resolveDeepLink(rt, { cellId, threadId, messageId, restore = false }) {
