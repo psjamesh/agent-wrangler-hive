@@ -63,7 +63,7 @@ New Hive links use `&hive=<hive_id>`; existing `&cell=<hive_id>` links still ope
 
 ### Settings and hive details
 
-The cog at the top right opens **Settings**. **This hive** contains editable Goal and Done when fields, queen instructions, watchdog thresholds, Codex approvals, reviewers and hive lifecycle actions. **All hives** contains worker capacity, decorative bees, the bd executable and request notifications. On the All hives map and in captured snapshots, settings open directly to **All hives**. Click a hive title to rename its Agent Wrangler task in place: Enter saves and Escape cancels. Click its queen pill for queen status and management. Snapshot and retired hives stay read-only; snapshot board briefs appear in Details.
+The cog at the top right opens **Settings**. **This hive** contains editable Description and Done when fields, queen instructions, watchdog thresholds, Codex approvals, reviewers and hive lifecycle actions. **All hives** contains worker capacity, decorative bees, the bd executable and request notifications. On the All hives map and in captured snapshots, settings open directly to **All hives**. Click a hive title to rename its Agent Wrangler task in place: Enter saves and Escape cancels. Click its queen pill for queen status and management. Snapshot and retired hives stay read-only; snapshot board briefs appear in Details.
 
 ### Codex approvals
 

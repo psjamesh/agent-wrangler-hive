@@ -50,17 +50,17 @@ export function cellGoalForm({ hive, ui, send }, cell) {
       const current = ui.form(key);
       ui.patchForm(key, { saving: true, error: '', saved: false });
       send({ type: 'hive-cell-goal', cellId: cell.id, goal: current.goal, acceptance: current.acceptance, expectedUpdatedAt: current.expectedUpdatedAt }, {
-        onReply: reply => ui.patchForm(key, { saving: false, error: reply.ok ? '' : reply.error || 'Could not save goal.', saved: Boolean(reply.ok), ...(reply.ok ? { expectedUpdatedAt: reply.updatedAt } : {}) }),
+        onReply: reply => ui.patchForm(key, { saving: false, error: reply.ok ? '' : reply.error || 'Could not save the description.', saved: Boolean(reply.ok), ...(reply.ok ? { expectedUpdatedAt: reply.updatedAt } : {}) }),
       });
     },
-  }, ...[['goal', 'Goal'], ['acceptance', 'Done when']].map(([field, label]) => h('label', { class: 'hive-field', for: `${key}:${field}` }, label,
+  }, ...[['goal', 'Description', 'What this hive is for. The queen works from this.'], ['acceptance', 'Done when']].map(([field, label, hint]) => h('label', { class: 'hive-field', for: `${key}:${field}` }, label,
     h('textarea', { id: `${key}:${field}`, rows: 4, maxlength: 20000, value: draft[field], disabled: readOnly || draft.saving,
       'data-focus-key': `${key}:${field}`, oninput: e => ui.patchForm(key, { [field]: e.target.value, saved: false }),
-    }))),
+    }), hint ? h('small', { class: 'hive-muted' }, hint) : null)),
   h('p', { class: 'hive-muted' }, 'Markdown supported. Edits are recorded as human input for the queen.'),
   draft.error ? h('p', { role: 'alert', class: 'hive-error' }, draft.error) : null,
-  draft.saved ? h('p', { role: 'status' }, 'Goal and done when saved.') : null,
-  readOnly ? null : h('button', { type: 'submit', class: 'hive-btn', disabled: draft.saving }, draft.saving ? 'Saving…' : 'Save goal and done when'));
+  draft.saved ? h('p', { role: 'status' }, 'Description and done when saved.') : null,
+  readOnly ? null : h('button', { type: 'submit', class: 'hive-btn', disabled: draft.saving }, draft.saving ? 'Saving…' : 'Save description and done when'));
 }
 
 export const BEAD_RENAME = 'beadRename';

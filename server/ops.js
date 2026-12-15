@@ -574,7 +574,7 @@ export async function reconcileOperation(rt, { opId }) {
         d.cells[op.cellId].rootBeadId = ids[0];
         d.cells[op.cellId].setup = { state: 'ready', opId };
       } else {
-        d.cells[op.cellId].setup = { state: ids.length ? 'uncertain' : 'failed', opId, error: ids.length ? `Found ${ids.length} candidate roots.` : 'The root goal was not created.' };
+        d.cells[op.cellId].setup = { state: ids.length ? 'uncertain' : 'failed', opId, error: ids.length ? `Found ${ids.length} candidate roots.` : 'The hive description was not created.' };
       }
     }
   });

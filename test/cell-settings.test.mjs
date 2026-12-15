@@ -64,7 +64,7 @@ test('goal settings submit markdown, retain failed drafts and update the saved r
   assert.match(f.draw(cellGoalForm).textContent, /Store unavailable/);
   fire(f.draw(cellGoalForm), 'submit');
   f.sent[1].options.onReply({ ok: true, updatedAt: 'v2' });
-  assert.match(f.draw(cellGoalForm).textContent, /Goal and done when saved/);
+  assert.match(f.draw(cellGoalForm).textContent, /Description and done when saved/);
   assert.equal(f.forms.get('goal:c').expectedUpdatedAt, 'v2');
 });
 
@@ -116,9 +116,9 @@ test('goal handler writes root fields as human history and records and delivers 
   const message = f.doc().conversation.cell[0];
   assert.equal(message.author, 'human');
   assert.equal(message.beadId, 'root');
-  assert.match(message.text, /edited.*Goal and Done when/);
+  assert.match(message.text, /edited.*Description and Done when/);
   assert.equal(deliveries[0].sid, 'queen');
-  assert.match(deliveries[0].body, /edited.*Goal and Done when/);
+  assert.match(deliveries[0].body, /edited.*Description and Done when/);
   assert.equal(Object.values(f.doc().operations)[0].state, 'applied');
   assert.equal(reply.updatedAt, 'v2');
 });

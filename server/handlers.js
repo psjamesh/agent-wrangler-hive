@@ -90,7 +90,7 @@ const createCell = humanHandler('hive-cell-create', async ({ msg, host, rt }) =>
   validateHandoverSource(host, queen.handoverSourceSessionId, null, true);
   const out = await ops.createCell(rt, host, { name: msg.name, goal: msg.goal, acceptance: msg.acceptance, instructions: instructionsOf(msg), position: msg.position });
   if (out.rootError) {
-    out.launchError = 'The queen was not launched because the hive goal was not created. Reconcile the goal, then launch the queen from the hive.';
+    out.launchError = 'The queen was not launched because the hive description was not created. Reconcile it, then launch the queen from the hive.';
   } else {
     try {
       out.launch = await launchQueen(rt, host, { cellId: out.cellId, ...queen, allowCrossTaskSource: true });
@@ -129,7 +129,7 @@ const adoptTask = humanHandler('hive-cell-adopt', async ({ msg, host, rt }) => {
   validateHandoverSource(host, queen.handoverSourceSessionId, msg.taskId);
   const out = await ops.adoptTask(rt, host, { taskId: str(msg.taskId, 80), goal: msg.goal, acceptance: msg.acceptance, instructions: instructionsOf(msg), rootBeadId: str(msg.rootBeadId, 80), position: msg.position });
   if (out.rootError) {
-    out.launchError = 'The queen was not set up because the hive goal was not created. Reconcile the goal, then launch the queen from the hive.';
+    out.launchError = 'The queen was not set up because the hive description was not created. Reconcile it, then launch the queen from the hive.';
   } else {
     try {
       out.launch = await launchQueen(rt, host, { cellId: out.cellId, ...queen });
