@@ -7,7 +7,7 @@ import { MetadataStore, serializeDoc } from '../server/metadata-store.js';
 
 function fixture(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hive-metadata-store-'));
-  t.after(() => { fs.chmodSync(dir, 0o700); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const timers = [];
   const file = path.join(dir, 'metadata.json');
   const open = () => new MetadataStore({
@@ -23,7 +23,13 @@ function fixture(t) {
   });
   const stat = () => { const s = fs.statSync(file); return { ino: s.ino, mtimeMs: s.mtimeMs, size: s.size }; };
   const fire = () => { for (const timer of timers.splice(0)) if (!timer.cleared) timer.fn(); };
-  return { dir, file, store, open, stat, timers, fire, disk: () => JSON.parse(fs.readFileSync(file, 'utf8')) };
+  const blockWrites = () => {
+    fs.renameSync(file, `${file}.aside`);
+    fs.mkdirSync(file);
+    fs.writeFileSync(path.join(file, 'occupied'), '');
+    return () => { fs.rmSync(file, { recursive: true }); fs.renameSync(`${file}.aside`, file); };
+  };
+  return { dir, file, store, open, stat, timers, fire, blockWrites, disk: () => JSON.parse(fs.readFileSync(file, 'utf8')) };
 }
 
 test('a mutation that changes nothing writes nothing and keeps the version', t => {
@@ -75,9 +81,10 @@ test('a failed mutation leaves memory and disk unchanged', t => {
 test('a failed write leaves memory unchanged and throws', t => {
   const f = fixture(t);
   const doc = f.store.read(), version = f.store.version;
-  fs.chmodSync(f.dir, 0o500);
+  const restore = f.blockWrites();
   assert.throws(() => f.store.mutate(d => { d.cells.c1.enabled = false; }));
-  fs.chmodSync(f.dir, 0o700);
+  assert.deepEqual(fs.readdirSync(f.dir).sort(), ['metadata.json', 'metadata.json.aside']);
+  restore();
   assert.equal(f.store.read(), doc);
   assert.equal(f.store.version, version);
   assert.equal(f.disk().cells.c1.enabled, true);
@@ -173,9 +180,9 @@ test('a failed deferred save is retried', t => {
   const logs = [];
   f.store.log = line => logs.push(line);
   f.store.mutate(d => { d.workerActivity.s1 = 9; }, { deferWriteMs: 30_000 });
-  fs.chmodSync(f.dir, 0o500);
+  const restore = f.blockWrites();
   f.fire();
-  fs.chmodSync(f.dir, 0o700);
+  restore();
   assert.match(logs.join('\n'), /could not save Hive metadata/);
   assert.equal(f.store.writePending, true);
   f.fire();

@@ -88,18 +88,20 @@ export function serializeDoc(doc) {
 function writeChunksAtomic(file, chunks) {
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  const fd = fs.openSync(tmp, 'w', 0o600);
   try {
-    for (const chunk of chunks) {
-      for (let at = 0; at < chunk.length;) at += fs.writeSync(fd, chunk, at, chunk.length - at);
+    const fd = fs.openSync(tmp, 'w', 0o600);
+    try {
+      for (const chunk of chunks) {
+        for (let at = 0; at < chunk.length;) at += fs.writeSync(fd, chunk, at, chunk.length - at);
+      }
+    } finally {
+      fs.closeSync(fd);
     }
+    fs.renameSync(tmp, file);
   } catch (err) {
-    fs.closeSync(fd);
     fs.rmSync(tmp, { force: true });
     throw err;
   }
-  fs.closeSync(fd);
-  fs.renameSync(tmp, file);
 }
 
 function draftOf(base) {
