@@ -151,6 +151,14 @@ function recordLaunchFailure(rt, launchId, error, dispatched = true) {
   });
 }
 
+function restoreRelaunch(rt, launchId, prior, error) {
+  rt.metadata.mutate((d) => {
+    const launch = d.workerLaunches[launchId];
+    if (!launch || launch.state !== 'binding') return;
+    Object.assign(launch, prior, { error: String(error.message).slice(0, 1000), refusalReason: 'hierarchy-busy', updatedAt: Date.now() });
+  });
+}
+
 export function workerBeforeDispatch({ sessionId, ext, host }) {
   if (!ext?.workerLaunchId) return false;
   const rt = host.stores.hive;
@@ -237,9 +245,10 @@ export async function workerLaunchContext({ sid, task, ext, reason, host }) {
     let target = null;
     let closedTarget = false;
     let otherHolder = null;
+    let prior = null;
+    const initial = ['dispatch', 'spawn'].includes(reason);
     try {
       if (!rt) throw new HiveError('Hive is unavailable for this worker launch.');
-      const initial = ['dispatch', 'spawn'].includes(reason);
       const restoring = reason === 'restore' && hostApiAtLeast(host, 1, 95) && rt.metadata.read().workerLaunches[launchId]?.role === 'worker';
       let actor;
       let launch;
@@ -269,6 +278,7 @@ export async function workerLaunchContext({ sid, task, ext, reason, host }) {
         launch = l;
         rt.metadata.mutate((d) => {
           const rec = d.workerLaunches[launchId];
+          prior = { state: rec.state, claimStarted: rec.claimStarted, claimApplied: rec.claimApplied };
           Object.assign(rec, { sessionId: sid, state: 'binding', claimStarted: l.role === 'worker', claimApplied: false, updatedAt: Date.now() });
           delete rec.refusalReason;
         });
@@ -333,7 +343,11 @@ export async function workerLaunchContext({ sid, task, ext, reason, host }) {
         recordLaunchFailure(rt, launchId, err, false);
         rt.changed();
       }
-      if (reserved) {
+      if (reserved && err.hierarchyBusy && !initial && !claimApplied) {
+        try { restoreRelaunch(rt, launchId, prior, err); }
+        catch (recordError) { rt.log(`hive: could not restore refused relaunch: ${recordError.message}`); }
+      }
+      else if (reserved) {
         try { recordLaunchFailure(rt, launchId, err); }
         catch (recordError) { rt.log(`hive: could not record refused relaunch: ${recordError.message}`); }
       }
@@ -345,7 +359,9 @@ export async function workerLaunchContext({ sid, task, ext, reason, host }) {
         try { await notifyClaimedElsewhereWake(rt, host, launchId, sid, target, otherHolder); }
         catch (noticeError) { rt.log(`hive: could not notify queen of refused resume: ${noticeError.message}`); }
       }
-      return { refuse: `${refusalPrefix(reason)}: ${err.message}` };
+      const detail = err.hierarchyBusy && !claimApplied ? 'Hive is still catching up with a hierarchy change; it is safe to try again in a moment.' : err.message;
+      const relaunchable = !initial && !RETIRED_LAUNCH_STATES.has(rt?.metadata.read().workerLaunches[launchId]?.state);
+      return { refuse: `${refusalPrefix(reason)}: ${detail}`, retryable: Boolean(err.hierarchyBusy) && relaunchable };
     }
   });
 }
