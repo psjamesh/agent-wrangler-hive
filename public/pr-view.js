@@ -47,7 +47,7 @@ export function pullRequestRow(ctx, bead, pr) {
     submitted.add(requestKey);
     ask.disabled = true;
     sent.textContent = 'Request submitted. Check the cell topic before repeating.';
-    const topic = (cell?.topicLinks || cell?.threads)?.find(t => t.beadId === bead.id || t.beads?.includes(bead.id));
+    const topic = cell?.threads?.find(t => t.beadId === bead.id || t.beads?.includes(bead.id));
     ctx.send({ type: 'hive-send', cellId: pr.cellId, beadId: bead.id, threadId: topic?.id,
       ...(topic ? {} : { newThread: { title: `Help with PR #${pr.number}`, beadId: bead.id } }),
       text: `Please help resolve PR #${pr.number} (${pr.url}) on “${bead.title}”. ${pr.humanAttention?.reason || 'Please check what is needed next.'}`,

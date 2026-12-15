@@ -6,6 +6,7 @@ import { projectForGraph, compactForBoard } from '../server/projection.js';
 import { configHandlers } from '../server/handlers.js';
 import { needsRows, inboxRows } from '../public/global-inbox.js';
 import { cellMetrics } from '../public/cell-metrics.js';
+import { topicPriorities, topicTitles } from '../public/conversation.js';
 import { createCellDetails, overlayDetail } from '../public/cell-detail.js';
 
 const tid = (name) => `thr_${createHash('sha1').update(name).digest('hex').slice(0, 12)}`;
@@ -14,7 +15,7 @@ const session = (id, threadId, at, extra = {}) => ({ id, threadId, author: 'sess
 function fixture() {
   const conversation = [];
   for (let t = 0; t < 30; t++) for (let i = 0; i < 4; i++) conversation.push(session(`m${t}-${i}`, tid(`topic${t}`), t * 10 + i));
-  conversation.push(session('unread1', tid('topic3'), 400, { ack: { required: true, rev: 1 } }));
+  conversation.push(session('unread1', tid('topic3'), 400, { ack: { required: true, rev: 1 }, replyTo: 'm3-0' }));
   conversation.push(session('unread2', tid('topic7'), 401, { ack: { required: true, rev: 1 } }));
   conversation.push({ id: 'ask', threadId: tid('topic9'), author: 'human', text: 'What next?', at: 402, response: { required: true } });
   conversation.push({ id: 'rmsg', threadId: tid('request'), author: 'session', sessionId: 'worker', requestId: 'r1', text: 'Decide', at: 403 });
@@ -41,24 +42,25 @@ test('the board graph keeps what the overview reads and leaves the conversation 
   const full = f.project();
   const { graph, details } = compactForBoard(full);
   const before = full.cells.live, after = graph.cells.live;
-  assert.ok(JSON.stringify(graph).length < JSON.stringify(full).length / 3);
+  assert.ok(JSON.stringify(graph).length < JSON.stringify(full).length / 2);
   assert.deepEqual(Object.keys(after.requests), ['r1']);
   assert.equal(after.requestTotal, 2);
   assert.deepEqual(after.requestMarks, { r0: { id: 'r0', cellId: 'live', threadId: tid('old-request'), messageId: 'old-rmsg', state: 'closed', answer: { author: 'human' } } });
-  assert.deepEqual(after.messages.map(m => m.id).sort(), ['ask', 'rmsg', 'unread1', 'unread2']);
-  assert.equal(after.threads.length, before.threads.length);
-  for (const t of after.threads) assert.equal(Boolean(t.slim), ![tid('topic3'), tid('topic7'), tid('topic9'), tid('request')].includes(t.id), t.id);
+  assert.deepEqual(after.messages.map(m => m.id).sort(), ['ask', 'm3-0', 'rmsg', 'unread1', 'unread2']);
+  assert.deepEqual(after.threads, before.threads);
   assert.deepEqual(after.inbox, before.inbox);
   const detail = details.get('live');
   assert.equal(detail.key, after.detailKey);
   assert.deepEqual(detail.messages, before.messages);
   assert.deepEqual(detail.requests, before.requests);
-  assert.deepEqual(detail.threads, before.threads);
+  assert.equal(detail.threads, undefined);
   const ui = uiFor();
   const ctx = h => ({ hive: h, graph: { sessions: [] }, ui });
   for (const kind of ['human', 'queen']) assert.deepEqual(inboxRows(ctx(graph), [after], kind), inboxRows(ctx(full), [before], kind), kind);
   assert.deepEqual(needsRows(ctx(graph), [after]), needsRows(ctx(full), [before]));
   assert.deepEqual(cellMetrics(ctx(graph), after), cellMetrics(ctx(full), before));
+  assert.deepEqual(topicPriorities(after, graph, ui), topicPriorities(before, full, ui));
+  assert.deepEqual(topicTitles(after, graph, ui), topicTitles(before, full, ui));
 });
 
 test('the detail key follows the conversation and nothing else', () => {
@@ -99,8 +101,8 @@ function board() {
 const compactHive = (key, extra = {}) => ({
   metaEpoch: 'e1',
   cells: {
-    live: { id: 'live', detailKey: key, messages: [{ id: 'new', threadId: 'b' }], threads: [{ id: 'b', title: 'B', lastAt: 2 }, { id: 'a', title: 'A', lastAt: 1, slim: true }], requests: { r2: { id: 'r2', state: 'open', audience: 'human' } }, ...extra },
-    other: { id: 'other', detailKey: 'x', messages: [], threads: [], requests: {} },
+    live: { id: 'live', detailKey: key, messages: [{ id: 'new', threadId: 'b' }], threads: [{ id: 'b', title: 'B', lastAt: 2 }, { id: 'a', title: 'A', lastAt: 1 }], requests: { r2: { id: 'r2', state: 'open', audience: 'human' } }, ...extra },
+    other: { id: 'other', detailKey: 'x', messages: [], requests: {} },
   },
 });
 
@@ -110,26 +112,25 @@ test('the open hive asks once for its detail and keeps the overview untouched', 
   assert.equal(b.details.apply(hive, null), hive);
   const loading = b.details.apply(hive, 'live');
   assert.equal(loading.cells.live.detailLoading, true);
-  assert.deepEqual(loading.cells.live.threads.map(t => t.id), ['b'], 'slim topics wait for the detail');
+  assert.equal(loading.cells.live.threads, hive.cells.live.threads);
   assert.equal(loading.cells.other, hive.cells.other);
   b.details.apply(hive, 'live');
   assert.equal(b.sent.length, 1);
   assert.deepEqual(b.sent[0].frame, { type: 'hive-cell-detail', cellId: 'live' });
   assert.equal(b.sent[0].opts.quiet, true);
-  b.sent[0].opts.onReply({ ok: true, cellId: 'live', key: 'k1', metaEpoch: 'e1', messages: [{ id: 'old', threadId: 'a' }, { id: 'new', threadId: 'b' }], threads: [{ id: 'b', title: 'B' }, { id: 'a', title: 'A', count: 1 }], requests: { r1: { id: 'r1', state: 'closed' }, r2: { id: 'r2', state: 'open' } }, threadsTruncated: false, threadsAfter: null });
+  b.sent[0].opts.onReply({ ok: true, cellId: 'live', key: 'k1', metaEpoch: 'e1', messages: [{ id: 'old', threadId: 'a' }, { id: 'new', threadId: 'b' }], requests: { r1: { id: 'r1', state: 'closed' }, r2: { id: 'r2', state: 'open' } } });
   assert.equal(b.changes(), 1);
   const open = b.details.apply(hive, 'live');
   assert.equal(open, b.details.apply(hive, 'live'), 'unchanged inputs keep the same object');
   assert.deepEqual(open.cells.live.messages.map(m => m.id), ['old', 'new']);
   assert.deepEqual(Object.keys(open.cells.live.requests), ['r1', 'r2']);
-  assert.equal(open.cells.live.threads.find(t => t.id === 'a').count, 1);
   assert.equal(b.sent.length, 1);
 });
 
 test('a newer graph keeps the held detail, overlaid, until the current one arrives', () => {
   const b = board();
   b.details.apply(compactHive('k1'), 'live');
-  b.sent[0].opts.onReply({ ok: true, key: 'k1', metaEpoch: 'e1', messages: [{ id: 'old', threadId: 'a', text: 'held' }], threads: [{ id: 'a', title: 'A', count: 1 }], requests: { r1: { id: 'r1', state: 'open', audience: 'human' } } });
+  b.sent[0].opts.onReply({ ok: true, key: 'k1', metaEpoch: 'e1', messages: [{ id: 'old', threadId: 'a', text: 'held' }], requests: { r1: { id: 'r1', state: 'open', audience: 'human' } } });
   const next = compactHive('k2');
   next.cells.live.messages = [{ id: 'old', threadId: 'a', text: 'edited' }, { id: 'newer', threadId: 'c' }];
   next.cells.live.threads = [{ id: 'c', title: 'C' }, { id: 'a', title: 'A' }];
@@ -153,7 +154,7 @@ test('a failed or stale reply is retried later rather than in a loop', () => {
   b.tick(5000);
   b.details.apply(hive, 'live');
   assert.equal(b.sent.length, 2);
-  b.sent[1].opts.onReply({ ok: true, key: 'k1', metaEpoch: 'e0', messages: [], threads: [], requests: {} });
+  b.sent[1].opts.onReply({ ok: true, key: 'k1', metaEpoch: 'e0', messages: [], requests: {} });
   assert.equal(b.details.apply(hive, 'live').cells.live.detailLoading, true, 'another epoch is never shown');
   b.details.apply({ ...hive, metaEpoch: 'e2' }, 'live');
   assert.equal(b.sent.length, 3, 'a new epoch asks again at once');
@@ -163,7 +164,7 @@ test('a reply the graph has not caught up with is not asked for again', () => {
   const b = board();
   const hive = compactHive('k1');
   b.details.apply(hive, 'live');
-  b.sent[0].opts.onReply({ ok: true, key: 'k2', metaEpoch: 'e1', messages: [], threads: [], requests: {} });
+  b.sent[0].opts.onReply({ ok: true, key: 'k2', metaEpoch: 'e1', messages: [], requests: {} });
   b.details.apply(hive, 'live');
   b.details.apply(hive, 'live');
   assert.equal(b.sent.length, 1);
@@ -171,16 +172,11 @@ test('a reply the graph has not caught up with is not asked for again', () => {
   assert.equal(b.sent.length, 1);
 });
 
-test('overlayDetail without a held copy hides slim topics', () => {
-  const cell = overlayDetail({ id: 'c', detailKey: 'k', messages: [], threads: [{ id: 'a', slim: true }, { id: 'b' }], requests: {} }, null);
-  assert.deepEqual(cell.threads, [{ id: 'b' }]);
-});
-
 test('returning to a hive fetches the detail dropped when another hive opened', () => {
   const b = board();
   const hive = compactHive('k1');
   b.details.apply(hive, 'live');
-  b.sent[0].opts.onReply({ ok: true, key: 'k1', metaEpoch: 'e1', messages: [{ id: 'history', threadId: 'b' }], threads: [], requests: {} });
+  b.sent[0].opts.onReply({ ok: true, key: 'k1', metaEpoch: 'e1', messages: [{ id: 'history', threadId: 'b' }], requests: {} });
   assert.equal(b.details.apply(hive, 'live').cells.live.detailLoading, undefined);
   b.details.apply(hive, 'other');
   assert.equal(b.details.apply(hive, 'live').cells.live.detailLoading, true);
@@ -190,7 +186,7 @@ test('returning to a hive fetches the detail dropped when another hive opened', 
 test('an unchanged reply for a copy no longer held asks again at once for the whole detail', () => {
   const b = board();
   b.details.apply(compactHive('k1'), 'live');
-  b.sent[0].opts.onReply({ ok: true, key: 'k1', metaEpoch: 'e1', messages: [], threads: [], requests: {} });
+  b.sent[0].opts.onReply({ ok: true, key: 'k1', metaEpoch: 'e1', messages: [], requests: {} });
   b.details.apply(compactHive('k2'), 'live');
   assert.equal(b.sent[1].frame.known, 'k1');
   b.details.apply(compactHive('k2'), 'other');
@@ -205,16 +201,11 @@ test('a held request the graph has since settled takes the graph\'s marks', asyn
   const { needsHuman } = await import('../public/requests.js');
   const r = { id: 'r', cellId: 'live', audience: 'human', state: 'open', title: 'Choose', delivery: { state: 'pending', attempts: [{ id: 'a1' }] } };
   const gone = { id: 'gone', cellId: 'live', audience: 'human', state: 'open', title: 'Hidden since' };
-  const got = { key: 'old', messages: [], threads: [], requests: { r, gone } };
-  const cell = { id: 'live', detailKey: 'new', messages: [], threads: [], requests: {}, requestMarks: { r: { id: 'r', state: 'answered', answer: { author: 'human' }, delivery: { state: 'delivered', attempts: [{ id: 'a1' }] } } } };
+  const got = { key: 'old', messages: [], requests: { r, gone } };
+  const cell = { id: 'live', detailKey: 'new', messages: [], requests: {}, requestMarks: { r: { id: 'r', state: 'answered', answer: { author: 'human' }, delivery: { state: 'delivered', attempts: [{ id: 'a1' }] } } } };
   const out = overlayDetail(cell, got);
   assert.deepEqual(Object.keys(out.requests), ['r']);
   assert.equal(out.requests.r.title, 'Choose');
   assert.equal(out.requests.r.state, 'answered');
   assert.equal(Object.values(out.requests).filter(needsHuman).length, 0);
-});
-
-test('while the detail loads, topic links still find slim topics', () => {
-  const cell = overlayDetail({ id: 'c', detailKey: 'k', messages: [], threads: [{ id: 'a', beadId: 'x', slim: true }, { id: 'b' }], requests: {} }, null);
-  assert.deepEqual(cell.topicLinks.map(t => t.id), ['a', 'b']);
 });

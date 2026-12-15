@@ -1,8 +1,8 @@
 // The board graph carries each hive in compact form (see compactCell on the
 // server). The open hive's full conversation is read with hive-cell-detail
 // and laid over its compact form. A copy older than the graph's detailKey
-// stays in use, overlaid with the graph's newer messages, requests and
-// topics, until the current copy arrives.
+// stays in use, overlaid with the graph's newer messages and requests,
+// until the current copy arrives.
 
 const RETRY_MS = 5000;
 
@@ -28,17 +28,12 @@ function currentRequests(cell, held) {
 }
 
 export function overlayDetail(cell, got) {
-  if (!got) return { ...cell, threads: (cell.threads || []).filter((t) => !t.slim), topicLinks: cell.threads || [], detailLoading: true };
-  const fields = { messages: got.messages, threads: got.threads, requests: got.requests, threadsTruncated: got.threadsTruncated, threadsAfter: got.threadsAfter };
-  if (got.key === cell.detailKey) return { ...cell, ...fields };
+  if (!got) return { ...cell, detailLoading: true };
+  if (got.key === cell.detailKey) return { ...cell, messages: got.messages, requests: got.requests };
   const fresh = byId(cell.messages || []);
   const known = new Set(got.messages.map((m) => m.id));
   const messages = [...got.messages.map((m) => fresh.get(m.id) || m), ...(cell.messages || []).filter((m) => !known.has(m.id))];
-  const full = (cell.threads || []).filter((t) => !t.slim);
-  const freshTopics = byId(full);
-  const knownTopics = new Set(got.threads.map((t) => t.id));
-  const threads = [...full.filter((t) => !knownTopics.has(t.id)), ...got.threads.map((t) => freshTopics.get(t.id) || t)];
-  return { ...cell, ...fields, messages, threads, requests: currentRequests(cell, got.requests) };
+  return { ...cell, messages, requests: currentRequests(cell, got.requests) };
 }
 
 export function createCellDetails({ send, onChange, now = () => Date.now() }) {
