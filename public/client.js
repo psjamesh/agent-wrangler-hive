@@ -15,6 +15,7 @@ import { waitingGraphKey } from './waiting-model.js';
 import { refreshWaitingMenu, disposeWaitingMenu } from './waiting-view.js';
 import { installHiveLinks, revealMessage, cancelMessageReveal, syncHiveSelection, hiveLink, openHiveLink, HIVE_VIEW } from './deep-links.js';
 import { createToaster, announceRestoreNotices } from './toasts.js';
+import { createPendingActions, TIMEOUT_TEXT } from './pending-actions.js';
 import { disposeConfirm } from './confirm-dialog.js';
 import { refreshCellPopover, disposeCellPopover } from './cell-popover.js';
 import { disposeConversation } from './conversation.js';
@@ -51,6 +52,8 @@ const state = {
   root: null,
   pending: new Map(),
   timedOut: new Map(),
+  pendingActions: null,
+  timeoutShown: false,
   placements: [],
   restoreToasted: new Set(),
   focusNext: null,
@@ -712,8 +715,14 @@ export function send(frame, { onReply, quiet = false } = {}) {
     state.timedOut.set(requestId, tracking);
     if (state.timedOut.size > 256) state.timedOut.delete(state.timedOut.keys().next().value);
     reportTiming(metadata, 'client-timeout', startedAt);
-    p.onReply?.({ op: frame.type, requestId, ok: false, error: 'No reply from the server yet. The action may still complete; check before repeating it.', timeout: true });
-    if (!p.onReply) notice('No reply from the server yet. The action may still complete; check before repeating it.');
+    const shown = pendingActions().timedOut(requestId, metadata);
+    state.timeoutShown = shown;
+    try {
+      p.onReply?.({ op: frame.type, requestId, ok: false, error: TIMEOUT_TEXT, timeout: true });
+    } finally {
+      state.timeoutShown = false;
+    }
+    if (!p.onReply && !shown) notice(TIMEOUT_TEXT);
     if (!quiet) forceRender();
   }, SEND_TIMEOUT_MS);
   state.pending.set(requestId, { type: frame.type, onReply, timer, quiet, tracking });
@@ -766,7 +775,12 @@ function busy(type) {
 
 const toast = createToaster(() => state.api);
 
-function notice(text, opts) {
+function pendingActions() {
+  return state.pendingActions ||= createPendingActions(() => state.api, { toast, getHive: () => state.graph?.hive });
+}
+
+export function notice(text, opts) {
+  if (state.timeoutShown && text === TIMEOUT_TEXT) return;
   if (!toast(text, opts)) console.warn('hive: Agent Wrangler could not show a toast:', text);
 }
 
@@ -786,6 +800,7 @@ function announceRestores(hive) {
 function onFrame(frame, tracking = null) {
   if (!frame || typeof frame !== 'object' || typeof frame.op !== 'string') return;
   const late = state.timedOut.get(frame.requestId) || (tracking?.timedOut && !tracking.done ? tracking : null);
+  let lateShown = false;
   if (late) {
     late.done = true;
     state.timedOut.delete(frame.requestId);
@@ -793,6 +808,7 @@ function onFrame(frame, tracking = null) {
       outcome: frame.ok ? 'ok' : 'error',
       ...(!frame.ok ? { error: late.redactError(frame.error) } : {}),
     });
+    lateShown = pendingActions().settled(frame.requestId, frame);
   }
   const p = frame.requestId ? state.pending.get(frame.requestId) : null;
   if (p) {
@@ -802,7 +818,7 @@ function onFrame(frame, tracking = null) {
     try { p.onReply?.(frame); } catch (err) { console.error('hive: reply handler failed', err); }
   }
   if (p?.quiet) return;
-  if (!frame.ok && frame.error && !p?.onReply) notice(frame.error, { severity: 'error' });
+  if (!frame.ok && frame.error && !p?.onReply && !lateShown) notice(frame.error, { severity: 'error' });
   else forceRender();
 }
 
@@ -1463,6 +1479,8 @@ const overview = {
 
 export default {
   register(registrar) {
+    state.pendingActions?.dispose();
+    state.pendingActions = null;
     state.api = registrar.api;
     state.watchdogNotifications?.dispose?.();
     state.watchdogNotifications = createWatchdogNotifications(state.api, { read: () => load('watchdogEpisodes', []), write: v => save('watchdogEpisodes', v) });
