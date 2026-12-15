@@ -7,13 +7,35 @@ const missed = delivery => ['failed', 'uncertain'].includes(delivery?.state);
 const excerpt = value => String(value || '').replace(/\s+/g, ' ').trim().slice(0, 160);
 const noticeKey = cell => `${cell.queenSessionId}:${cell.queenGeneration || 0}`;
 
-function queenRequest(doc, cell, request) {
+export function queenRequest(doc, cell, request) {
   const card = doc.conversation?.[cell.id]?.find(m => m.id === request.messageId && m.requestId === request.id);
   return card ? card.role === 'queen' : Boolean(request.requesterSessionId && request.requesterSessionId === request.queenSessionId)
     || (cell.queens || []).some(q => q.sessionId === request.requesterSessionId && q.from <= request.createdAt && (q.to == null || request.createdAt <= q.to));
 }
 
 const outstandingAnswer = (doc, cell, r) => r.cellId === cell.id && r.state === 'answered' && r.answer?.author === 'human' && missed(r.delivery) && queenRequest(doc, cell, r);
+
+export function queenFollowUps(doc, cellId) {
+  const latest = new Map();
+  for (const m of doc.conversation?.[cellId] || []) if (m.author === 'session' && m.role === 'queen' && !m.requestId && m.replyTo && m.at > (latest.get(m.replyTo) || 0)) latest.set(m.replyTo, m.at);
+  return latest;
+}
+
+export function answerAwaitingQueen(doc, cell, r, followUps = queenFollowUps(doc, cell.id)) {
+  return r.cellId === cell.id && r.state === 'answered' && r.answer?.author === 'human' && !r.answerSettled
+    && (followUps.get(r.messageId) || 0) <= (r.answer.at || 0) && queenRequest(doc, cell, r);
+}
+
+export function settleAnswers(doc, cell, { ids, sessionId, at }) {
+  const settled = [];
+  const followUps = queenFollowUps(doc, cell.id);
+  for (const r of Object.values(doc.requests || {})) {
+    if (!(ids.includes(r.id) || ids.includes(r.messageId)) || !answerAwaitingQueen(doc, cell, r, followUps)) continue;
+    r.answerSettled = { sessionId, at };
+    settled.push(r.id);
+  }
+  return settled;
+}
 
 export function acknowledgeRecoveredAnswers(doc, cell, { ids, threadId, sessionId, at }) {
   const acknowledged = [];

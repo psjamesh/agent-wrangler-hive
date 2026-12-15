@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
-import { buildContext, contextTool } from './helpers/tools.mjs';
+import { buildContext, contextTool, acknowledgeInputTool } from './helpers/tools.mjs';
 import { buildGraph } from '../server/bead-model.js';
 
 const queen = '11111111-1111-4111-8111-111111111111';
@@ -113,7 +113,7 @@ test('compact view never hides pending human input, watchdog items or unsettled 
   assert.equal(c.input_requests[0].body, f.doc.requests.hreq_000000000001.body);
 
   const timeless = a => ({ ...a, watchdog: a.watchdog.map(({ age_ms, ...w }) => w) });
-  const { ci_waits, ...attention } = c.attention;
+  const { ci_waits, queen_launches_to_reconcile, ...attention } = c.attention;
   assert.deepEqual(timeless(attention), timeless(all.attention));
   assert.ok(c.attention.watchdog.some(w => w.kind === 'blocked_status_migrated'));
   assert.deepEqual(c.attention.operations_to_reconcile.map(o => o.op_id), ['op']);
@@ -132,19 +132,20 @@ test('compact view never hides pending human input, watchdog items or unsettled 
   assert.equal(c.recent_input_requests[0].body, undefined);
 });
 
-test('long attention queues report exact totals in the compact view', async t => {
+test('long attention queues are never trimmed in the compact view', async t => {
   const f = fixture(t);
   for (let i = 0; i < 60; i++) f.message({ author: 'human', sessionId: null, role: undefined, text: `Question ${i}`, response: { required: true, answers: [] } });
   for (let i = 0; i < 55; i++) f.request(`hreq_${String(100 + i).padStart(12, '0')}`, {});
   for (let i = 0; i < 15; i++) f.request(`hreq_${String(200 + i).padStart(12, '0')}`, { requesterSessionId: queen, audience: 'human', state: 'answered', answer: { author: 'human', sessionId: null, text: `Answer ${i}`, at: Date.now() - i * 60000 }, delivery: { state: 'delivered', attempts: [{ id: 'a', at: 1, sessionId: queen }] } });
+  for (let i = 0; i < 55; i++) f.request(`hreq_${String(300 + i).padStart(12, '0')}`, { requesterSessionId: queen, audience: 'human' });
   const c = await compact(f);
-  assert.equal(c.my_requests.length, 15);
-  assert.ok(c.my_requests.every(r => /^Answer \d+$/.test(r.answer.text)));
+  assert.equal(c.answers_awaiting_action.length, 15);
+  assert.equal(c.my_requests.length, 55);
+  assert.equal(c.my_requests[0].id, 'hreq_000000000300');
   assert.equal(c.awaiting_response.length, 50);
   assert.equal(c.awaiting_response_total, 60);
   assert.equal(c.unacknowledged_input_total, 60);
-  assert.equal(c.input_requests.length, 50);
-  assert.equal(c.input_requests_total, 55);
+  assert.equal(c.input_requests.length, 55);
 });
 
 test('history reads one topic in bounded pages and only what the caller may see', async t => {
@@ -180,4 +181,40 @@ test('bead scope is unchanged by the compact default', async t => {
   assert.equal(viaTool.focus.evidence.length, 5);
   assert.equal(viaTool.detail, undefined);
   assert.deepEqual(Object.keys(viaTool).filter(k => k !== 'hive_id'), Object.keys(direct));
+});
+
+test('a delivered human answer to a queen request stays until the queen replies to it or settles it', async t => {
+  const f = fixture(t);
+  const answered = extra => ({ requesterSessionId: queen, audience: 'human', state: 'answered', answer: { author: 'human', sessionId: null, text: 'Proceed with the pending action', at: Date.now() - 2 * DAY, optionId: 'go' }, delivery: { state: 'delivered', attempts: [{ id: 'a', at: 1, sessionId: queen }] }, ...extra });
+  const mine = f.request('hreq_000000000099', answered());
+  const predecessor = f.request('hreq_000000000097', answered({ requesterSessionId: archived }));
+  f.doc.conversation.cell.find(m => m.id === predecessor.messageId).role = 'queen';
+  const followed = f.request('hreq_000000000096', answered());
+  const early = f.request('hreq_000000000095', answered());
+  for (let i = 0; i < 35; i++) f.message({});
+  f.message({ requestId: 'hreq_000000000094', replyTo: mine.messageId });
+  f.message({ replyTo: followed.messageId });
+  f.message({ replyTo: early.messageId, at: Date.now() - 3 * DAY });
+  let c = await compact(f);
+  assert.deepEqual(c.answers_awaiting_action.map(a => [a.request_id, a.option_id]), [[mine.id, 'go'], [predecessor.id, 'go'], [early.id, 'go']]);
+  assert.equal(c.answers_awaiting_action[0].title, `Request ${mine.id}`);
+  assert.equal(c.my_requests.length, 0);
+  const ack = (await acknowledgeInputTool.handler({ host: f.host, caller: queen }, { message_ids: [mine.id, predecessor.messageId] })).structuredContent;
+  assert.deepEqual(ack.acknowledged, [mine.id, predecessor.messageId]);
+  c = await compact(f);
+  assert.deepEqual(c.answers_awaiting_action.map(a => a.request_id), [early.id]);
+});
+
+test('unresolved queen launches and pending resolution notices stay in the compact view', async t => {
+  const f = fixture(t);
+  f.doc.launches.stuck = { id: 'stuck', cellId: 'cell', state: 'uncertain', sessionId: null, error: 'Launch outcome unknown', generation: 1 };
+  f.doc.launches.old = { id: 'old', cellId: 'cell', state: 'pending', sessionId: null, superseded: true, generation: 0 };
+  f.doc.launches.done = { id: 'done', cellId: 'cell', state: 'launched', sessionId: queen, generation: 1 };
+  const r = f.request('hreq_000000000098', { requesterSessionId: queen, audience: 'human', state: 'resolved', resolution: { reason: 'expired', by: 'hive', at: Date.now() }, resolutionDelivery: { state: 'pending', attempts: [] } });
+  for (let i = 0; i < 35; i++) f.message({});
+  const c = await compact(f);
+  assert.deepEqual(c.attention.queen_launches_to_reconcile.map(l => [l.id, l.state, l.error]), [['stuck', 'uncertain', 'Launch outcome unknown'], ['old', 'pending', undefined]]);
+  const row = c.my_requests.find(x => x.id === r.id);
+  assert.deepEqual(row.resolutionDelivery, { state: 'pending', attempts: 0 });
+  assert.equal(row.resolution.reason, 'expired');
 });

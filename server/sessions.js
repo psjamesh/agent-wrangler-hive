@@ -7,7 +7,7 @@ import { participation, notePendingParticipant } from './access.js';
 import { HiveError, recordQueen, clearQueen, text, refuseSnapshot, setQueenInstructions } from './ops.js';
 import { cleanSessionExt, launchExt } from './session-ext.js';
 
-const ACTIVE_LAUNCH = new Set(['pending', 'bound', 'uncertain']);
+export const ACTIVE_LAUNCH = new Set(['pending', 'bound', 'uncertain']);
 const launchesInFlight = new Set();
 
 // The cell's saved queen instructions: how the human wants the queen to work.

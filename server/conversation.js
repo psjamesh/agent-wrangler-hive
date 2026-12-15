@@ -1,5 +1,5 @@
 import { requestDisplay } from '../public/request-state.js';
-import { notifyMissedInput, acknowledgeRecoveredAnswers } from './missed-input.js';
+import { notifyMissedInput, acknowledgeRecoveredAnswers, settleAnswers } from './missed-input.js';
 import { sessionReference } from './session-links.js';
 import { beadReferences } from '../public/bead-references.js';
 import { hiveLink } from '../public/deep-links.js';
@@ -935,7 +935,8 @@ export function acknowledgeInput(rt, actor, { message_ids }) {
   rt.metadata.mutate((d) => {
     const list = messagesOf(d, cell.id);
     for (const mid of message_ids.slice(0, 100)) {
-      if (acknowledgeRecoveredAnswers(d, cell, { ids: [mid], sessionId: actor.sessionId, at }).length) { done.push(mid); continue; }
+      const recovered = acknowledgeRecoveredAnswers(d, cell, { ids: [mid], sessionId: actor.sessionId, at }).length;
+      if (settleAnswers(d, cell, { ids: [mid], sessionId: actor.sessionId, at }).length || recovered) { done.push(mid); continue; }
       const m = list.find((x) => x.id === mid && x.author === 'human');
       if (!m) { unknown.push(mid); continue; }
       if (!m.acknowledgedAt) {

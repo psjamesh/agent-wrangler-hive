@@ -1,4 +1,4 @@
-import { notifyMissedInput } from './missed-input.js';
+import { notifyMissedInput, answerAwaitingQueen, queenFollowUps } from './missed-input.js';
 import { needsHuman, requestSubjectText, hasRewrite } from '../public/request-state.js';
 import { requestQuestions, questionRewrites, questionAnswers, sameAnswers, answerLines, questionLines } from './request-questions.js';
 import { isCurrent, runtimeKey } from './lifetime.js';
@@ -97,7 +97,7 @@ const channel = c => ({
   state: c.state, ...(c.error ? { error: c.error } : {}), attempts: c.attempts?.length || 0,
   ...(c.attempts?.length && c.state !== 'delivered' ? { latest_attempt: c.attempts.at(-1) } : {}), ...(c.episode ? { episode: c.episode } : {}),
 });
-const seededOnly = (r, f) => r[f].state === 'pending' && !r[f].attempts?.length && !(f === 'queenNotification' && r.state === 'open' && r.audience === 'queen');
+const seededOnly = (r, f) => f === 'queenNotification' && r[f].state === 'pending' && !r[f].attempts?.length && !(r.state === 'open' && r.audience === 'queen');
 function deliveryWarnings(r) {
   return CHANNELS.filter(f => ['uncertain', 'failed'].includes(r[f]?.state)).map(f => r[f].state === 'uncertain'
     ? `${channelLabels[f]} could not be confirmed${r[f].error ? `: ${r[f].error}` : ''}. Check its receipt before retrying; never resend blindly.`
@@ -549,28 +549,31 @@ export async function retryDelivery(rt, host, args) {
 function latest(rt, id, sent) {
   return sent.pending ? structuredClone(get(rt, id)) : sent.value;
 }
-const SETTLED_RECENT_MS = 24 * 60 * 60 * 1000;
-const unsettledChannel = c => Boolean(c) && c.state !== 'delivered' && !(c.state === 'pending' && !c.attempts?.length);
+const unsettledChannel = c => Boolean(c) && c.state !== 'delivered';
 const unsettledRequest = r => r.state === 'open'
   || (r.state === 'answered' && r.delivery?.state !== 'delivered')
   || (r.state === 'resolved' && unsettledChannel(r.resolutionDelivery))
   || (r.state !== 'resolved' && unsettledChannel(r.subjectNotification));
 
-export function requestContext(rt, actor, { bead_id, compact = false, now = Date.now() } = {}) {
+export function requestContext(rt, actor, { bead_id, compact = false } = {}) {
   const all = values(rt).filter(r => r.cellId === actor.cell.id && (!bead_id || r.beadId === bead_id || rt.metadata.read().threads?.[actor.cell.id]?.[r.threadId]?.beadId === bead_id));
   const queued = actor.role === 'queen' ? all.filter(r => r.state === 'open' && (r.audience === 'queen' || needsRewrite(r))) : [];
   const changed = all.filter(r => r.state !== 'resolved' && r.subjectPin && r.subjectObservation && r.subjectObservation.revision !== r.subjectPin.revision);
   if (compact) {
+    const doc = rt.metadata.read(), followUps = queenFollowUps(doc, actor.cell.id);
+    const awaiting = all.filter(r => actor.role === 'queen' && answerAwaitingQueen(doc, actor.cell, r, followUps));
+    const row = r => requestReceipt(rt, r, actor.sessionId, { row: true });
     const mine = all.filter(r => r.requesterSessionId === actor.sessionId);
-    const keptMine = mine.filter(r => unsettledRequest(r) || (r.state === 'answered' && now - (r.answer?.at || 0) < SETTLED_RECENT_MS));
+    const keptMine = mine.filter(unsettledRequest);
     const others = all.filter(r => !queued.includes(r) && r.requesterSessionId !== actor.sessionId);
     const keptOthers = others.filter(unsettledRequest);
     return {
-      my_requests: keptMine.slice(-50).map(r => requestReceipt(rt, r, actor.sessionId, { row: true })), my_requests_total: keptMine.length, my_requests_omitted: mine.length - keptMine.length,
+      my_requests: keptMine.map(row), my_requests_omitted: mine.length - keptMine.length,
       ...(actor.role === 'queen' ? {
-        input_requests: queued.slice(0, 50).map(r => readable(rt, r)), input_requests_total: queued.length,
-        recent_input_requests: keptOthers.slice(-50).map(r => requestReceipt(rt, r, actor.sessionId, { row: true })), recent_input_requests_total: keptOthers.length, recent_input_requests_omitted: others.length - keptOthers.length,
-        approval_subject_changes: changed.slice(-50).map(r => ({ request_id: r.id, bead_id: r.beadId, subject_pin: r.answer?.subjectPin || r.subjectPin, current: r.subjectObservation, notification: r.subjectNotification && channel(r.subjectNotification), text: requestSubjectText(r), link: link(r) })),
+        input_requests: queued.map(r => readable(rt, r)), input_requests_total: queued.length,
+        recent_input_requests: keptOthers.map(row), recent_input_requests_omitted: others.length - keptOthers.length,
+        answers_awaiting_action: awaiting.map(r => ({ request_id: r.id, title: r.title, bead_id: r.beadId, thread_id: r.threadId, answered_at: r.answer.at, ...(r.answer.optionId ? { option_id: r.answer.optionId } : {}), link: link(r) })),
+        approval_subject_changes: changed.map(r => ({ request_id: r.id, bead_id: r.beadId, subject_pin: r.answer?.subjectPin || r.subjectPin, current: r.subjectObservation, notification: r.subjectNotification && channel(r.subjectNotification), text: requestSubjectText(r), link: link(r) })),
         approval_subject_changes_total: changed.length,
       } : {}),
     };
