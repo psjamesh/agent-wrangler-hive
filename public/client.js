@@ -701,12 +701,12 @@ function reportTiming(metadata, event, startedAt, extra = {}) {
   } catch { }
 }
 
-export function send(frame, { onReply, quiet = false } = {}) {
+export function send(frame, { onReply, onLateReply = null, quiet = false } = {}) {
   const requestId = `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
   const startedAt = Date.now();
   const metadata = actionMetadata(frame.type, requestId, frame);
   const redactError = errorRedactor(frame);
-  const tracking = { metadata, startedAt, redactError, timedOut: false, done: false };
+  const tracking = { metadata, startedAt, redactError, onLateReply, timedOut: false, done: false };
   const timer = setTimeout(() => {
     const p = state.pending.get(requestId);
     if (!p) return;
@@ -809,6 +809,7 @@ function onFrame(frame, tracking = null) {
       ...(!frame.ok ? { error: late.redactError(frame.error) } : {}),
     });
     lateShown = pendingActions().settled(frame.requestId, frame);
+    try { late.onLateReply?.(frame); } catch (err) { console.error('hive: late reply handler failed', err); }
   }
   const p = frame.requestId ? state.pending.get(frame.requestId) : null;
   if (p) {

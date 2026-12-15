@@ -24,24 +24,54 @@ function submitRequest(ui, r, ctx, type, extra = {}) {
   const draftRev = ui.draftRev(key);
   const files = type === 'hive-request-answer' ? imageDraft(ui, key) : null;
   if (files?.busy()) { form.pending = false; ctx.notice('Wait for the attached files to finish staging.'); return false; }
+  form.sending = { type, optionId: extra.option_id || null };
+  form.waiting = null;
+  form.error = null;
   const sentFiles = files ? files.snapshot() : [];
   const images = files ? files.frames() : [];
-  ctx.send({ type, request_id: r.id, revision: r.revision, route_revision: r.routeRevision, receipt: form.receipt ||= `req-${Date.now()}-${Math.random().toString(36).slice(2)}`, ...(images.length ? { images } : {}), ...extra }, {
-    onReply(frame) {
-      form.pending = false;
-      if (frame.ok) {
-        if (type === 'hive-request-answer') { ui.clearDraftIf(key, draftRev); files.clear(sentFiles); }
-        if (extra.answers) { form.sent = extra.answers; for (const q of r.questions || []) ui.setDraftFor(questionKey(r, q), ''); clearSteps(ui, r); }
-        ctx.notice(type === 'hive-request-dismiss' ? 'Request dismissed.' : type === 'hive-request-retry' ? 'Delivery retried.' : 'Answer saved.', { severity: 'success' });
-      } else {
-        ctx.notice(frame.error || 'Could not update request. Review its current state before retrying.', { severity: 'error' });
-        ctx.onError?.();
-      }
+  const settle = (frame, late) => {
+    form.pending = false;
+    if (frame.timeout) {
+      form.waiting = form.sending;
+      form.sending = null;
       ui.setForm(`request-update:${r.id}`, Date.now());
-    },
+      return;
+    }
+    form.sending = null;
+    form.waiting = null;
+    if (frame.ok) {
+      form.error = null;
+      if (type === 'hive-request-answer') { ui.clearDraftIf(key, draftRev); files.clear(sentFiles); }
+      if (extra.answers) { form.sent = extra.answers; for (const q of r.questions || []) ui.setDraftFor(questionKey(r, q), ''); clearSteps(ui, r); }
+      if (!late) ctx.notice(type === 'hive-request-dismiss' ? 'Request dismissed.' : type === 'hive-request-retry' ? 'Delivery retried.' : 'Answer saved.', { severity: 'success' });
+    } else {
+      form.error = frame.error || 'Could not update request. Review its current state before retrying.';
+      if (!late) ctx.notice(form.error, { severity: 'error' });
+      ctx.onError?.();
+    }
+    ui.setForm(`request-update:${r.id}`, Date.now());
+  };
+  ctx.send({ type, request_id: r.id, revision: r.revision, route_revision: r.routeRevision, receipt: form.receipt ||= `req-${Date.now()}-${Math.random().toString(36).slice(2)}`, ...(images.length ? { images } : {}), ...extra }, {
+    onReply: frame => settle(frame, false),
+    onLateReply: frame => settle(frame, true),
   });
   ui.setForm(`request-update:${r.id}`, Date.now());
   return true;
+}
+const SENDING = { 'hive-request-answer': 'Sending your answer…', 'hive-request-dismiss': 'Dismissing the request…', 'hive-request-retry': 'Sending the answer again…' };
+const WAITING = { 'hive-request-answer': 'Hive has not replied yet. Your answer may still be saved; this card updates when Hive replies.', 'hive-request-dismiss': 'Hive has not replied yet. The request may still be dismissed; this card updates when Hive replies.', 'hive-request-retry': 'Hive has not replied yet. The answer may still be sent; this card updates when Hive replies.' };
+function submitStatus(form) {
+  if (form.sending) return h('p', { class: 'hive-muted hive-request-status', role: 'status', 'aria-live': 'polite' }, SENDING[form.sending.type]);
+  if (form.waiting) return h('p', { class: 'hive-muted hive-request-status', role: 'status', 'aria-live': 'polite' }, WAITING[form.waiting.type]);
+  if (form.error) return h('p', { class: 'hive-warning hive-request-status', role: 'alert' }, `Not saved: ${form.error} You can try again.`);
+  return null;
+}
+const DELIVERY_FRESH_MS = 60000;
+function deliveryNote(r) {
+  const d = r.delivery || {};
+  if (d.state === 'failed') return h('p', { class: 'hive-warning' }, 'The answer is saved but was not delivered. Send it again, or dismiss the request.');
+  if (d.state === 'pending' && Date.now() - (d.attempts?.at(-1)?.at || 0) < DELIVERY_FRESH_MS) return h('p', { class: 'hive-muted', role: 'status' }, 'The answer is saved. Hive is delivering it to the requester.');
+  return h('p', { class: 'hive-warning' }, 'The answer is saved. Check whether the requester received it before sending again.');
 }
 const questionKey = (r, q) => `request:${r.id}:q:${q.id}`;
 const rerender = (ui, r) => ui.setForm(`request-update:${r.id}`, Date.now());
@@ -233,21 +263,27 @@ export function requestCard(r, { cell, graph, api, ui, ctx, links = null }) {
     if (changed) out.append(h('p', { role: 'status', class: 'hive-warning' }, 'This request or route changed. Review the current questions; your answers are kept where they still apply.'), h('button', { type: 'button', class: 'hive-btn', onclick: () => { form.signature = sig; form.receipt = null; delete form.sent; pruneSteps(ui, r); rerender(ui, r); } }, 'Review current request'));
   } else if (r.state === 'open' && r.audience !== 'queen') {
     const options = r.options || [];
+    const pending = formFor(ui, r).sending || formFor(ui, r).waiting;
+    const chosen = pending?.type === 'hive-request-answer' ? pending.optionId : null;
     const sendText = () => { const text = ui.draftFor(key).trim(); if (text) submit('hive-request-answer', { text }); else ctx.notice('Write an answer first.'); };
-    if (options.length) out.append(h('div', { class: 'hive-request-options', role: 'group', 'aria-label': 'Options' }, options.map((o, i) => h('button', { type: 'button', class: 'hive-request-option', disabled: busy || changed, 'data-focus-key': `request-option:${r.id}:${o.id}`, dataset: focusFallback, onclick: () => submit('hive-request-answer', { option_id: o.id, text: ui.draftFor(key).trim() }) }, h('span', { class: 'hive-request-option-num', 'aria-hidden': 'true' }, i + 1), h('span', { class: 'hive-request-option-text' }, inert(h('span', { class: 'hive-request-option-label' }, o.label)), o.description ? inert(h('span', { class: 'hive-request-option-description' }, o.description)) : null)))));
+    if (options.length) out.append(h('div', { class: 'hive-request-options', role: 'group', 'aria-label': 'Options' }, options.map((o, i) => h('button', { type: 'button', class: `hive-request-option${chosen === o.id ? ' is-selected' : ''}`, 'aria-pressed': chosen === o.id ? 'true' : 'false', disabled: busy || changed, 'data-focus-key': `request-option:${r.id}:${o.id}`, dataset: focusFallback, onclick: () => submit('hive-request-answer', { option_id: o.id, text: ui.draftFor(key).trim() }) }, h('span', { class: 'hive-request-option-num', 'aria-hidden': 'true' }, i + 1), h('span', { class: 'hive-request-option-text' }, inert(h('span', { class: 'hive-request-option-label' }, o.label)), o.description ? inert(h('span', { class: 'hive-request-option-description' }, o.description)) : null)))));
     const textarea = h('textarea', { rows: 3, maxlength: options.length ? 4000 : 20000, disabled: busy, onkeydown: e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); e.stopPropagation(); if (!busy && !changed) sendText(); } }, 'aria-label': `Answer request ${display.title}`, 'data-focus-key': `request-answer:${r.id}`, dataset: focusFallback, value: ui.draftFor(key), oninput: e => ui.setDraftFor(key, e.target.value) });
     out.append(h('label', {}, options.length ? 'Your answer, or a note with your choice' : 'Your answer', textarea));
     out.append(imageComposer({ ui, key, textarea, root: out, onChange() {}, disabled: busy }));
     if (changed) out.append(h('p', { role: 'status', class: 'hive-warning' }, 'This request or route changed. Review the current question; your draft is kept.'), h('button', { type: 'button', class: 'hive-btn', onclick: () => { form.signature = sig; form.receipt = null; ui.setForm(`request-update:${r.id}`, Date.now()); } }, 'Review current request'));
     out.append(h('div', { class: 'hive-request-actions' },
-      h('button', { type: 'button', class: 'hive-btn hive-btn-primary', disabled: busy || changed, 'data-focus-key': `request-submit:${r.id}`, dataset: focusFallback, onclick: sendText }, options.length ? 'Send' : 'Answer request'),
+      h('button', { type: 'button', class: 'hive-btn hive-btn-primary', disabled: busy || changed, 'data-focus-key': `request-submit:${r.id}`, dataset: focusFallback, onclick: sendText }, formFor(ui, r).sending?.type === 'hive-request-answer' && !chosen ? 'Sending…' : options.length ? 'Send' : 'Answer request'),
       h('button', { type: 'button', class: 'hive-quiet-btn', disabled: busy || changed, 'data-focus-key': `request-dismiss:${r.id}`, dataset: focusFallback, onclick: () => submit('hive-request-dismiss') }, 'Dismiss request')));
   }
+  const openStatus = r.state === 'open' && r.audience !== 'queen' ? submitStatus(formFor(ui, r)) : null;
+  if (openStatus) out.append(openStatus);
   if (r.state === 'answered' && r.delivery?.state !== 'delivered') {
-    out.append(h('p', { class: 'hive-warning' }, 'The answer is saved. Check whether the requester received it before sending again.'),
+    out.append(deliveryNote(r),
       h('div', { class: 'hive-request-actions' },
         h('button', { type: 'button', class: 'hive-btn', disabled: busy, 'data-focus-key': `request-retry:${r.id}`, dataset: focusFallback, onclick: () => submit('hive-request-retry', { confirm_uncertain: true }) }, 'Send answer again'),
         h('button', { type: 'button', class: 'hive-quiet-btn', disabled: busy, 'data-focus-key': `request-dismiss:${r.id}`, dataset: focusFallback, onclick: () => submit('hive-request-dismiss') }, 'Dismiss')));
+    const status = submitStatus(formFor(ui, r));
+    if (status) out.append(status);
   }
   return out;
 }

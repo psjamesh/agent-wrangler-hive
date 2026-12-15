@@ -257,7 +257,7 @@ function inlineReply({ cell, t, key, target, ui, ctx, warning }) {
   li.dataset.replyTo = target.id;
   li.onkeydown = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation?.(); close(); } };
   li.onclick = e => e.stopPropagation?.();
-  return syncChildren(li, [textarea, warning ? hint : null, guard.note, row]);
+  return syncChildren(li, [textarea, warning ? hint : null, sendStatus(ui, draftKey), guard.note, row]);
 }
 
 // The topic's one way of sending: the message composer and an inline reply
@@ -267,18 +267,18 @@ function sendTopicMessage({ cell, t, ui, ctx, draftKey, raw, target, images = nu
   const rev = ui.draftRev(draftKey);
   const sentImages = images ? images.snapshot() : [];
   const ackRev = target ? ui.ackOf(cell.id, target)?.rev ?? null : null;
-  ctx.send({ type: 'hive-send', ...(images ? { images: images.frames() } : {}), cellId: cell.id, threadId: t.id, text: raw.trim(), replyTo: target ? target.id : null, ackRev, readThrough: readThrough?.id || null }, {
-    onReply: (frame) => {
-      if (!frame.ok) { ctx.notice(frame.error || 'Could not send.', { severity: 'error' }); return; }
+  ctx.send({ type: 'hive-send', ...(images ? { images: images.frames() } : {}), cellId: cell.id, threadId: t.id, text: raw.trim(), replyTo: target ? target.id : null, ackRev, readThrough: readThrough?.id || null },
+    trackSend(ui, draftKey, (frame, late) => {
+      if (!frame.ok) { if (!late) ctx.notice(frame.error || 'Could not send.', { severity: 'error' }); return; }
       onSent(frame);
       ui.clearDraftIf(draftKey, rev);
       images?.clear(sentImages);
+      if (late) return;
       const done = sentNotice?.(frame);
       if (frame.delivery?.state === 'failed') ctx.notice(`Saved, but not delivered: ${frame.delivery.error || 'delivery failed'}.`, { severity: 'error', ...(done?.opts?.actions ? { actions: done.opts.actions } : {}) });
       else if (frame.ackSettled === false) ctx.notice('Sent. The message you replied to changed since you saw it, so it was not marked answered.', done?.opts?.actions ? { actions: done.opts.actions } : undefined);
       else if (done) ctx.notice(done.text, done.opts);
-    },
-  });
+    }));
 }
 
 // The beads a selection covers: none means the whole hive; an item covers
@@ -439,6 +439,29 @@ function composerRow({ ctx, onSubmit, label }) {
     h('span'),
     h('div', { class: 'hive-composer-send' },
       h('button', { type: 'button', class: 'hive-btn hive-btn-primary', disabled: ctx.busy('hive-send'), onclick: onSubmit }, ctx.busy('hive-send') ? 'Sending…' : label)));
+}
+
+const SEND_WAITING = 'Hive has not replied yet. Your message may still be sent; this updates when Hive replies.';
+const sendStatusKey = key => `send-status:${key}`;
+
+// A send reports in its composer: Sending… on the button while it runs, a
+// note while a reply is late, and the error with the draft kept if it fails.
+// A late reply settles the send like an on-time one, without repeating toasts.
+export function trackSend(ui, key, handle) {
+  const statusKey = sendStatusKey(key);
+  ui.dropForm(statusKey);
+  const settle = (frame, late) => {
+    if (frame.timeout) { ui.setForm(statusKey, { text: SEND_WAITING }); return; }
+    if (frame.ok) ui.setForm(statusKey, null);
+    else ui.setForm(statusKey, { error: true, text: `Not sent: ${frame.error || 'Could not send.'} Your draft is kept; send it again to retry.` });
+    handle(frame, late);
+  };
+  return { onReply: frame => settle(frame, false), onLateReply: frame => settle(frame, true) };
+}
+
+function sendStatus(ui, key) {
+  const s = ui.form(sendStatusKey(key));
+  return s ? h('p', { class: `hive-composer-status ${s.error ? 'hive-warning' : 'hive-muted'}`, role: s.error ? 'alert' : 'status', 'aria-live': 'polite' }, s.text) : null;
 }
 
 function attachImages(composer, row, panel) {
@@ -890,17 +913,15 @@ function newTopicComposer({ cell, beads, ui, ctx }) {
     const rev = ui.draftRev(key);
     const sentImages = images.snapshot();
     const about = currentAnchor();
-    ctx.send({ type: 'hive-send', images: images.frames(), cellId: cell.id, text: value, beadId: about, newThread: { beadId: about } }, {
-      onReply: (frame) => {
-        if (frame.ok) {
-          ui.clearDraftIf(key, rev);
-          images.clear(sentImages);
-          if (frame.delivery?.state === 'failed') ctx.notice(`Saved, but not delivered: ${frame.delivery.error || 'delivery failed'}.`, { severity: 'error' });
-        } else {
-          ctx.notice(frame.error || 'Could not send.', { severity: 'error' });
-        }
-      },
-    });
+    ctx.send({ type: 'hive-send', images: images.frames(), cellId: cell.id, text: value, beadId: about, newThread: { beadId: about } }, trackSend(ui, key, (frame, late) => {
+      if (frame.ok) {
+        ui.clearDraftIf(key, rev);
+        images.clear(sentImages);
+        if (!late && frame.delivery?.state === 'failed') ctx.notice(`Saved, but not delivered: ${frame.delivery.error || 'delivery failed'}.`, { severity: 'error' });
+      } else if (!late) {
+        ctx.notice(frame.error || 'Could not send.', { severity: 'error' });
+      }
+    }));
   };
   sendOnCtrlEnter(textarea, submit);
   const aboutEl = h('span', { class: 'hive-muted hive-topic-about' },
@@ -912,6 +933,7 @@ function newTopicComposer({ cell, beads, ui, ctx }) {
   const composer = composerShell(ui, key, { class: 'hive-composer hive-new-topic' },
     h('div', { class: 'hive-composer-head' }, aboutEl),
     textarea,
+    sendStatus(ui, key),
     guard.note,
     row);
   attachImages(composer, row, imageComposer({ ui, key, textarea, root: composer, onChange: guard.update, disabled: ctx.busy('hive-send') }));
@@ -1182,6 +1204,7 @@ function threadView({ cell, hive, beads, graph, api, ui, ctx, t, window, epoch }
     textarea,
     status,
     hint,
+    sendStatus(ui, key),
     guard.note,
     row);
   attachImages(composer, row, imageComposer({ ui, key, textarea, root: composer, onChange: guard.update, disabled: ctx.busy('hive-send') }));
@@ -1219,19 +1242,18 @@ function renderStream({ cell, hive, graph, api, ui, ctx }) {
     const target = replyTo ? byId.get(replyTo) : null;
     const ackRev = target ? ui.ackOf(cellId, target)?.rev ?? null : null;
     const shown = target ? cell.messages.filter((m) => m.threadId === target.threadId).at(-1) : null;
-    ctx.send({ type: 'hive-send', cellId, text: value, replyTo, ackRev, readThrough: shown?.id || null }, {
-      onReply: (frame) => {
-        if (frame.ok) {
-          if (shown) ui.markRead(cellId, shown.threadId, shown.at);
-          ui.followMessages(cellId);
-          ui.clearDraftIf(cellId, rev);
-          if (frame.delivery?.state === 'failed') ctx.notice(`Saved, but not delivered: ${frame.delivery.error || 'delivery failed'}.`, { severity: 'error' });
-          else if (frame.ackSettled === false) ctx.notice('Sent. The message you replied to changed since you saw it, so it was not marked answered.');
-        } else {
-          ctx.notice(frame.error || 'Could not send.', { severity: 'error' });
-        }
-      },
-    });
+    ctx.send({ type: 'hive-send', cellId, text: value, replyTo, ackRev, readThrough: shown?.id || null }, trackSend(ui, cellId, (frame, late) => {
+      if (frame.ok) {
+        if (shown) ui.markRead(cellId, shown.threadId, shown.at);
+        ui.followMessages(cellId);
+        ui.clearDraftIf(cellId, rev);
+        if (late) return;
+        if (frame.delivery?.state === 'failed') ctx.notice(`Saved, but not delivered: ${frame.delivery.error || 'delivery failed'}.`, { severity: 'error' });
+        else if (frame.ackSettled === false) ctx.notice('Sent. The message you replied to changed since you saw it, so it was not marked answered.');
+      } else if (!late) {
+        ctx.notice(frame.error || 'Could not send.', { severity: 'error' });
+      }
+    }));
   };
   textarea.onkeydown = (e) => {
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
@@ -1244,6 +1266,7 @@ function renderStream({ cell, hive, graph, api, ui, ctx }) {
     replyTarget ? h('div', { class: 'hive-quote' }, `Replying to: ${replyTarget.text.slice(0, 120)} `,
       h('button', { type: 'button', class: 'hive-link-btn', onclick: () => ui.setReplyFor(cell.id, null) }, 'Cancel')) : null,
     textarea,
+    sendStatus(ui, key),
     h('div', { class: 'hive-composer-row' },
       h('span'),
       h('button', { type: 'button', class: 'hive-btn hive-btn-primary', disabled: ctx.busy('hive-send'), onclick: submit }, ctx.busy('hive-send') ? 'Sending…' : 'Send')));
