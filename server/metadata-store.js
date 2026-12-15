@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { hivePaths } from './data-dir.js';
 import { RuntimeLifetime } from './lifetime.js';
 
@@ -57,11 +58,78 @@ function emptyDoc() {
   };
 }
 
-function writeJsonAtomic(file, value) {
+const sectionBytes = new WeakMap();
+
+function sectionChunk(value) {
+  const cacheable = value && typeof value === 'object';
+  let bytes = cacheable ? sectionBytes.get(value) : undefined;
+  if (bytes === undefined) {
+    const text = JSON.stringify(value, null, 2);
+    bytes = text === undefined ? null : Buffer.from(text.replace(/\n/g, '\n  '));
+    if (cacheable) sectionBytes.set(value, bytes);
+  }
+  return bytes;
+}
+
+function docChunks(doc) {
+  const chunks = [];
+  for (const [key, value] of Object.entries(doc)) {
+    const bytes = sectionChunk(value);
+    if (bytes) chunks.push(Buffer.from(`${chunks.length ? ',\n' : '{\n'}  ${JSON.stringify(key)}: `), bytes);
+  }
+  chunks.push(Buffer.from(chunks.length ? '\n}\n' : '{}\n'));
+  return chunks;
+}
+
+export function serializeDoc(doc) {
+  return Buffer.concat(docChunks(doc)).toString('utf8');
+}
+
+function writeChunksAtomic(file, chunks) {
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
+  const fd = fs.openSync(tmp, 'w', 0o600);
+  try {
+    for (const chunk of chunks) {
+      for (let at = 0; at < chunk.length;) at += fs.writeSync(fd, chunk, at, chunk.length - at);
+    }
+  } catch (err) {
+    fs.closeSync(fd);
+    fs.rmSync(tmp, { force: true });
+    throw err;
+  }
+  fs.closeSync(fd);
   fs.renameSync(tmp, file);
+}
+
+function draftOf(base) {
+  const draft = {};
+  const own = (key, value) => Object.defineProperty(draft, key, { value, writable: true, enumerable: true, configurable: true });
+  for (const key of Object.keys(base)) {
+    Object.defineProperty(draft, key, {
+      enumerable: true,
+      configurable: true,
+      get() { const value = structuredClone(base[key]); own(key, value); return value; },
+      set(value) { own(key, value); },
+    });
+  }
+  return draft;
+}
+
+function untouched(draft, key) {
+  return typeof Object.getOwnPropertyDescriptor(draft, key)?.get === 'function';
+}
+
+function commitDraft(base, draft) {
+  const next = {};
+  let changed = Object.keys(base).some(key => !Object.hasOwn(draft, key));
+  for (const key of Object.keys(draft)) {
+    if (untouched(draft, key)) { next[key] = base[key]; continue; }
+    const value = draft[key];
+    if (Object.hasOwn(base, key) && isDeepStrictEqual(value, base[key])) next[key] = base[key];
+    else { next[key] = value; changed = true; }
+  }
+  return changed ? next : base;
 }
 
 function readDoc(file) {
@@ -103,11 +171,16 @@ function pruneOperations(doc) {
 }
 
 export class MetadataStore {
-  constructor({ file = hivePaths().metadataFile, log = () => {} } = {}) {
+  #pending = null;
+
+  constructor({ file = hivePaths().metadataFile, log = () => {}, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
     this.file = file;
     this.log = log;
+    this.setTimer = setTimer;
+    this.clearTimer = clearTimer;
     this.lifetime = new RuntimeLifetime();
     this.version = 0;
+    this.writes = 0;
     this.epoch = crypto.randomUUID();
     const { doc, error } = readDoc(file);
     this.doc = doc;
@@ -119,21 +192,70 @@ export class MetadataStore {
     return !this.error;
   }
 
+  get writePending() {
+    return !!this.#pending;
+  }
+
   read() {
     return this.doc;
   }
 
-  mutate(fn) {
+  mutate(fn, { deferWriteMs = 0 } = {}) {
     this.lifetime.assertCurrent();
     if (this.error) throw new MetadataUnavailableError(this.error);
-    const next = structuredClone(this.doc);
-    const result = fn(next);
-    pruneOperations(next);
+    const draft = draftOf(this.doc);
+    const result = fn(draft);
+    if (!untouched(draft, 'operations') && draft.operations) pruneOperations(draft);
+    const next = commitDraft(this.doc, draft);
     this.lifetime.assertCurrent();
-    writeJsonAtomic(this.file, next);
+    if (next === this.doc) {
+      if (!deferWriteMs && this.#pending) this.flush();
+      return result;
+    }
+    if (deferWriteMs > 0) {
+      this.doc = next;
+      this.version += 1;
+      this.#schedule(deferWriteMs);
+      return result;
+    }
+    this.#write(next);
     this.doc = next;
     this.version += 1;
     return result;
+  }
+
+  flush() {
+    if (!this.#pending || !this.lifetime.isCurrent()) return false;
+    this.#write(this.doc);
+    return true;
+  }
+
+  #write(doc) {
+    writeChunksAtomic(this.file, docChunks(doc));
+    this.writes += 1;
+    if (this.#pending) {
+      this.clearTimer(this.#pending.timer);
+      this.#pending = null;
+    }
+  }
+
+  #schedule(ms) {
+    const due = Date.now() + ms;
+    if (this.#pending && this.#pending.due <= due) return;
+    if (this.#pending) this.clearTimer(this.#pending.timer);
+    const timer = this.setTimer(() => {
+      if (this.#pending?.timer !== timer) return;
+      this.#pending = null;
+      if (!this.lifetime.isCurrent()) return;
+      try {
+        this.#write(this.doc);
+      } catch (err) {
+        this.log(`hive: could not save Hive metadata: ${err.message}`);
+        this.#schedule(ms);
+      }
+    }, ms);
+    timer?.unref?.();
+    this.#pending = { due, timer };
   }
 
   cell(cellId) {

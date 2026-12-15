@@ -489,6 +489,7 @@ test('mail activity survives metadata reload and covers recipients outside the h
   f.host.mail = { list: id => id === 'outside' ? [{ from: 'worker', at: f.now() }] : [] };
   await f.watchdog.run();
   assert.deepEqual(f.flags(), []);
+  f.rt.metadata.flush();
   f.rt.metadata = new MetadataStore({ file: f.rt.metadata.file });
   f.rt.metadata.lifetime.attach(f.rt, f.host);
   f.host.mail.list = () => [];
