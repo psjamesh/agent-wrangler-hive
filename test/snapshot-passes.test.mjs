@@ -191,3 +191,24 @@ test('a refresh shared with a caller that has no signal keeps running when one w
   await kept;
   assert.equal(gates.length, 2);
 });
+
+test('ensureFresh passes its signal to the refresh it starts', async () => {
+  const signals = [];
+  const beads = {
+    status: { state: 'ready' },
+    hierarchy: { generation: 0, writing: false },
+    writeJobs: 0,
+    probe: async () => beads.status,
+    loadSnapshot: (opts) => new Promise((resolve, reject) => {
+      signals.push(opts?.signal);
+      opts?.signal?.addEventListener('abort', () => reject(Object.assign(new Error('cancelled'), { cancelled: true })));
+    }),
+  };
+  const cache = createSnapshotCache({ beads });
+  const controller = new AbortController();
+  const waiting = cache.ensureFresh({ signal: controller.signal }).catch((err) => err);
+  await flush();
+  controller.abort();
+  assert.ok((await waiting) instanceof Error);
+  assert.equal(signals[0].aborted, true);
+});

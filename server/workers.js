@@ -235,7 +235,7 @@ async function notifyClaimedElsewhereWake(rt, host, launchId, sid, beadId, holde
 async function admittedScope(rt, admitted) {
   const h = rt.beads.hierarchy;
   if (admitted.generation === h?.generation && !h?.writing && admitted.writes === rt.beads.writeJobs) return admitted.graph;
-  await waitForHierarchy(rt, { read: () => rt.snapshots.ensureFresh() });
+  await waitForHierarchy(rt, { read: (signal) => rt.snapshots.ensureFresh({ signal }) });
   return rt.snapshots.graph;
 }
 

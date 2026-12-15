@@ -124,12 +124,12 @@ export function createSnapshotCache({ beads, onChange = () => {}, log = () => {}
     // Reuses the snapshot when no Hive write job has started since its read
     // was queued; otherwise waits for a refresh. Changes made outside Hive
     // reach it through refresh(), invalidate() or the periodic sweep.
-    async ensureFresh() {
+    async ensureFresh({ signal = null } = {}) {
       if (running) await running.catch(() => {});
       if (!isCurrent()) return current;
       const writes = beads.writeJobs;
       if (typeof writes === 'number' && loadedWrites === writes && !current.error && api.hierarchyCurrent) return current;
-      return refresh();
+      return refresh({ signal });
     },
     invalidate,
     maybeRefresh() {
