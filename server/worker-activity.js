@@ -1,3 +1,4 @@
+export const WORKER_ACTIVITY_SAVE_MS = 30_000;
 const stamp = value => typeof value === 'number' && Number.isFinite(value) ? value : typeof value === 'string' ? Date.parse(value) || 0 : 0;
 
 export function observedWorkerActivityIndex(rt, host) {
@@ -42,6 +43,6 @@ export function saveWorkerActivity(rt, host, activity) {
     next[sid] = Math.max(next[sid] || 0, workerLastActivity(host?.sessions?.get?.(sid), bead, activity));
   }
   if (JSON.stringify(next) !== JSON.stringify(rt.metadata.read().workerActivity || {})) {
-    rt.metadata.mutate(d => { d.workerActivity = next; });
+    rt.metadata.mutate(d => { d.workerActivity = next; }, { deferWriteMs: WORKER_ACTIVITY_SAVE_MS });
   }
 }
