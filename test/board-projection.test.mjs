@@ -21,7 +21,7 @@ function fixture() {
   conversation.push({ id: 'old-rmsg', threadId: tid('old-request'), author: 'session', sessionId: 'worker', requestId: 'r0', text: 'Old decision', at: 5 });
   const requests = {
     r1: { id: 'r1', cellId: 'live', audience: 'human', state: 'open', createdAt: 403, title: 'Decide', body: 'Choose', threadId: tid('request'), messageId: 'rmsg', requesterSessionId: 'worker' },
-    r0: { id: 'r0', cellId: 'live', audience: 'human', state: 'closed', createdAt: 5, title: 'Old decision', body: 'Old', threadId: tid('old-request'), messageId: 'old-rmsg', requesterSessionId: 'worker', answer: { text: 'Done' } },
+    r0: { id: 'r0', cellId: 'live', audience: 'human', state: 'closed', createdAt: 5, title: 'Old decision', body: 'Old', threadId: tid('old-request'), messageId: 'old-rmsg', requesterSessionId: 'worker', answer: { author: 'human', text: 'Done' } },
   };
   const threads = Object.fromEntries([...new Set(conversation.map(m => m.threadId))].map((id, i) => [id, { id, title: `Topic ${i}`, createdAt: i }]));
   const doc = { cells: { live: { id: 'live', taskId: 't1', enabled: true, rootBeadId: 'r', queenSessionId: 'q', position: { q: 0, r: 0 } } }, conversation: { live: conversation }, threads: { live: threads }, inbox: {}, bindings: {}, beadLayout: {}, arrangeAspect: {}, restoreNotices: {}, operations: {}, launches: {}, requests, archived: {} };
@@ -44,6 +44,7 @@ test('the board graph keeps what the overview reads and leaves the conversation 
   assert.ok(JSON.stringify(graph).length < JSON.stringify(full).length / 3);
   assert.deepEqual(Object.keys(after.requests), ['r1']);
   assert.equal(after.requestTotal, 2);
+  assert.deepEqual(after.requestMarks, { r0: { id: 'r0', cellId: 'live', threadId: tid('old-request'), messageId: 'old-rmsg', state: 'closed', answer: { author: 'human' } } });
   assert.deepEqual(after.messages.map(m => m.id).sort(), ['ask', 'rmsg', 'unread1', 'unread2']);
   assert.equal(after.threads.length, before.threads.length);
   for (const t of after.threads) assert.equal(Boolean(t.slim), ![tid('topic3'), tid('topic7'), tid('topic9'), tid('request')].includes(t.id), t.id);

@@ -39,8 +39,10 @@ export function pendingLabel(action) {
   return words ? { doing: words[0], done: words[1] } : null;
 }
 
+// The board graph keeps requests that need the human in full and every
+// other request as its marks.
 function findRequest(hive, id) {
-  for (const cell of Object.values(hive?.cells || {})) if (cell.requests?.[id]) return cell.requests[id];
+  for (const cell of Object.values(hive?.cells || {})) if (cell.requests?.[id] || cell.requestMarks?.[id]) return cell.requests?.[id] || cell.requestMarks[id];
   return null;
 }
 

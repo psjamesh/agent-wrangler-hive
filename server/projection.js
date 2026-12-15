@@ -216,25 +216,34 @@ export function projectForGraph({ runtime, snapshot }) {
 }
 
 const DETAIL_FIELDS = ['messages', 'threads', 'requests', 'threadsTruncated', 'threadsAfter'];
+const requestMark = (r) => ({
+  id: r.id, cellId: r.cellId, threadId: r.threadId, messageId: r.messageId, state: r.state,
+  ...(r.answer ? { answer: { author: r.answer.author } } : {}),
+  ...(r.resolution ? { resolution: { reason: r.resolution.reason } } : {}),
+  ...(r.delivery ? { delivery: { state: r.delivery.state, attempts: r.delivery.attempts?.length ? [{ id: r.delivery.attempts.at(-1).id }] : [] } } : {}),
+});
 const slimThread = (t) => ({ id: t.id, title: t.title, ...(t.beadId ? { beadId: t.beadId } : {}), ...(t.beads?.length ? { beads: t.beads } : {}), lastAt: t.lastAt, slim: true });
 
 // The overview's form of one hive: what the map, badges, notifications and
 // global inbox read, without the conversation history. Messages on the first
 // page of either inbox and requests that need the human stay, with their
-// topics; every other topic is reduced to its title and links. detailKey
+// topics; every other topic is reduced to its title and links, and every
+// other request to the state a pending action card settles on. detailKey
 // names the full conversation, which the open hive reads through
 // hive-cell-detail.
 export function compactCell(cell) {
   if (!Array.isArray(cell.messages)) return { cell, detail: null };
   const detail = Object.fromEntries(DETAIL_FIELDS.map((k) => [k, cell[k]]));
   const key = createHash('sha256').update(JSON.stringify(detail)).digest('hex').slice(0, 24);
-  const requests = Object.fromEntries(Object.entries(cell.requests || {}).filter(([, r]) => needsHuman(r)));
+  const all = Object.entries(cell.requests || {});
+  const requests = Object.fromEntries(all.filter(([, r]) => needsHuman(r)));
+  const requestMarks = Object.fromEntries(all.filter(([, r]) => !needsHuman(r)).map(([id, r]) => [id, requestMark(r)]));
   const ids = new Set([...(cell.inbox?.human?.ids || []), ...(cell.inbox?.queen?.ids || []), ...Object.values(requests).map((r) => r.messageId)]);
   const messages = cell.messages.filter((m) => ids.has(m.id));
   const full = new Set([...messages.map((m) => m.threadId), ...Object.values(requests).map((r) => r.threadId)]);
   const threads = (cell.threads || []).map((t) => (full.has(t.id) ? t : slimThread(t)));
   return {
-    cell: { ...cell, messages, threads, requests, requestTotal: Object.keys(cell.requests || {}).length, detailKey: key },
+    cell: { ...cell, messages, threads, requests, requestMarks, requestTotal: all.length, detailKey: key },
     detail: { key, ...detail },
   };
 }

@@ -104,3 +104,13 @@ test('a late reply keeps the warning when the replied-to message changed', () =>
   assert.deepEqual(toasts.map(n => n.severity), ['warning']);
   assert.match(toasts[0].text, /not marked answered/);
 });
+
+test('a request the board graph keeps only as marks still settles its pending card', () => {
+  const open = { id: 'hreq_000000000009', cellId: 'c1', threadId: 't', messageId: 'm', state: 'open' };
+  const f = requestFixture(open);
+  f.pending.timedOut('r1', { action: 'hive-request-answer', ids: { request_id: open.id } });
+  const hive = { cells: { c1: { requests: {}, requestMarks: { [open.id]: { ...open, state: 'answered', answer: { author: 'human' } } } } } };
+  assert.deepEqual(pendingLink({ request_id: open.id }, hive), { href: '#view=ext:hive:overview&hive=c1&topic=t&message=m', label: 'Open request' });
+  f.pending.observe(hive);
+  assert.deepEqual(f.withdrawn, ['pending:r1']);
+});
