@@ -599,7 +599,8 @@ test('an open hive on the compact board graph loads and shows its full conversat
   f.doc.conversation[f.cell.id] = Array.from({ length: 6 }, (_, i) => ({ id: `m${i}`, threadId: tid(i), author: 'session', sessionId: 'worker', text: `Reply ${i}`, at: i + 1, ack: { required: true, rev: 1, state: { kind: 'read' } } }));
   f.doc.conversation[f.cell.id].push({ id: 'new', threadId: tid(5), author: 'session', sessionId: 'worker', text: 'Unread', at: 10, ack: { required: true, rev: 1 } });
   f.draw();
-  const { graph, details } = compactForBoard(f.hive);
+  const { graph } = compactForBoard(f.hive);
+  const details = new Map(compactForBoard(f.hive).details);
   assert.equal(graph.cells.cell_test.threads.filter(t => !t.slim).length, 1);
   f.graph.hive = { ...graph, backend: { ...graph.backend, state: 'ready' } };
   const acts = [], stored = new Map();
@@ -622,5 +623,18 @@ test('an open hive on the compact board graph loads and shows its full conversat
     assert.match(root.textContent, /Old topic 0/);
     view.update(root, null, f.graph);
     assert.equal(acts.length, 1);
+    f.doc.conversation[f.cell.id].push({ id: 'later', threadId: tid(0), author: 'session', sessionId: 'worker', text: 'A later reply', at: 20, ack: { required: true, rev: 1, state: { kind: 'read' } } });
+    f.draw();
+    const next = compactForBoard(f.hive);
+    details.clear();
+    for (const [id, d] of next.details) details.set(id, d);
+    f.graph.hive = { ...next.graph, backend: { ...next.graph.backend, state: 'ready' } };
+    view.update(root, null, f.graph);
+    assert.equal(acts.length, 2);
+    assert.equal(acts[1][1].known, graph.cells.cell_test.detailKey);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.match(root.textContent, /A later reply/);
+    view.update(root, null, f.graph);
+    assert.equal(acts.length, 2);
   } finally { view.unmount(root); }
 });

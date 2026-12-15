@@ -13,7 +13,7 @@ export function conversationInputs(ctx, cell) {
     thread ? cell.messages.filter(m => m.threadId === thread) : cell.messages,
     thread ? cell.threads?.find(t => t.id === thread) : cell.threads,
     thread ? null : [cell.threadsAfter, cell.threadsTruncated],
-    cell.inbox, cell.requests, cell.requestCounts, cell.topicRelations,
+    cell.inbox, cell.requests, cell.requestCounts, cell.topicRelations, Boolean(cell.detailLoading),
     ctx.hive.metaEpoch, beadNames(ctx.hive), cellNames(ctx), names(ctx.graph), queenNeedsAttention(ctx.graph, cell), queenNotResponding(ctx.graph, cell), queenStopped(ctx.graph, cell), queenSuspended(ctx.graph, cell), ctx.uiVersion, ctx.ui.selectedBeadId?.(), ctx.ui.topicAboutFor?.(cell.id),
     ['hive-send', 'hive-thread-history', 'hive-thread-list', 'hive-inbox', 'hive-thread-rename', 'hive-ack', 'hive-ack-undo', 'hive-withdraw', 'hive-withdraw-undo', 'hive-deliver', 'hive-request-answer', 'hive-request-dismiss', 'hive-request-retry'].map(ctx.busy),
   ]);

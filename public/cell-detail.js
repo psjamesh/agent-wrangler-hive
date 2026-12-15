@@ -8,8 +8,27 @@ const RETRY_MS = 5000;
 
 const byId = (list) => new Map(list.map((x) => [x.id, x]));
 
+// A held request the graph no longer keeps in full has since been answered,
+// dismissed or delivered: it takes the graph's marks, so it never reads as
+// still needing the human. One the graph no longer lists at all is gone.
+function currentRequests(cell, held) {
+  const out = {};
+  for (const [id, r] of Object.entries(held || {})) {
+    if (cell.requests?.[id]) continue;
+    const mark = cell.requestMarks?.[id];
+    if (!mark) { if (!cell.requestMarks) out[id] = r; continue; }
+    out[id] = {
+      ...r, state: mark.state,
+      ...(mark.answer ? { answer: { ...r.answer, ...mark.answer } } : {}),
+      ...(mark.resolution ? { resolution: { ...r.resolution, ...mark.resolution } } : {}),
+      ...(mark.delivery ? { delivery: { ...r.delivery, state: mark.delivery.state } } : {}),
+    };
+  }
+  return { ...out, ...cell.requests };
+}
+
 export function overlayDetail(cell, got) {
-  if (!got) return { ...cell, threads: (cell.threads || []).filter((t) => !t.slim), detailLoading: true };
+  if (!got) return { ...cell, threads: (cell.threads || []).filter((t) => !t.slim), topicLinks: cell.threads || [], detailLoading: true };
   const fields = { messages: got.messages, threads: got.threads, requests: got.requests, threadsTruncated: got.threadsTruncated, threadsAfter: got.threadsAfter };
   if (got.key === cell.detailKey) return { ...cell, ...fields };
   const fresh = byId(cell.messages || []);
@@ -19,8 +38,7 @@ export function overlayDetail(cell, got) {
   const freshTopics = byId(full);
   const knownTopics = new Set(got.threads.map((t) => t.id));
   const threads = [...full.filter((t) => !knownTopics.has(t.id)), ...got.threads.map((t) => freshTopics.get(t.id) || t)];
-  const requests = { ...got.requests, ...cell.requests };
-  return { ...cell, ...fields, messages, threads, requests };
+  return { ...cell, ...fields, messages, threads, requests: currentRequests(cell, got.requests) };
 }
 
 export function createCellDetails({ send, onChange, now = () => Date.now() }) {
@@ -40,10 +58,12 @@ export function createCellDetails({ send, onChange, now = () => Date.now() }) {
     send({ type: 'hive-cell-detail', cellId, ...(known && known.epoch === epoch ? { known: known.key } : {}) }, { quiet: true, onReply: (frame) => {
       inflight.delete(cellId);
       if (!frame?.ok || frame.metaEpoch !== epoch) { onChange(); return; }
-      asked.set(cellId, { key: want, epoch, at: now(), ok: true });
-      if (frame.unchanged) return;
-      held.set(cellId, { epoch, key: frame.key, data: frame });
-      version += 1;
+      if (!frame.unchanged) {
+        held.set(cellId, { epoch, key: frame.key, data: frame });
+        version += 1;
+      }
+      const ok = held.get(cellId)?.key === frame.key;
+      asked.set(cellId, { key: want, epoch, at: ok ? now() : -Infinity, ok });
       onChange();
     } });
   };
@@ -52,10 +72,11 @@ export function createCellDetails({ send, onChange, now = () => Date.now() }) {
     apply(hive, cellId) {
       const cell = cellId ? hive?.cells?.[cellId] : null;
       if (!cell?.detailKey) return hive;
-      for (const id of held.keys()) if (id !== cellId) held.delete(id);
+      const drop = (id) => { held.delete(id); asked.delete(id); };
+      for (const id of [...held.keys(), ...asked.keys()]) if (id !== cellId) drop(id);
       const epoch = hive.metaEpoch;
       let got = held.get(cellId);
-      if (got && got.epoch !== epoch) { held.delete(cellId); got = null; }
+      if (got && got.epoch !== epoch) { drop(cellId); got = null; }
       if (got?.key !== cell.detailKey) request(cellId, cell.detailKey, epoch);
       if (memo && memo.hive === hive && memo.cellId === cellId && memo.version === version) return memo.out;
       const out = { ...hive, cells: { ...hive.cells, [cellId]: overlayDetail(cell, got?.data) } };
