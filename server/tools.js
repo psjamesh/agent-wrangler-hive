@@ -257,7 +257,22 @@ function keepAwakeContext(status) {
 }
 
 const COMPACT_RECENT_MESSAGES = 5;
-const COMPACT_HINT = 'Compact view. Detail reads: hive_context scope bead with bead_id (any cell, open or closed), include_closed for closed cells, history for a topic\'s messages, hive_read_request for one request in full, detail full for everything.';
+const COMPACT_RECENTLY_CLOSED = 10;
+const CLOSE_REASON_CHARS = 160;
+
+function closedRow(b) {
+  const line = String(b.closeReason || b.summary || '').split('\n')[0].trim();
+  const reason = b.outcome && line.startsWith(`${b.outcome}: `) ? line.slice(b.outcome.length + 2) : line;
+  return {
+    bead_id: b.id,
+    title: b.title,
+    parent_id: b.parentId,
+    closed_at: b.closedAt || undefined,
+    outcome: b.outcome || undefined,
+    reason: reason.length > CLOSE_REASON_CHARS ? `${reason.slice(0, CLOSE_REASON_CHARS - 1)}…` : reason || undefined,
+  };
+}
+const COMPACT_HINT = 'Compact view. Detail reads: hive_context scope bead with bead_id (any cell, open or closed), recently_closed lists the 10 most recently closed cells; include_closed for all closed cells, history for a topic\'s messages, hive_read_request for one request in full, detail full for everything.';
 
 export async function buildContext(rt, host, actor, { include_closed = false, bead_id, scope = 'cell', retitle_backlog = false, detail = 'full', history } = {}) {
   await rt.snapshots.refresh();
@@ -275,7 +290,8 @@ export async function buildContext(rt, host, actor, { include_closed = false, be
     const ids = cell.rootBeadId && beads[cell.rootBeadId] ? descendantIds(beads, cell.rootBeadId) : new Set();
     const all = [...ids].map((id) => beads[id]).filter(Boolean);
     const open = all.filter((b) => b.status !== 'closed');
-    const closed = all.filter((b) => b.status === 'closed').sort((a, b) => String(b.closedAt).localeCompare(String(a.closedAt)));
+    const closedStamp = (b) => String(b.closedAt || b.updatedAt || '');
+    const closed = all.filter((b) => b.status === 'closed').sort((a, b) => closedStamp(b).localeCompare(closedStamp(a)));
     const doc = rt.metadata.read();
     const launches = Object.values(doc.launches || {}).filter(l => l.cellId === cell.id);
     const currentLaunch = launches.findLast(l => l.sessionId === cell.queenSessionId && !l.superseded && !['abandoned', 'dismissed'].includes(l.state));
@@ -328,6 +344,7 @@ export async function buildContext(rt, host, actor, { include_closed = false, be
       beads: open.map((b) => compactBead(rt, b, { full: true, cell, brief: compact })),
       ...(compact && !include_closed ? {} : { closed_beads: (include_closed ? closed : closed.slice(0, 20)).map((b) => compactBead(rt, b, { full: false, brief: compact })) }),
       closed_count: closed.length,
+      ...(compact ? { recently_closed: closed.slice(0, COMPACT_RECENTLY_CLOSED).map(closedRow) } : {}),
       pull_requests: compact ? openPullRequests : pullRequests,
       ...(compact ? { pull_requests_omitted: pullRequests.length - openPullRequests.length } : {}),
       links: edges.filter((e) => ids.has(e.dependent) && ids.has(e.prerequisite)).map((e) => ({ dependent: e.dependent, prerequisite: e.prerequisite, type: e.type, blocking: e.blocking })),
@@ -367,13 +384,13 @@ export async function buildContext(rt, host, actor, { include_closed = false, be
 
 export const contextTool = hiveTool({
   name: 'hive_context',
-  description: 'Read your Hive. The default compact view gives its goal and acceptance, the human\'s queen instructions (how the queen should work), your role, every open cell (status, owner, summary, next action, waits, review state, CI wait), links, PRs that are not merged or closed, the sessions involved and their AW status, and every attention item: watchdog items, operations and worker or queen launches to reconcile, closeouts, reviews awaiting verdict, unacknowledged CI waits, and for the queen human input not yet taken on board, human messages still awaiting your answer under awaiting_response, messages the human withdrew under withdrawn_by_human (do not answer those), queued requests in full, unsettled requests as receipts, and human answers to queen requests not yet acted on under answers_awaiting_action. Request lists are never trimmed. Closed cells, other PRs, older messages and settled requests stay out: use scope bead with a bead_id, include_closed, history for one topic, hive_read_request for one request, or detail full for the whole snapshot. Call it first when you start or resume. Workers and reviewers: use scope: \'bead\' with your bead_id for only that cell, its parent chain, direct links, visible topics, requests and reviews, and your own claims/bindings. The queen\'s attention.topics_to_retitle lists Hive-named topics with a human message still awaiting its answer: rename each in the turn you answer it. Any participant clearing older Hive-named topics passes retitle_backlog: true.',
+  description: 'Read your Hive. The default compact view gives its goal and acceptance, the human\'s queen instructions (how the queen should work), your role, every open cell (status, owner, summary, next action, waits, review state, CI wait), links, PRs that are not merged or closed, the sessions involved and their AW status, and every attention item: watchdog items, operations and worker or queen launches to reconcile, closeouts, reviews awaiting verdict, unacknowledged CI waits, and for the queen human input not yet taken on board, human messages still awaiting your answer under awaiting_response, messages the human withdrew under withdrawn_by_human (do not answer those), queued requests in full, unsettled requests as receipts, and human answers to queen requests not yet acted on under answers_awaiting_action. Request lists are never trimmed. recently_closed gives the 10 most recently closed cells, each with id, title, parent, closed time, outcome and a one-line reason. Other closed cells, other PRs, older messages and settled requests stay out: use scope bead with a bead_id, include_closed, history for one topic, hive_read_request for one request, or detail full for the whole snapshot. Call it first when you start or resume. Workers and reviewers: use scope: \'bead\' with your bead_id for only that cell, its parent chain, direct links, visible topics, requests and reviews, and your own claims/bindings. The queen\'s attention.topics_to_retitle lists Hive-named topics with a human message still awaiting its answer: rename each in the turn you answer it. Any participant clearing older Hive-named topics passes retitle_backlog: true.',
   inputSchema: ({ z, beadId, strictObject }) => ({
     scope: z.enum(['cell', 'bead']).optional().describe('Scope cell (default) reads the whole hive, compact unless detail is full. Workers use scope bead for a bounded cell read; bead_id defaults to your single claimed or bound cell, otherwise it is required.'),
-    include_closed: z.boolean().optional().describe('Hive scope only: include every closed cell. Otherwise the compact view leaves them out and detail full shows the 20 most recent.'),
+    include_closed: z.boolean().optional().describe('Hive scope only: include every closed cell. Otherwise the compact view lists only the 10 most recent as short recently_closed rows and detail full shows the 20 most recent.'),
     bead_id: beadId.optional().describe('Cell to focus on. With scope bead, restrict the read to this cell; otherwise also return it in full as focus.'),
     retitle_backlog: z.boolean().optional().describe('Also return retitle_backlog: topics the human started that still carry Hive\'s automatic name and that the queen has already answered, newest first, for renaming with hive_update_thread.'),
-    detail: z.enum(['compact', 'full']).optional().describe('Hive scope only. compact (default) keeps every attention item, open cells with goal and acceptance but without evidence, PRs not merged or closed, the last few messages and unsettled requests; closed cells, other PRs, older messages and settled requests are left to detail reads. full returns everything as before.'),
+    detail: z.enum(['compact', 'full']).optional().describe('Hive scope only. compact (default) keeps every attention item, open cells with goal and acceptance but without evidence, PRs not merged or closed, the last few messages, unsettled requests and short rows for the 10 most recently closed cells; other closed cells, other PRs, older messages and settled requests are left to detail reads. full returns everything as before.'),
     history: strictObject({
       thread_id: z.string().min(1).max(80),
       before: z.string().min(1).max(80).optional().describe('message_id to page back from; use next_before from the previous page.'),

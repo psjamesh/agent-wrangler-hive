@@ -77,6 +77,28 @@ test('hive_context defaults to the compact view; detail full and include_closed 
   assert.ok(JSON.stringify(ctx).length < JSON.stringify(old).length / 2);
 });
 
+test('compact view lists the 10 most recently closed cells as short rows', async t => {
+  const f = fixture(t);
+  const ctx = await compact(f);
+  assert.deepEqual(ctx.recently_closed.map(r => r.bead_id), Array.from({ length: 10 }, (_, i) => `done-${29 - i}`));
+  assert.deepEqual(Object.keys(JSON.parse(JSON.stringify(ctx.recently_closed[0]))).sort(), ['bead_id', 'closed_at', 'parent_id', 'title']);
+  assert.equal(ctx.recently_closed[0].parent_id, 'cluster');
+  assert.equal(ctx.recently_closed[0].closed_at, new Date(29000).toISOString());
+
+  const g = fixture(t);
+  const late = g.rt.snapshots.graph.beads['done-0'];
+  Object.assign(late, { closedAt: new Date(99000).toISOString(), outcome: 'done', closeReason: `done: Merged PR #7\nSecond line` });
+  Object.assign(g.rt.snapshots.graph.beads['done-1'], { closedAt: new Date(98000).toISOString(), outcome: 'dropped', closeReason: `dropped: ${'x'.repeat(400)}` });
+  const rows = (await compact(g)).recently_closed;
+  assert.deepEqual(rows[0], { bead_id: 'done-0', title: 'done-0', parent_id: 'cluster', closed_at: new Date(99000).toISOString(), outcome: 'done', reason: 'Merged PR #7' });
+  assert.equal(rows[1].outcome, 'dropped');
+  assert.equal(rows[1].reason.length, 160);
+  assert.ok(rows[1].reason.endsWith('…'));
+
+  assert.equal((await full(f)).recently_closed, undefined);
+  assert.equal((await compact(f, { include_closed: true })).closed_beads.length, 30);
+});
+
 test('compact view drops merged and closed PRs and keeps a compact review on open cells', async t => {
   const f = fixture(t);
   const pr = (n, state, beadId) => ({ url: `https://github.com/example/repo/pull/${n}`, number: n, state, headSha: 'a'.repeat(40), associations: [{ cellId: 'cell', beadId }] });
