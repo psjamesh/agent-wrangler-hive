@@ -222,7 +222,7 @@ function axial(value) {
 // ---- Human configuration ----
 
 export async function createCellRoot(rt, { cellId, title, goal, acceptance, actor }) {
-  return journaled(rt, { kind: 'cell-root', cellId, actor, summary: `Create root goal "${title}"` }, async (opId, phase) => {
+  return journaled(rt, { kind: 'cell-root', cellId, actor, summary: `Create hive description "${title}"` }, async (opId, phase) => {
     rt.metadata.mutate((d) => {
       if (d.cells[cellId]) d.cells[cellId].setup = { state: 'pending', opId };
     });
@@ -392,9 +392,9 @@ export function setQueenInstructions(rt, { cellId, instructions }) {
 export function retryCellRoot(rt, host, { cellId }) {
   const cell = rt.metadata.cell(cellId);
   if (!cell) throw new HiveError(`Unknown hive ${cellId}.`);
-  if (cell.rootBeadId) throw new HiveError('This hive already has a root goal.');
+  if (cell.rootBeadId) throw new HiveError('This hive already has a description.');
   if (cell.setup?.state === 'uncertain' || cell.setup?.state === 'pending') {
-    throw new HiveError('The last attempt to create this hive\'s root goal has an unknown outcome. Reconcile it first.');
+    throw new HiveError('The last attempt to create this hive\'s description has an unknown outcome. Reconcile it first.');
   }
   const task = host.tasks.get(cell.taskId);
   return createCellRoot(rt, { cellId, title: task?.name || 'Hive', goal: '', acceptance: '', actor: actorFor(null) });
