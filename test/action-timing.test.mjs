@@ -258,3 +258,11 @@ test('a late reply reaches onLateReply once and never repeats onReply', async t 
   assert.equal(late[0].ok, true);
   assert.equal(late[0].messageId, 'msg_demo');
 });
+
+test('a late save that was not delivered reports that once, through the client', async t => {
+  const f = pendingClient(t);
+  send({ type: 'hive-send', cellId: 'cell_demo', threadId: 'thr_demo' }, { quiet: true, onReply() {}, onLateReply() {} });
+  t.mock.timers.tick(30000);
+  await f.reply({ ok: true, data: { ok: true, messageId: 'msg_demo', delivery: { state: 'failed', error: 'Not reachable' } } });
+  assert.deepEqual(f.toasts.map(n => [n.severity, n.text]), [['error', 'Saved, but not delivered: Not reachable.']]);
+});

@@ -75,3 +75,32 @@ test('pending dismiss and retry cards close on their own graph change', () => {
   f.show({ ...answered, state: 'resolved', resolution: { reason: 'dismissed' } });
   assert.deepEqual(f.withdrawn, ['pending:retry', 'pending:dismiss']);
 });
+
+test('a retry whose attempt had already started closes when that attempt settles', () => {
+  const answered = { id: 'hreq_000000000003', cellId: 'c1', state: 'answered', answer: { author: 'human' }, delivery: { state: 'pending', attempts: [{ id: 'a1' }, { id: 'a2' }] } };
+  const f = requestFixture(answered);
+  f.pending.timedOut('retry', { action: 'hive-request-retry', ids: { request_id: answered.id } });
+  f.show({ ...answered });
+  assert.deepEqual(f.withdrawn, []);
+  f.show({ ...answered, delivery: { state: 'failed', error: 'Not reachable.', attempts: [{ id: 'a1' }, { id: 'a2' }] } });
+  assert.deepEqual(f.withdrawn, ['pending:retry']);
+});
+
+test('a late saved-but-undelivered reply says so instead of claiming success', () => {
+  const toasts = [];
+  const api = { ui: { notify: () => new Promise(() => {}), withdraw() {} } };
+  const pending = createPendingActions(() => api, { toast: (text, opts) => { toasts.push({ text, ...opts }); return true; } });
+  pending.timedOut('r1', { action: 'hive-send', ids: { cellId: 'c1', threadId: 't1' } });
+  pending.settled('r1', { ok: true, delivery: { state: 'failed', error: 'Not reachable.' } });
+  assert.deepEqual(toasts.map(n => [n.severity, n.text]), [['error', 'Saved, but not delivered: Not reachable.']]);
+});
+
+test('a late reply keeps the warning when the replied-to message changed', () => {
+  const toasts = [];
+  const api = { ui: { notify: () => new Promise(() => {}), withdraw() {} } };
+  const pending = createPendingActions(() => api, { toast: (text, opts) => { toasts.push({ text, ...opts }); return true; } });
+  pending.timedOut('r1', { action: 'hive-send', ids: { cellId: 'c1', threadId: 't1' } });
+  pending.settled('r1', { ok: true, ackSettled: false, delivery: { state: 'delivered' } });
+  assert.deepEqual(toasts.map(n => n.severity), ['warning']);
+  assert.match(toasts[0].text, /not marked answered/);
+});

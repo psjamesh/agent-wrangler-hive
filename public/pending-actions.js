@@ -62,9 +62,10 @@ export function pendingLink(ids = {}, hive = null) {
 const REQUEST_ACTIONS = new Set(['hive-request-answer', 'hive-request-dismiss', 'hive-request-retry']);
 
 // What the graph shows once a request action has happened: an answer or
-// dismissal closes the request, and a retry starts a new delivery attempt.
+// dismissal closes the request, and a retry starts a new delivery attempt or
+// settles one that had already started when the card appeared.
 function requestMark(r) {
-  return r ? `${r.state}:${r.delivery?.attempts?.at(-1)?.id || ''}` : null;
+  return r ? `${r.state}:${r.delivery?.attempts?.at(-1)?.id || ''}:${r.delivery?.state || ''}` : null;
 }
 
 // A Hive action the server has not answered within the client's wait gets
@@ -117,7 +118,9 @@ export function createPendingActions(getApi, { toast, getHive = () => null, open
       cards.delete(requestId);
       if (entry.card) getApi()?.ui?.withdraw?.(cardId(requestId));
       const actions = entry.link ? [{ label: entry.link.label, onClick: () => open(entry.link.href) }] : undefined;
-      if (frame?.ok) toast(`${entry.words.done}.`, { severity: 'success', ...(actions ? { actions } : {}) });
+      if (frame?.ok && frame.delivery?.state === 'failed') toast(`Saved, but not delivered: ${String(frame.delivery.error || 'delivery failed').replace(/\.$/, '')}.`, { severity: 'error', ...(actions ? { actions } : {}) });
+      else if (frame?.ok && frame.ackSettled === false) toast('Sent. The message you replied to changed since you saw it, so it was not marked answered.', { severity: 'warning', ...(actions ? { actions } : {}) });
+      else if (frame?.ok) toast(`${entry.words.done}.`, { severity: 'success', ...(actions ? { actions } : {}) });
       else toast(`${entry.words.doing} failed: ${frame?.error || 'The action failed.'}`, { severity: 'error', ...(actions ? { actions } : {}) });
       return true;
     },
