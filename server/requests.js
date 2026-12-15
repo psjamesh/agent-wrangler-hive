@@ -1,4 +1,4 @@
-import { notifyMissedInput } from './missed-input.js';
+import { notifyMissedInput, answerAwaitingQueen, queenFollowUps } from './missed-input.js';
 import { needsHuman, requestSubjectText, hasRewrite } from '../public/request-state.js';
 import { requestQuestions, questionRewrites, questionAnswers, sameAnswers, answerLines, questionLines } from './request-questions.js';
 import { isCurrent, runtimeKey } from './lifetime.js';
@@ -89,9 +89,74 @@ const readable = (rt, r) => ({
   ...(r.answer?.attachments?.length ? { answer: { ...r.answer, attachments: withPaths(rt, r.cellId, r.answer.attachmentId, r.answer.attachments) } } : {}),
   link: link(r),
 });
-const present = r => ({ ...r, link: link(r), next_step: r.state === 'open' ? `${r.audience === 'queen' ? `Queued with queen ${r.queenSessionId}; the human has not been asked.` : 'The human has been asked.'} ${r.blocking ? 'End this turn and recover the answer with hive_list_my_requests or its delivery notice.' : 'Continue independent work and recover with hive_list_my_requests.'}` : 'Recover the attributed answer or resolution with hive_list_my_requests.' });
+const requesterStep = r => r.state === 'open' ? `${r.audience === 'queen' ? `Queued with queen ${r.queenSessionId}; the human has not been asked.` : 'The human has been asked.'} ${r.blocking ? 'End this turn and recover the answer with hive_list_my_requests or its delivery notice.' : 'Continue independent work and recover with hive_list_my_requests.'}` : 'Recover the attributed answer or resolution with hive_list_my_requests.';
+const present = r => ({ ...r, link: link(r), next_step: requesterStep(r) });
+const CHANNELS = ['delivery', 'queenNotification', 'resolutionDelivery', 'subjectNotification', 'storeReadyNotice'];
+const channelLabels = { delivery: 'Answer delivery', queenNotification: 'Queen notification', resolutionDelivery: 'Resolution notice', subjectNotification: 'Subject change notice', storeReadyNotice: 'Store-ready notice' };
+const channel = c => ({
+  state: c.state, ...(c.error ? { error: c.error } : {}), attempts: c.attempts?.length || 0,
+  ...(c.attempts?.length && c.state !== 'delivered' ? { latest_attempt: c.attempts.at(-1) } : {}), ...(c.episode ? { episode: c.episode } : {}),
+});
+const seededOnly = (r, f) => f === 'queenNotification' && r[f].state === 'pending' && !r[f].attempts?.length && !(r.state === 'open' && r.audience === 'queen');
+function deliveryWarnings(r) {
+  return CHANNELS.filter(f => ['uncertain', 'failed'].includes(r[f]?.state)).map(f => r[f].state === 'uncertain'
+    ? `${channelLabels[f]} could not be confirmed${r[f].error ? `: ${r[f].error}` : ''}. Check its receipt before retrying; never resend blindly.`
+    : `${channelLabels[f]} failed${r[f].error ? `: ${r[f].error}` : ''}. The record stays readable in Hive.`);
+}
+function queenStep(r) {
+  if (r.state === 'answered') {
+    const s = r.delivery?.state;
+    if (s === 'delivered') return 'Answer saved and delivered to the requester.';
+    if (s === 'failed') return 'Answer saved but not delivered; the requester can recover it with hive_list_my_requests. Do not answer again.';
+    if (s === 'uncertain') return 'Answer saved; delivery could not be confirmed. Check with hive_read_request before doing anything else. Do not answer again.';
+    return 'Answer saved; delivery to the requester is in progress. Do not answer again.';
+  }
+  if (r.state === 'resolved') return 'This request is closed. Read it with hive_read_request if you need its resolution.';
+  if (r.audience === 'human') return needsRewrite(r) ? 'Forwarded, but the requester has revised it since; refresh the rewrite with hive_forward_request and these revisions.' : 'Forwarded to the human; their answer goes to the requester. No further action is needed unless they ask.';
+  return 'Still queued with you. Answer it with hive_answer_request or forward it with hive_forward_request, using these revisions.';
+}
+function answerReceipt(rt, r, callerId) {
+  const a = r.answer;
+  if (!a) return undefined;
+  if (a.sessionId && a.sessionId === callerId) return {
+    author: a.author, sessionId: a.sessionId, at: a.at, optionId: a.optionId, contentRevision: a.contentRevision, inputRevision: a.inputRevision, inputRouteRevision: a.inputRouteRevision,
+    ...(a.answers ? { answers: a.answers.map(x => ({ questionId: x.questionId, optionId: x.optionId })) } : {}),
+  };
+  const { subjectPin, ...full } = readable(rt, r).answer;
+  return full;
+}
+export function requestReceipt(rt, r, callerId, { row = false } = {}) {
+  const warnings = [...(r.warning ? [r.warning] : []), ...deliveryWarnings(r), ...(needsRewrite(r) ? ['The human-facing rewrite describes an earlier version of this request.'] : [])];
+  const answer = answerReceipt(rt, r, callerId);
+  return {
+    ...(row ? {} : { schema: 'hive-request-receipt/1' }),
+    id: r.id, ...(row ? { title: r.title } : { cellId: r.cellId }), beadId: r.beadId, threadId: r.threadId, messageId: r.messageId, link: link(r),
+    kind: r.kind, state: r.state, audience: r.audience, ...(r.routeReason ? { routeReason: r.routeReason } : {}), blocking: r.blocking,
+    revision: r.revision, routeRevision: r.routeRevision, contentRevision: r.contentRevision,
+    queenSessionId: r.queenSessionId, requesterSessionId: r.requesterSessionId,
+    ...(r.expiresAt ? { expiresAt: r.expiresAt } : {}),
+    ...(r.options?.length ? { option_ids: r.options.map(o => o.id) } : {}),
+    ...(r.questions?.length ? { questions: r.questions.map(q => ({ id: q.id, option_ids: (q.options || []).map(o => o.id) })) } : {}),
+    ...(r.attachments?.length ? { attachments: r.attachments.length } : {}),
+    ...(r.forwarded ? { forwarded: { by: r.forwarded.by, at: r.forwarded.at, contentRevision: r.forwarded.contentRevision } } : {}),
+    ...(r.subjectPin ? { subjectPin: r.answer?.subjectPin || r.subjectPin, ...(r.subjectObservation ? { subjectObservation: r.subjectObservation } : {}) } : {}),
+    ...(answer ? { answer } : {}),
+    ...(r.resolution ? { resolution: r.resolution } : {}),
+    ...Object.fromEntries(CHANNELS.filter(f => r[f] && !seededOnly(r, f)).map(f => [f, channel(r[f])])),
+    ...(warnings.length ? { warnings } : {}),
+    ...(r.store_notice ? { store_notice: r.store_notice } : {}),
+    ...(row ? {} : { next_step: callerId === r.requesterSessionId ? requesterStep(r) : queenStep(r) }),
+  };
+}
 function prune(d) {
-  const closed = Object.values(d.requests).filter(r => r.state === 'resolved' || (r.state === 'answered' && r.delivery?.state === 'delivered')).sort((a, b) => b.updatedAt - a.updatedAt || b.id.localeCompare(a.id));
+  const followUps = new Map();
+  const awaiting = r => {
+    const cell = d.cells?.[r.cellId];
+    if (!cell) return false;
+    if (!followUps.has(cell.id)) followUps.set(cell.id, queenFollowUps(d, cell.id));
+    return answerAwaitingQueen(d, cell, r, followUps.get(cell.id));
+  };
+  const closed = Object.values(d.requests).filter(r => r.state === 'resolved' || (r.state === 'answered' && r.delivery?.state === 'delivered' && !awaiting(r))).sort((a, b) => b.updatedAt - a.updatedAt || b.id.localeCompare(a.id));
   for (const r of closed.slice(HISTORY_CAP)) {
     preserveRequestAudience(d, r);
     delete d.requests[r.id];
@@ -310,7 +375,7 @@ export async function notifyQueen(rt, host, id) {
   if (r.state !== 'open' || (r.audience !== 'queen' && !stale) || r.queenNotification.state !== 'pending' || r.queenNotification.attempts.length) return r;
   const target = stale ? queenRoute(host, rt.metadata.cell(r.cellId)) : r.queenSessionId;
   if (!target) return r;
-  return send(rt, host, id, 'queenNotification', target, `[Hive request ${r.id}] ${stale ? 'Your rewrite describes an earlier version. The worker revised this request; refresh its plain-language title and body with hive_forward_request.\n' : ''}${r.title}\n${r.body}${(r.options || []).map(o => `\n- ${o.id}: ${o.label}${o.description ? ` — ${o.description}` : ''}`).join('')}${r.questions?.length ? `\n${r.questions.length} questions:\n${questionLines(r.questions)}` : ''}\n${fileLines(rt, r.cellId, r.messageId, r.attachments)}${r.subjectPin ? `${requestSubjectText(r)}\nSubject: ${r.subjectPin.url || r.subjectPin.path}\n` : ''}${link(r)}\nCall hive_context. ${stale ? 'Refresh this same id with hive_forward_request and its current revisions.' : `Answer within your authority with hive_answer_request${r.questions?.length ? ' (answers: one entry per question)' : ''} or forward this same id with hive_forward_request${r.questions?.length ? ', rewriting each question with questions' : ''}; do not create a second standard request.`}`);
+  return send(rt, host, id, 'queenNotification', target, `[Hive request ${r.id}] ${stale ? 'Your rewrite describes an earlier version. The worker revised this request; refresh its plain-language title and body with hive_forward_request.\n' : ''}${r.title}\n${r.body}${(r.options || []).map(o => `\n- ${o.id}: ${o.label}${o.description ? ` — ${o.description}` : ''}`).join('')}${r.questions?.length ? `\n${r.questions.length} questions:\n${questionLines(r.questions)}` : ''}\n${fileLines(rt, r.cellId, r.messageId, r.attachments)}${r.subjectPin ? `${requestSubjectText(r)}\nSubject: ${r.subjectPin.url || r.subjectPin.path}\n` : ''}${link(r)}\nRead it with hive_read_request ${r.id} for its current revisions. ${stale ? 'Refresh this same id with hive_forward_request and its current revisions.' : `Answer within your authority with hive_answer_request${r.questions?.length ? ' (answers: one entry per question)' : ''} or forward this same id with hive_forward_request${r.questions?.length ? ', rewriting each question with questions' : ''}; do not create a second standard request.`}`);
 }
 function queenRequest(rt, host, callerId, args, allowRewriteRefresh = false) {
   caller(rt, host, callerId);
@@ -466,6 +531,13 @@ export function listMine(rt, host, id, cellId) {
   caller(rt, host, id); reconcileRequests(rt, host);
   return values(rt).filter(r => r.requesterSessionId === id && (!cellId || r.cellId === cellId)).sort((a, b) => b.createdAt - a.createdAt).slice(0, HISTORY_CAP + OPEN_PER_SESSION).map(r => readable(rt, r));
 }
+export function readRequest(rt, host, id, args) {
+  caller(rt, host, id); reconcileRequests(rt, host);
+  const r = get(rt, args.request_id);
+  if (r.requesterSessionId !== id && participation(rt, host, id).find(p => p.cell.id === r.cellId)?.role !== 'queen') fail('Unknown or unavailable Hive request.');
+  const warnings = deliveryWarnings(r);
+  return { request: readable(rt, r), ...(warnings.length ? { warnings } : {}), next_step: id === r.requesterSessionId ? requesterStep(r) : queenStep(r) };
+}
 export async function withdrawRequest(rt, host, id, args) {
   caller(rt, host, id);
   const r = get(rt, args.request_id);
@@ -484,10 +556,35 @@ export async function retryDelivery(rt, host, args) {
 function latest(rt, id, sent) {
   return sent.pending ? structuredClone(get(rt, id)) : sent.value;
 }
-export function requestContext(rt, actor, { bead_id } = {}) {
+const unsettledChannel = c => Boolean(c) && c.state !== 'delivered';
+const unsettledRequest = r => r.state === 'open'
+  || (r.state === 'answered' && r.delivery?.state !== 'delivered')
+  || (r.state === 'resolved' && unsettledChannel(r.resolutionDelivery))
+  || (r.state !== 'resolved' && unsettledChannel(r.subjectNotification));
+
+export function requestContext(rt, actor, { bead_id, compact = false } = {}) {
   const all = values(rt).filter(r => r.cellId === actor.cell.id && (!bead_id || r.beadId === bead_id || rt.metadata.read().threads?.[actor.cell.id]?.[r.threadId]?.beadId === bead_id));
   const queued = actor.role === 'queen' ? all.filter(r => r.state === 'open' && (r.audience === 'queen' || needsRewrite(r))) : [];
   const changed = all.filter(r => r.state !== 'resolved' && r.subjectPin && r.subjectObservation && r.subjectObservation.revision !== r.subjectPin.revision);
+  if (compact) {
+    const doc = rt.metadata.read(), followUps = queenFollowUps(doc, actor.cell.id);
+    const awaiting = all.filter(r => actor.role === 'queen' && answerAwaitingQueen(doc, actor.cell, r, followUps));
+    const row = r => requestReceipt(rt, r, actor.sessionId, { row: true });
+    const mine = all.filter(r => r.requesterSessionId === actor.sessionId);
+    const keptMine = mine.filter(unsettledRequest);
+    const others = all.filter(r => !queued.includes(r) && r.requesterSessionId !== actor.sessionId);
+    const keptOthers = others.filter(unsettledRequest);
+    return {
+      my_requests: keptMine.map(row), my_requests_omitted: mine.length - keptMine.length,
+      ...(actor.role === 'queen' ? {
+        input_requests: queued.map(r => readable(rt, r)), input_requests_total: queued.length,
+        recent_input_requests: keptOthers.map(row), recent_input_requests_omitted: others.length - keptOthers.length,
+        answers_awaiting_action: awaiting.map(r => ({ request_id: r.id, title: r.title, bead_id: r.beadId, thread_id: r.threadId, answered_at: r.answer.at, ...(r.answer.optionId ? { option_id: r.answer.optionId } : {}), link: link(r) })),
+        approval_subject_changes: changed.map(r => ({ request_id: r.id, bead_id: r.beadId, subject_pin: r.answer?.subjectPin || r.subjectPin, current: r.subjectObservation, notification: r.subjectNotification && channel(r.subjectNotification), text: requestSubjectText(r), link: link(r) })),
+        approval_subject_changes_total: changed.length,
+      } : {}),
+    };
+  }
   return {
     my_requests: all.filter(r => r.requesterSessionId === actor.sessionId).slice(-50).map(r => readable(rt, r)),
     ...(actor.role === 'queen' ? {
@@ -571,7 +668,7 @@ async function subjectPass(rt, host) {
         x.subjectNotification = { episode, sessionId: target, state: 'pending', attempts: [] };
       });
       if (r.subjectNotification.state !== 'pending' || r.subjectNotification.attempts.length) continue;
-      await send(rt, host, r.id, 'subjectNotification', target, `[Hive approval subject changed: ${r.id}] ${r.title}\n${requestSubjectText(r)}\nSubject: ${pin.url || pin.path}\n${link(r)}\nThe answer and its pinned subject are retained. This notice adds no approval gate. Read hive_context to reconcile the change.`);
+      await send(rt, host, r.id, 'subjectNotification', target, `[Hive approval subject changed: ${r.id}] ${r.title}\n${requestSubjectText(r)}\nSubject: ${pin.url || pin.path}\n${link(r)}\nThe answer and its pinned subject are retained. This notice adds no approval gate. Read it with hive_read_request ${r.id} to reconcile the change.`);
     } catch (err) {
       if (!isCurrent(rt, host)) return;
       if (!rt.metadata.read().requests?.[initial.id]) continue;

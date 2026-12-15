@@ -1,5 +1,5 @@
 import { requestDisplay } from '../public/request-state.js';
-import { notifyMissedInput, acknowledgeRecoveredAnswers } from './missed-input.js';
+import { notifyMissedInput, acknowledgeRecoveredAnswers, settleAnswers, settleByReply, answerAwaitingQueen, queenFollowUps } from './missed-input.js';
 import { sessionReference } from './session-links.js';
 import { beadReferences } from '../public/bead-references.js';
 import { hiveLink } from '../public/deep-links.js';
@@ -75,12 +75,14 @@ function prune(d, cellId, list, removed) {
   const visible = new Set(humanConversationDoc(d, cellId).conversation[cellId].map(m => m.id));
   const quoted = new Set();
   for (const m of list) if (unsettledMessage(m)) for (const id of linkedTargets(m)) quoted.add(id);
+  const cell = d.cells?.[cellId];
+  const followUps = cell && queenFollowUps(d, cellId);
   const gone = [];
   let excess = list.length - CELL_MESSAGE_CAP;
   for (let i = 0; i < list.length && excess > 0;) {
     const m = list[i];
     const r = m.requestId && d.requests?.[m.requestId];
-    const heldRequest = r && (r.state === 'open' || (r.state === 'answered' && r.delivery?.state !== 'delivered'));
+    const heldRequest = r && (r.state === 'open' || (r.state === 'answered' && r.delivery?.state !== 'delivered') || (cell && answerAwaitingQueen(d, cell, r, followUps)));
     const settled = !heldRequest && (m.author !== 'human' || m.acknowledgedAt || m.response?.withdrawn || m.response?.closed) && !unsettledMessage(m) && !quoted.has(m.id);
     if (settled) {
       const topic = d.threads[cellId]?.[m.threadId];
@@ -88,6 +90,7 @@ function prune(d, cellId, list, removed) {
         topic.humanSequenceBase = publicSequenceBase(d, cellId, topic) + 1;
         topic.humanPruneRevision = (topic.humanPruneRevision || 0) + 1;
       }
+      if (cell) settleByReply(d, cell, m);
       const rec = settlement(m);
       for (const record of rec) gone.push(record);
       removed.push(m.id);
@@ -868,6 +871,7 @@ async function publishMessage(rt, host, actor, { text: body, bead_id, reply_to, 
         m.ack = { required: true, rev: 0, state: null };
       }
       list.push(m);
+      settleByReply(d, cell, m);
       touch(t, m);
       topic = t.id;
       if (!joined) noteNewTopic(d, cell.id, { thread: t, beadId, messageId: id, sessionId: actor.sessionId, explicit: Boolean(newTopic) });
@@ -935,7 +939,8 @@ export function acknowledgeInput(rt, actor, { message_ids }) {
   rt.metadata.mutate((d) => {
     const list = messagesOf(d, cell.id);
     for (const mid of message_ids.slice(0, 100)) {
-      if (acknowledgeRecoveredAnswers(d, cell, { ids: [mid], sessionId: actor.sessionId, at }).length) { done.push(mid); continue; }
+      const recovered = acknowledgeRecoveredAnswers(d, cell, { ids: [mid], sessionId: actor.sessionId, at }).length;
+      if (settleAnswers(d, cell, { ids: [mid], sessionId: actor.sessionId, at }).length || recovered) { done.push(mid); continue; }
       const m = list.find((x) => x.id === mid && x.author === 'human');
       if (!m) { unknown.push(mid); continue; }
       if (!m.acknowledgedAt) {
@@ -1496,27 +1501,7 @@ export async function cellContextConversation(rt, host, actor, { recent = 20, be
   const list = (doc.conversation[actor.cell.id] || []).filter(m => !bead_id || anchoredIds.has(m.threadId) || m.beadId === bead_id || contextOf(m)?.beadId === bead_id || m.relatedBeadIds?.includes(bead_id));
   const threadIds = new Set([...anchoredIds, ...list.map(m => m.threadId)]);
   const threads = bead_id ? Object.fromEntries(Object.entries(visibleThreads).filter(([id]) => threadIds.has(id))) : visibleThreads;
-  const shape = (m) => ({
-    message_id: m.id,
-    link: hiveLink(actor.cell.id, m.threadId, m.id),
-    from: m.scheduled ? 'schedule' : m.author === 'human' ? 'human' : m.sessionId,
-    scheduled: m.scheduled || undefined,
-    role: m.role,
-    text: m.text,
-    reaction: m.reaction || undefined,
-    attachments: m.attachments?.length ? m.attachments.map((a) => ({ ...a, file_path: `${messageDir(rt, actor.cell.id, m.id)}/${a.file}` })) : undefined,
-    bead_id: m.beadId || undefined,
-    about: contextOf(m)?.beadId || undefined,
-    reply_to: m.replyTo || undefined,
-    thread_id: m.threadId || undefined,
-    answers: m.answers?.length ? m.answers : undefined,
-    awaiting_answer: m.author === 'human' && m.response?.required ? awaitingQueen(m) : undefined,
-    withdrawn_by_human: m.author === 'human' && m.response?.withdrawn && !m.response.answers?.length ? true : undefined,
-    completion_suggestion: m.completionSuggestion || undefined,
-    settled_by_close: settledByClose(m) ? { bead_id: m.response.closed.beadId, outcome: m.response.closed.outcome } : undefined,
-    human_acknowledged: m.ack?.required ? (m.ack.state ? (m.ack.state.kind === 'read' ? 'seen' : m.ack.state.reaction || m.ack.state.kind) + (m.ack.state.emoji ? ` ${m.ack.state.emoji}` : '') : false) : undefined,
-    at: new Date(m.at).toISOString(),
-  });
+  const shape = m => contextMessage(rt, actor.cell.id, m);
   const out = {
     ...(origin ? { origin_topic: origin } : {}),
     attachments_inbox: inbox,
@@ -1530,15 +1515,54 @@ export async function cellContextConversation(rt, host, actor, { recent = 20, be
       }),
   };
   if (actor.role === 'queen') {
-    out.unacknowledged_input = list.filter((m) => m.author === 'human' && !m.acknowledgedAt).slice(-50)
-      .map((m) => ({ ...shape(m), thread_title: threadIn(threads, m.threadId)?.title, delivery: m.delivery?.state }));
+    const unacknowledged = list.filter((m) => m.author === 'human' && !m.acknowledgedAt);
+    out.unacknowledged_input = unacknowledged.slice(-50).map((m) => ({ ...shape(m), thread_title: threadIn(threads, m.threadId)?.title, delivery: m.delivery?.state }));
+    out.unacknowledged_input_total = unacknowledged.length;
     const waiting = list.filter(awaitingQueen);
     out.awaiting_response = waiting.slice(0, 50).map((m) => ({ ...shape(m), thread_title: threadIn(threads, m.threadId)?.title }));
     out.awaiting_response_total = waiting.length;
-    out.withdrawn_by_human = list.filter((m) => m.author === 'human' && m.response?.withdrawn && !m.response.answers?.length).slice(-50).map((m) => ({ ...shape(m), thread_title: threadIn(threads, m.threadId)?.title }));
+    const withdrawn = list.filter((m) => m.author === 'human' && m.response?.withdrawn && !m.response.answers?.length);
+    out.withdrawn_by_human = withdrawn.slice(-50).map((m) => ({ ...shape(m), thread_title: threadIn(threads, m.threadId)?.title }));
+    out.withdrawn_by_human_total = withdrawn.length;
     out.awaiting_human_acknowledgement = list.filter(unreadForHuman).length;
   }
   return render(out, actor);
+}
+
+export function topicHistory(rt, host, actor, { thread_id, before, limit = 20 } = {}) {
+  actor = resolveCaller(rt, host, actor.sessionId, actor.cell.id);
+  const doc = audienceConversationDoc(rt.metadata.read(), actor.cell.id, actor);
+  const topic = threadIn(threadRecords(doc, actor.cell.id), thread_id);
+  if (!topic) throw new HiveError('Unknown topic in this hive.');
+  const mine = (doc.conversation[actor.cell.id] || []).filter(m => m.threadId === thread_id);
+  const end = before ? mine.findIndex(m => m.id === before) : mine.length;
+  if (end < 0) throw new HiveError('Unknown message in this topic.');
+  const start = Math.max(0, end - limit);
+  return { thread_id, title: topic.title, link: hiveLink(actor.cell.id, thread_id), messages: mine.slice(start, end).map(m => contextMessage(rt, actor.cell.id, m)), more: start > 0, ...(start > 0 ? { next_before: mine[start].id } : {}), earlier_removed: Boolean(topic.earlierRemoved) || undefined };
+}
+
+function contextMessage(rt, cellId, m) {
+  return {
+    message_id: m.id,
+    link: hiveLink(cellId, m.threadId, m.id),
+    from: m.scheduled ? 'schedule' : m.author === 'human' ? 'human' : m.sessionId,
+    scheduled: m.scheduled || undefined,
+    role: m.role,
+    text: m.text,
+    reaction: m.reaction || undefined,
+    attachments: m.attachments?.length ? m.attachments.map((a) => ({ ...a, file_path: `${messageDir(rt, cellId, m.id)}/${a.file}` })) : undefined,
+    bead_id: m.beadId || undefined,
+    about: contextOf(m)?.beadId || undefined,
+    reply_to: m.replyTo || undefined,
+    thread_id: m.threadId || undefined,
+    answers: m.answers?.length ? m.answers : undefined,
+    awaiting_answer: m.author === 'human' && m.response?.required ? awaitingQueen(m) : undefined,
+    withdrawn_by_human: m.author === 'human' && m.response?.withdrawn && !m.response.answers?.length ? true : undefined,
+    completion_suggestion: m.completionSuggestion || undefined,
+    settled_by_close: settledByClose(m) ? { bead_id: m.response.closed.beadId, outcome: m.response.closed.outcome } : undefined,
+    human_acknowledged: m.ack?.required ? (m.ack.state ? (m.ack.state.kind === 'read' ? 'seen' : m.ack.state.reaction || m.ack.state.kind) + (m.ack.state.emoji ? ` ${m.ack.state.emoji}` : '') : false) : undefined,
+    at: new Date(m.at).toISOString(),
+  };
 }
 
 export function resolveDeepLink(rt, { cellId, threadId, messageId, restore = false }) {

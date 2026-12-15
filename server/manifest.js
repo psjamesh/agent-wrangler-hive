@@ -37,7 +37,7 @@ export function skillsFor({ sessionId, host }) {
 
 export function hideTool({ host, caller, tool }) {
   if (tool === 'request_human_input') return rolesFor(host, caller).length > 0 && !host.stores.hive.metadata.error;
-  if (['hive_list_my_requests', 'hive_withdraw_request'].includes(tool) && Object.values(host?.stores?.hive?.metadata.read().requests || {}).some(r => r.requesterSessionId === caller)) return false;
+  if (['hive_list_my_requests', 'hive_withdraw_request', 'hive_read_request'].includes(tool) && Object.values(host?.stores?.hive?.metadata.read().requests || {}).some(r => r.requesterSessionId === caller)) return false;
   if (typeof tool !== 'string' || !tool.startsWith('hive_')) return false;
   return rolesFor(host, caller).length === 0;
 }
