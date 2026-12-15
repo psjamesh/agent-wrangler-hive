@@ -230,3 +230,49 @@ test('a write that exits 0 only after Hive sent SIGTERM is still uncertain', asy
   await clock.advance(21000);
   assert.match((await show).message, /timed out/);
 });
+
+test('a read cancelled while queued never starts and frees its place', async (t) => {
+  const clock = fakeTimers();
+  const f = await hardenedAdapter(t, { clock, script: (args) => (args[0] === 'export' ? behave.manual() : behave.ok('[]')) });
+  const first = f.adapter.loadSnapshot().catch((err) => err);
+  const controller = new AbortController();
+  const queued = f.adapter.loadSnapshot({ all: true, signal: controller.signal }).catch((err) => err);
+  await flush();
+  assert.equal(f.spawned.length, 1);
+  controller.abort();
+  const err = await queued;
+  assert.equal(err.code, 'busy');
+  assert.equal(err.cancelled, true);
+  assert.equal(err.noWrite, true);
+  f.spawned[0].finish('');
+  await first;
+  await flush();
+  assert.equal(f.spawned.length, 1, 'the cancelled export was never started');
+});
+
+test('a running read is signalled when cancelled and keeps its queue slot until it exits', async (t) => {
+  const clock = fakeTimers();
+  const f = await hardenedAdapter(t, { clock, script: (args) => (args[0] === 'export' ? behave.dieOn(['SIGTERM']) : behave.ok('[]')) });
+  const controller = new AbortController();
+  const read = f.adapter.loadSnapshot({ all: true, signal: controller.signal }).catch((err) => err);
+  await flush();
+  const next = f.adapter.findByOperation('op_next');
+  controller.abort();
+  assert.deepEqual(f.spawned[0].child.kills, ['SIGTERM']);
+  assert.equal(f.spawned.length, 1);
+  const err = await read;
+  assert.equal(err.cancelled, true);
+  assert.equal(f.adapter.status.state, 'ready', 'a cancelled read is not a store fault');
+  assert.deepEqual(await next, []);
+  assert.ok(f.spawned[1].at >= f.spawned[0].closedAt);
+});
+
+test('reads do not count as write jobs; writes and compound jobs do', async (t) => {
+  const f = await hardenedAdapter(t, { script: (args) => behave.ok(args.includes('export') ? '' : '[]') });
+  const before = f.adapter.writeJobs;
+  await f.adapter.loadSnapshot({ all: true });
+  await f.adapter.findByOperation('op_x');
+  assert.equal(f.adapter.writeJobs, before);
+  await f.adapter.close('hive-a', 'done', 'aw:queen').catch(() => {});
+  assert.equal(f.adapter.writeJobs, before + 1);
+});

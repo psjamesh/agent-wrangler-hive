@@ -500,6 +500,7 @@ test('concurrent relaunches preserve a valid existing claim after queen replacem
   const results = await Promise.all(['resume', 'message'].map((reason) => workers.workerLaunchContext({ sid: 'worker-1', task: { id: 'task' }, reason, host: f.host })));
   assert(results.every((r) => !r?.refuse));
   assert.equal(f.live.a.assignee, 'aw:worker-1');
+  await f.rt.snapshots.refresh();
   assert.equal(capacity(f.rt).used, 2);
 });
 
@@ -910,8 +911,8 @@ test('reviewer startup rechecks coordinator authority after a delayed snapshot r
   const f = fixture(1); reviewFixture(f);
   f.host.sessions.spawn = async (opts) => {
     workers.workerBeforeDispatch({ sessionId: 'reviewer', ext: opts.ext.hive, host: f.host });
-    const refresh = f.rt.snapshots.refresh;
-    f.rt.snapshots.refresh = async () => { const out = await refresh(); f.doc().cells.cell.queenSessionId = 'replacement'; return out; };
+    const load = f.rt.beads.loadSnapshot;
+    f.rt.beads.loadSnapshot = async (opts) => { const out = await load(opts); f.doc().cells.cell.queenSessionId = 'replacement'; return out; };
     const result = await workers.workerLaunchContext({ sid: 'reviewer', task: { id: 'task' }, reason: 'spawn', host: f.host });
     assert.match(result?.refuse || '', /queen|coordinator/);
     throw new Error(result.refuse);
@@ -963,8 +964,8 @@ test('worker relaunch releases admission before taking the bead lock needed by a
   let entered; let release;
   const reachedSnapshot = new Promise((resolve) => { entered = resolve; });
   const snapshotGate = new Promise((resolve) => { release = resolve; });
-  const refresh = f.rt.snapshots.refresh; let pause = true;
-  f.rt.snapshots.refresh = async () => { if (pause) { pause = false; entered(); await snapshotGate; } return refresh(); };
+  const load = f.rt.beads.loadSnapshot; let pause = true;
+  f.rt.beads.loadSnapshot = async (opts) => { if (pause) { pause = false; entered(); await snapshotGate; } return load(opts); };
   const resume = workers.workerLaunchContext({ sid: 'worker-1', task: { id: 'task' }, reason: 'resume', host: f.host });
   await reachedSnapshot;
   const status = updateBead(f.rt, f.actor(), { bead_id: 'a', status: 'deferred', resume_review_at: '2099-01-01' });
@@ -2776,7 +2777,7 @@ test('a reviewer startup export timeout leaves a cancelled review and a refused 
   const reading = new Promise(resolve => { reached = resolve; });
   f.host.sessions.spawn = async options => {
     workers.workerBeforeDispatch({ sessionId: 'reviewer', ext: options.ext.hive, host: f.host });
-    f.rt.snapshots.refresh = () => { reached(); return new Promise(() => {}); };
+    f.rt.beads.loadSnapshot = (opts) => { reached(); return new Promise((resolve, reject) => opts?.signal?.addEventListener('abort', () => reject(new Error('cancelled')))); };
     const result = await workers.workerLaunchContext({ sid: 'reviewer', task: { id: 'task' }, reason: 'spawn', host: f.host });
     throw new Error(result.refuse);
   };
@@ -2807,10 +2808,10 @@ test('a reviewer admission timeout before reservation leaves a cancelled retryab
   const f = fixture(); reviewFixture(f);
   let reached;
   const reading = new Promise(resolve => { reached = resolve; });
-  const refresh = f.rt.snapshots.refresh;
-  f.rt.snapshots.refresh = () => {
-    if (Object.keys(f.doc().reviews).length) { reached(); return new Promise(() => {}); }
-    return refresh();
+  const load = f.rt.beads.loadSnapshot;
+  f.rt.beads.loadSnapshot = (opts) => {
+    if (opts?.signal && Object.keys(f.doc().reviews).length) { reached(); return new Promise((resolve, reject) => opts.signal.addEventListener('abort', () => reject(new Error('cancelled')))); }
+    return load(opts);
   };
   const result = reviews.requestReview(f.rt, f.host, f.actor(), { bead_id: 'a', intent: 'review' }).catch(error => error);
   await reading;

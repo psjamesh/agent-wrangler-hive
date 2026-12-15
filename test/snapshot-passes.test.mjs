@@ -93,3 +93,55 @@ test('callers are released when the runtime stops mid-pass', async () => {
   await b;
   assert.equal(gates.length, 1);
 });
+
+test('ensureFresh reuses a snapshot until a Hive write job or hierarchy change starts', async () => {
+  const { beads, gates } = gatedBeads();
+  beads.writeJobs = 0;
+  const cache = createSnapshotCache({ beads });
+  const first = cache.ensureFresh();
+  await flush();
+  assert.equal(gates.length, 1, 'an empty cache reads once');
+  gates[0].resolve();
+  await first;
+  await cache.ensureFresh();
+  await cache.ensureFresh();
+  assert.equal(gates.length, 1, 'nothing changed, so no further read');
+  beads.writeJobs = 1;
+  const afterWrite = cache.ensureFresh();
+  await flush();
+  assert.equal(gates.length, 2, 'a write job makes the snapshot stale');
+  gates[1].resolve();
+  await afterWrite;
+  beads.hierarchy = { generation: 1, writing: false };
+  const afterHierarchy = cache.ensureFresh();
+  await flush();
+  assert.equal(gates.length, 3, 'a hierarchy change makes the snapshot stale');
+  gates[2].resolve();
+  await afterHierarchy;
+});
+
+test('ensureFresh joins a running refresh instead of starting another when no write followed it', async () => {
+  const { beads, gates } = gatedBeads();
+  beads.writeJobs = 3;
+  const cache = createSnapshotCache({ beads });
+  cache.invalidate();
+  await flush();
+  const joined = cache.ensureFresh();
+  gates[0].resolve();
+  await joined;
+  assert.equal(gates.length, 1);
+});
+
+test('ensureFresh always reads when the adapter has no write counter', async () => {
+  const { beads, gates } = gatedBeads();
+  const cache = createSnapshotCache({ beads });
+  const first = cache.ensureFresh();
+  await flush();
+  gates[0].resolve();
+  await first;
+  const second = cache.ensureFresh();
+  await flush();
+  assert.equal(gates.length, 2);
+  gates[1].resolve();
+  await second;
+});

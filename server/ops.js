@@ -1317,11 +1317,12 @@ function requireFolderKindChange(rt, cellId, graph, current, kind) {
   }
 }
 
-export async function claimBead(rt, actor, { bead_id }, { launchId = null, revalidateCapacity = false, validate = () => {} } = {}) {
+export async function claimBead(rt, actor, { bead_id }, { launchId = null, revalidateCapacity = false, validate = () => {}, graph = null } = {}) {
   actor = await waitForWritable(rt, actor);
-  requireNonHelper(rt, actor, 'claim beads');
+  const view = (typeof graph === 'function' ? graph() : graph) || rt.snapshots.graph;
+  requireNonHelper(rt, actor, 'claim beads', view);
   const id = beadIdArg(bead_id, 'bead_id');
-  const { cell, bead } = requireBeadAccess(rt, actor, id);
+  const { cell, bead } = requireBeadAccess(rt, actor, id, view);
   if (cell.rootBeadId === id) throw new HiveError('The hive goal is not claimed; claim a piece of work under it.');
   if (GROUP_KINDS.has(bead.kind)) throw new HiveError(clusterWorkRefusal(id), 'refused');
   if (bead.status === 'closed') throw new HiveError(`Cell ${id} is closed.`);

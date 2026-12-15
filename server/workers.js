@@ -61,12 +61,12 @@ function launchOptions(input) {
   return out;
 }
 
-function coordinatorAuthority(rt, host, actor, { attach = false, beadId = null } = {}) {
+function coordinatorAuthority(rt, host, actor, { attach = false, beadId = null, graph = rt.snapshots.graph } = {}) {
   assertCurrent(rt, host);
   ensureStoreWritable(rt);
   const fresh = resolveCaller(rt, host, actor.sessionId, actor.cell.id);
-  requireNonHelper(rt, fresh, 'launch or reconcile sessions');
-  if (attach && beadId && !COORDINATING_ROLES.has(fresh.role) && holdsBead(rt, host, fresh.sessionId, beadId)) {
+  requireNonHelper(rt, fresh, 'launch or reconcile sessions', graph);
+  if (attach && beadId && !COORDINATING_ROLES.has(fresh.role) && holdsBead(rt, host, fresh.sessionId, beadId, graph)) {
     return fresh;
   }
   requireCoordinator(fresh, attach ? 'attach a session to work it does not hold' : 'launch or reconcile workers');
@@ -91,7 +91,7 @@ function reviewForLaunch(rt, launch, { sid, initial = false } = {}) {
   return r;
 }
 
-function gateAuthority(rt, host, launchId, { sid, task, ext, initial, restoring }, expected = null) {
+function gateAuthority(rt, host, launchId, { sid, task, ext, initial, restoring }, expected = null, graph = rt.snapshots.graph) {
   assertCurrent(rt, host);
   const launch = rt.metadata.read().workerLaunches[launchId];
   const allowed = initial ? ['reserved', 'binding'] : ['binding', 'claimed', 'launched', 'archived', 'uncertain'];
@@ -99,10 +99,10 @@ function gateAuthority(rt, host, launchId, { sid, task, ext, initial, restoring 
   if (expected && ['id', 'cellId', 'taskId', 'beadId', 'requestedBy', 'role', 'reviewId'].some((key) => launch[key] !== expected[key])) throw new HiveError('The worker launch identity changed before startup.');
   if (task?.id !== launch.taskId || (ext?.beadId && ext.beadId !== launch.beadId)) throw new HiveError('This worker launch has a different task or cell.');
   if (host.sessions.get(sid)?.archived && !restoring) {
-    const holder = rt.snapshots.graph.beads[launch.beadId]?.assignee || 'none';
+    const holder = graph.beads[launch.beadId]?.assignee || 'none';
     throw new HiveError(`Archived Hive worker ${sid} cannot be restored safely. Manual restore requires Agent Wrangler host API >=1.95.0 and an explicit restore; scheduled resumes remain refused. Cell ${launch.beadId}; last known claim holder: ${holder}. The queen should check hive_context and, if the claim is stale, release it with hive_release_bead (bead_id: ${launch.beadId}, force: true, and a reason). Then launch a fresh worker with hive_spawn_worker on open, unclaimed work.`);
   }
-  const requester = initial ? coordinatorAuthority(rt, host, { sessionId: launch.requestedBy, cell: { id: launch.cellId } }, { attach: launch.role !== 'worker', beadId: launch.beadId }) : resolveCaller(rt, host, sid, launch.cellId);
+  const requester = initial ? coordinatorAuthority(rt, host, { sessionId: launch.requestedBy, cell: { id: launch.cellId } }, { attach: launch.role !== 'worker', beadId: launch.beadId, graph }) : resolveCaller(rt, host, sid, launch.cellId);
   ensureStoreWritable(rt);
   reviewForLaunch(rt, launch, { sid, initial });
   if (initial && launch.source === 'automatic') {
@@ -229,6 +229,12 @@ async function notifyClaimedElsewhereWake(rt, host, launchId, sid, beadId, holde
   });
 }
 
+// The admission read stays the better view of the hierarchy until a hierarchy
+// write starts; after that the snapshot, which waits for one, is used.
+function admittedScope(rt, admitted) {
+  return admitted.generation === rt.beads.hierarchy?.generation && !rt.beads.hierarchy?.writing ? admitted.graph : rt.snapshots.graph;
+}
+
 export async function workerLaunchContext({ sid, task, ext, reason, host }) {
   if (['assign', 'adopt'].includes(reason)) return;
   const rt = host?.stores?.hive;
@@ -252,11 +258,13 @@ export async function workerLaunchContext({ sid, task, ext, reason, host }) {
       const restoring = reason === 'restore' && hostApiAtLeast(host, 1, 95) && rt.metadata.read().workerLaunches[launchId]?.role === 'worker';
       let actor;
       let launch;
+      let admitted = null;
       await withLock(ADMISSION_LOCK, async () => {
         const context = { sid, task, ext, initial, restoring };
         const expected = rt.metadata.read().workerLaunches[launchId];
-        const graph = await waitForHierarchy(rt, { refresh: true, read: () => rt.beads.loadSnapshot({ all: true }) });
-        const current = gateAuthority(rt, host, launchId, context, expected);
+        const graph = await waitForHierarchy(rt, { read: (signal) => rt.beads.loadSnapshot({ all: true, signal }) });
+        admitted = { graph, generation: rt.beads.hierarchy?.generation };
+        const current = gateAuthority(rt, host, launchId, context, expected, graph);
         const { launch: l, requester } = current;
         if (initial && l.source === 'automatic') assertPickupAuthorization(rt, host, l, graph);
         held = initial || l.role !== 'worker' ? null : heldOpenBead(rt, graph, sid, l);
@@ -265,7 +273,7 @@ export async function workerLaunchContext({ sid, task, ext, reason, host }) {
         const holder = graph.beads[target]?.ownerSessionId;
         otherHolder = !initial && !closedTarget && holder && holder !== sid ? holder : null;
         try {
-          const access = requireBeadAccess(rt, requester, target);
+          const access = requireBeadAccess(rt, requester, target, graph);
           if (access.cell.id !== l.cellId) throw new HiveError('The worker cell moved to another hive.');
           requireLaunchScope(requester, graph, target);
           if (initial && l.role === 'investigator') requireHelperHolder(host, graph, target);
@@ -289,7 +297,7 @@ export async function workerLaunchContext({ sid, task, ext, reason, host }) {
         reserved = true;
       });
       if (launch.role === 'worker') {
-        await claimBead(rt, actor, { bead_id: target }, { launchId: held ? null : launchId, revalidateCapacity: restoring, validate: (context) => {
+        await claimBead(rt, actor, { bead_id: target }, { launchId: held ? null : launchId, revalidateCapacity: restoring, graph: () => admittedScope(rt, admitted), validate: (context) => {
           if (initial && launch.source === 'automatic') assertPickupAuthorization(rt, host, launch, exportedGraph(context), { ownOperationId: context.pickupOperationId, checkHierarchy: false });
           if (initial) {
             const requester = coordinatorAuthority(rt, host, { sessionId: launch.requestedBy, cell: { id: launch.cellId } });
@@ -307,14 +315,15 @@ export async function workerLaunchContext({ sid, task, ext, reason, host }) {
       }
       if (initial && launch.source === 'automatic') {
         assertCurrent(rt, host);
-        const claimedGraph = await waitForHierarchy(rt, { read: () => rt.beads.loadSnapshot({ all: true }) });
+        const claimedGraph = await waitForHierarchy(rt, { read: (signal) => rt.beads.loadSnapshot({ all: true, signal }) });
         assertPickupClaimed(rt, host, launch, claimedGraph, sid);
       }
       await waitForWritable(rt);
-      const fresh = gateAuthority(rt, host, launchId, { sid, task, ext, initial, restoring }, launch);
-      const access = requireBeadAccess(rt, fresh.requester, target);
+      const scope = admittedScope(rt, admitted);
+      const fresh = gateAuthority(rt, host, launchId, { sid, task, ext, initial, restoring }, launch, scope);
+      const access = requireBeadAccess(rt, fresh.requester, target, scope);
       if (access.cell.id !== launch.cellId) throw new HiveError('The worker cell moved to another hive.');
-      requireLaunchScope(fresh.requester, rt.snapshots.graph, target);
+      requireLaunchScope(fresh.requester, scope, target);
       rt.metadata.mutate((d) => {
         const rec = d.workerLaunches[launchId];
         if (rec.state !== 'binding' || rec.sessionId !== sid || (host.sessions.get(sid)?.archived && !restoring)) throw new HiveError('The worker launch was archived or changed before startup.');
@@ -359,7 +368,7 @@ export async function workerLaunchContext({ sid, task, ext, reason, host }) {
         try { await notifyClaimedElsewhereWake(rt, host, launchId, sid, target, otherHolder); }
         catch (noticeError) { rt.log(`hive: could not notify queen of refused resume: ${noticeError.message}`); }
       }
-      const detail = err.hierarchyBusy && !claimApplied ? 'Hive is still catching up with a hierarchy change; it is safe to try again in a moment.' : err.message;
+      const detail = err.hierarchyBusy && !claimApplied ? (err.readQueued ? "Hive's Beads reads are queued behind other work; it is safe to try again in a moment." : 'Hive is still catching up with a hierarchy change; it is safe to try again in a moment.') : err.message;
       const relaunchable = !initial && !RETIRED_LAUNCH_STATES.has(rt?.metadata.read().workerLaunches[launchId]?.state);
       return { refuse: `${refusalPrefix(reason)}: ${detail}`, retryable: Boolean(err.hierarchyBusy) && relaunchable };
     }
@@ -396,10 +405,10 @@ export async function spawnWorker(rt, host, actor, input, { reviewId = null, rol
   let beadTitle = '';
   await withLocks([ADMISSION_LOCK, `bead:${input.bead_id}`], async () => {
     let graph;
-    try { graph = await waitForHierarchy(rt, { refresh: true, read: () => rt.beads.loadSnapshot({ all: true }) }); }
+    try { graph = await waitForHierarchy(rt, { read: (signal) => rt.beads.loadSnapshot({ all: true, signal }) }); }
     catch (err) { if (pickup && (err.hierarchyBusy || rt.snapshots.current?.error)) throw pickupReadUnavailable(err.message); throw err; }
-    actor = coordinator(rt, host, actor, as);
-    const { bead, cell } = requireBeadAccess(rt, actor, input.bead_id);
+    actor = coordinator(rt, host, actor, { ...as, graph });
+    const { bead, cell } = requireBeadAccess(rt, actor, input.bead_id, graph);
     if (cell.id !== actor.cell.id || bead.id === cell.rootBeadId) throw new HiveError('Launch a worker for a cell in this hive, below its goal.');
     if (GROUP_KINDS.has(bead.kind)) throw new HiveError(clusterWorkRefusal(bead.id), 'refused');
     requireLaunchScope(actor, graph, bead.id);

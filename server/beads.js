@@ -247,6 +247,7 @@ export function createBeadsAdapter({
   let jobSeq = 0;
   let commandSeq = 0;
   let runningJob = null;
+  let writeJobs = 0;
   const recent = [];
   const gaps = [];
   let heartbeat = null;
@@ -353,7 +354,7 @@ export function createBeadsAdapter({
     };
   }
 
-  function spawnOnce(exe, args, { cwd, timeout, withBeadsDir = true }) {
+  function spawnOnce(exe, args, { cwd, timeout, withBeadsDir = true, signal = null }) {
     assertCurrent();
     const job = runningJob;
     const startedAt = now();
@@ -435,16 +436,29 @@ export function createBeadsAdapter({
         return;
       }
       d.pid = child?.pid ?? null;
-      child?.on?.('exit', (code, signal) => {
+      child?.on?.('exit', (code, sig) => {
         exited = true;
         if (typeof code === 'number') d.exitCode = code;
-        if (signal) d.signal = signal;
-        if (settled || !d.timedOut) return;
+        if (sig) d.signal = sig;
+        if (settled || !(d.timedOut || d.cancelled)) return;
         arm(STREAM_CLOSE_MS, destroyStreams);
       });
       child?.stdin?.end();
       if (!settled && timeout) arm(timeout, deadline);
+      const cancel = () => {
+        if (settled || d.cancelled || d.timedOut) return;
+        d.cancelled = true;
+        if (exited) return destroyStreams();
+        send('SIGTERM');
+        arm(TERM_GRACE_MS, kill);
+      };
+      if (signal?.aborted) cancel();
+      else signal?.addEventListener?.('abort', cancel, { once: true });
     });
+  }
+
+  function cancelledError() {
+    return new BeadsError('busy', 'A Beads read was cancelled before it finished because its caller stopped waiting; nothing was changed.', { noWrite: true, cancelled: true });
   }
 
   function expiredError(job) {
@@ -458,7 +472,11 @@ export function createBeadsAdapter({
   // Reads age by awake time, so a read queued across a host sleep still runs
   // at wake. Writes and compound jobs age by wall time: a write whose caller
   // gave up during a sleep must not land later.
-  function enqueue(fn, { deadlineMs = WRITE_QUEUE_DEADLINE_MS, awake = false } = {}) {
+  // A signal only drops or stops read-only jobs: a queued job is settled
+  // without starting and a running read is signalled; its queue slot stays held
+  // until the child exits.
+  function enqueue(fn, { deadlineMs = WRITE_QUEUE_DEADLINE_MS, awake = false, signal = null } = {}) {
+    if (signal?.aborted) return Promise.reject(cancelledError());
     if (pending >= MAX_QUEUE) return Promise.reject(new BeadsError('busy', 'Too many Beads operations are queued; try again shortly.', { noWrite: true }));
     const job = { id: `job-${++jobSeq}`, queuedAt: now(), depth: pending, state: 'queued', timer: null, armedAt: 0, armedMs: 0 };
     const age = () => now() - job.queuedAt - (awake ? gapBetween(job.queuedAt, now()) : 0);
@@ -495,12 +513,21 @@ export function createBeadsAdapter({
       };
       const armExpiry = (ms) => { job.armedAt = now(); job.armedMs = ms; job.timer = timers.setTimeout(expire, ms); };
       armExpiry(deadlineMs);
+      const drop = () => {
+        if (job.state !== 'queued') return;
+        job.state = 'cancelled';
+        if (job.timer !== null) timers.clearTimeout(job.timer);
+        settle(reject, cancelledError());
+      };
+      signal?.addEventListener?.('abort', drop, { once: true });
       queue = queue.then(async () => {
         if (job.state === 'queued' && age() >= deadlineMs) expire();
         if (job.state !== 'queued') return;
+        signal?.removeEventListener?.('abort', drop);
         timers.clearTimeout(job.timer);
         job.timer = null;
         job.state = 'running';
+        if (!awake) writeJobs += 1;
         runningJob = job;
         try {
           settle(resolve, await fn(job));
@@ -528,13 +555,14 @@ export function createBeadsAdapter({
     return sameIdentity(identityOf(exe), state.identity.file);
   }
 
-  function run(args, { write = false, raw = false, probing = false, timeout, cwd = workspaceDir, exe = state.executable, withBeadsDir = true } = {}) {
+  function run(args, { write = false, raw = false, probing = false, timeout, cwd = workspaceDir, exe = state.executable, withBeadsDir = true, signal = null } = {}) {
     if (!exe) return Promise.reject(new BeadsError('setup-required', state.detail || 'bd is not available.'));
     const argv = write || raw ? args : ['--readonly', ...args];
+    const readSignal = write || raw ? null : signal;
     return enqueue(() => {
       if (!probing && invalidated(exe)) return STALE;
-      return spawnOnce(exe, argv, { cwd, withBeadsDir, timeout: timeout ?? (write ? WRITE_TIMEOUT_MS : READ_TIMEOUT_MS) });
-    }, write || raw ? { deadlineMs: WRITE_QUEUE_DEADLINE_MS } : { deadlineMs: READ_QUEUE_DEADLINE_MS, awake: true });
+      return spawnOnce(exe, argv, { cwd, withBeadsDir, signal: readSignal, timeout: timeout ?? (write ? WRITE_TIMEOUT_MS : READ_TIMEOUT_MS) });
+    }, write || raw ? { deadlineMs: WRITE_QUEUE_DEADLINE_MS } : { deadlineMs: READ_QUEUE_DEADLINE_MS, awake: true, signal: readSignal });
   }
 
   function invalidated(exe) {
@@ -737,9 +765,10 @@ export function createBeadsAdapter({
   const initialize = (opts) => exclusive(() => initializeNow(opts));
   const upgradeStore = (opts) => exclusive(() => upgradeNow(opts));
 
-  async function loadSnapshot({ all = false } = {}) {
+  async function loadSnapshot({ all = false, signal = null } = {}) {
     requireReady();
-    const res = await run(all ? ['export', '--all'] : ['export']);
+    const res = await run(all ? ['export', '--all'] : ['export'], { signal });
+    if (res.diagnostics?.cancelled) throw cancelledError();
     if (typeof res.code === 'number' && res.code !== 0 && !res.timedOut && res.started && !res.stale && state.state === 'ready') {
       setState({ ...state, state: 'error', identity: null, detail: `bd could not read the store: ${failureText(res)}. Recheck once it is fixed.`, checkedAt: Date.now() }, { fromRefresh: true });
     }
@@ -1151,6 +1180,7 @@ export function createBeadsAdapter({
     binaryChanged: () => binaryFingerprint() !== probedFingerprint,
     get recentCommands() { return recent.slice(); },
     get hierarchy() { return { generation: hierarchyGeneration, writing: hierarchyWrites > 0 }; },
+    get writeJobs() { return writeJobs; },
     onHierarchySettled(listener) {
       hierarchyListeners.add(listener);
       return () => hierarchyListeners.delete(listener);

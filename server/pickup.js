@@ -17,6 +17,7 @@ import { hasOpenRequest } from './human-wait.js';
 const UNSETTLED = new Set(['pending', 'partial', 'uncertain']);
 const ATTENTION = new Set(['uncertain', 'refused', 'abandoned', 'cancelled']);
 const MAX_PRESTART_RETRIES = 2;
+const PASS_MIN_GAP_MS = 2000;
 
 export function pickupReadUnavailable(message) {
   return Object.assign(new HiveError(message, 'refused'), { pickupRetryable: true });
@@ -465,12 +466,33 @@ async function notifyAttempts(rt, host) {
   }
 }
 
+// Candidates come from the cached snapshot, so a pass where nothing is
+// eligible starts no Beads read. A hive with candidates is rechecked against one
+// export shared across the pass until a Hive write starts or the hierarchy moves.
+function sharedPickupRead(rt) {
+  let held = null;
+  return async () => {
+    const h = rt.beads.hierarchy;
+    if (held && !h?.writing && held.generation === h?.generation && typeof rt.beads.writeJobs === 'number' && held.writes === rt.beads.writeJobs) return held.graph;
+    const generation = h?.generation;
+    const writes = rt.beads.writeJobs;
+    const graph = await rt.beads.loadSnapshot({ all: true });
+    held = { graph, generation, writes };
+    return graph;
+  };
+}
+
+function pickupCandidates(rt, host, cell, graph, at) {
+  return [...descendantIds(graph.beads, cell.rootBeadId)].map(id => graph.beads[id]).filter(b => b && (defaultPickupCandidate(rt, cell, b, graph, null, at) || pickupState(rt, host, cell, b, graph, { now: at, ignoreProfileHold: true }).eligible))
+    .sort((a, b) => (a.priority ?? 9) - (b.priority ?? 9) || (a.pickup?.armedAt || 0) - (b.pickup?.armedAt || 0) || a.id.localeCompare(b.id));
+}
+
 export function createPickupDispatcher({ runtime: rt, host, now = Date.now }) {
-  let running = null, timer = null, stopped = false;
+  let running = null, timer = null, stopped = false, again = false, startedAt = -Infinity;
   const active = () => !stopped && isCurrent(rt, host);
   async function pass() {
     if (!active() || rt.metadata.error || rt.beads.status.state !== 'ready') return;
-    await rt.snapshots.refresh();
+    await rt.snapshots.ensureFresh();
     if (!active() || rt.snapshots.current.error || rt.snapshots.hierarchyCurrent === false) return;
     await rt.watchdog?.run();
     if (!active()) return;
@@ -483,17 +505,19 @@ export function createPickupDispatcher({ runtime: rt, host, now = Date.now }) {
     const index = cells.findIndex(c => c.id === cursor);
     const ordered = [...cells.slice(index + 1), ...cells.slice(0, index + 1)];
     let starts = 0;
+    const read = sharedPickupRead(rt);
     for (const candidate of ordered) {
       if (!active() || starts >= 2) return;
-      let graph = await rt.beads.loadSnapshot({ all: true });
-      if (!active()) return;
+      if (rt.snapshots.current.error || rt.snapshots.hierarchyCurrent === false) return;
       const cell = rt.metadata.cell(candidate.id);
       if (cellReasons(rt, host, cell).length) continue;
-      rt.metadata.mutate(d => {
-        for (const [id, problem] of Object.entries(d.defaultPickupProblems || {})) if (problem.cellId === cell.id && !defaultPickupCandidate(rt, cell, graph.beads[id], graph, null, now())) delete d.defaultPickupProblems[id];
-      });
-      const beads = [...descendantIds(graph.beads, cell.rootBeadId)].map(id => graph.beads[id]).filter(b => b && (defaultPickupCandidate(rt, cell, b, graph, null, now()) || pickupState(rt, host, cell, b, graph, { now: now(), ignoreProfileHold: true }).eligible))
-        .sort((a, b) => (a.priority ?? 9) - (b.priority ?? 9) || (a.pickup?.armedAt || 0) - (b.pickup?.armedAt || 0) || a.id.localeCompare(b.id));
+      let graph = rt.snapshots.graph;
+      const settled = Object.entries(rt.metadata.read().defaultPickupProblems || {}).filter(([id, problem]) => problem.cellId === cell.id && !defaultPickupCandidate(rt, cell, graph.beads[id], graph, null, now())).map(([id]) => id);
+      if (settled.length) rt.metadata.mutate(d => { for (const id of settled) delete d.defaultPickupProblems?.[id]; });
+      if (!pickupCandidates(rt, host, cell, graph, now()).length) continue;
+      graph = await read();
+      if (!active()) return;
+      const beads = pickupCandidates(rt, host, cell, graph, now());
       for (let bead of beads) {
         try {
           if (!bead.pickup?.armToken) {
@@ -504,7 +528,7 @@ export function createPickupDispatcher({ runtime: rt, host, now = Date.now }) {
             const intent = [profile.intent || 'Own this bounded deliverable. Report results and questions to the current queen by Agent Wrangler mail.', template].filter(Boolean).join('\n\n');
             await setPickup(rt, host, resolveCaller(rt, host, cell.queenSessionId, cell.id), { bead_id: bead.id, ready: true, profile: { ...profile, intent } }, { automatic: true, now });
             if (!active()) return;
-            graph = await rt.beads.loadSnapshot({ all: true });
+            graph = await read();
             if (!active()) return;
             bead = graph.beads[bead.id];
             rt.metadata.mutate(d => { if (d.defaultPickupProblems) delete d.defaultPickupProblems[bead.id]; });
@@ -547,12 +571,19 @@ export function createPickupDispatcher({ runtime: rt, host, now = Date.now }) {
     run() {
       if (!active()) return Promise.resolve();
       if (running) return running;
-      running = pass().catch(err => { if (active()) rt.log(`hive: pickup pass failed: ${err.message}`); }).finally(() => { running = null; });
+      again = false;
+      startedAt = Date.now();
+      running = pass().catch(err => { if (active()) rt.log(`hive: pickup pass failed: ${err.message}`); }).finally(() => {
+        running = null;
+        if (again) dispatcher.schedule();
+      });
       return running;
     },
     schedule() {
-      if (!active() || timer) return;
-      timer = setTimeout(() => { timer = null; dispatcher.run(); }, 20);
+      if (!active()) return;
+      if (running) { again = true; return; }
+      if (timer) return;
+      timer = setTimeout(() => { timer = null; dispatcher.run(); }, Math.max(20, startedAt + PASS_MIN_GAP_MS - Date.now()));
       timer.unref?.();
     },
     stop() { stopped = true; clearTimeout(timer); timer = null; },

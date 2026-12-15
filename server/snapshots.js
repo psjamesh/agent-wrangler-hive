@@ -18,6 +18,7 @@ export function createSnapshotCache({ beads, onChange = () => {}, log = () => {}
   const waiters = [];
   let lastErrorAt = 0;
   let loadedGeneration = null;
+  let loadedWrites = null;
 
   async function doRefresh() {
     if (!isCurrent()) return current;
@@ -29,6 +30,7 @@ export function createSnapshotCache({ beads, onChange = () => {}, log = () => {}
       return current;
     }
     const generation = beads.hierarchy?.generation ?? null;
+    const writes = beads.writeJobs ?? null;
     try {
       const { snapshotError = null, ...loaded } = await beads.loadSnapshot();
       if (!isCurrent()) return current;
@@ -36,11 +38,13 @@ export function createSnapshotCache({ beads, onChange = () => {}, log = () => {}
       current = { revision: current.revision + 1, loadedAt: Date.now(), error: snapshotError, graph };
       if (snapshotError) lastErrorAt = Date.now();
       loadedGeneration = generation;
+      loadedWrites = writes;
     } catch (err) {
       if (!isCurrent()) return current;
       lastErrorAt = Date.now();
       log(`hive: snapshot refresh failed: ${err.message}${err.diagnostics ? ` ${JSON.stringify(err.diagnostics)}` : ''}`);
       current = { ...current, revision: current.revision + 1, error: err.message, errorDetail: err.diagnostics || null };
+      loadedWrites = null;
     }
     onChange(current);
     return current;
@@ -85,7 +89,7 @@ export function createSnapshotCache({ beads, onChange = () => {}, log = () => {}
   };
   beads.onHierarchySettled?.(invalidate);
 
-  return {
+  const api = {
     get current() { return current; },
     get graph() { return current.graph; },
     // True only when the graph comes from a successful read that started
@@ -97,6 +101,16 @@ export function createSnapshotCache({ beads, onChange = () => {}, log = () => {}
         && beads.status.state === 'ready' && loadedGeneration === h.generation);
     },
     refresh,
+    // Reuses the snapshot when no Hive write job has started since its read
+    // was queued; otherwise waits for a refresh. Changes made outside Hive
+    // reach it through refresh(), invalidate() or the periodic sweep.
+    async ensureFresh() {
+      if (running) await running.catch(() => {});
+      if (!isCurrent()) return current;
+      const writes = beads.writeJobs;
+      if (typeof writes === 'number' && loadedWrites === writes && !current.error && api.hierarchyCurrent) return current;
+      return refresh();
+    },
     invalidate,
     maybeRefresh() {
       if (running) return;
@@ -104,4 +118,5 @@ export function createSnapshotCache({ beads, onChange = () => {}, log = () => {}
       this.invalidate();
     },
   };
+  return api;
 }

@@ -98,10 +98,29 @@ test('hierarchy admission bounds a stuck export and leaves no write behind', asy
   f.setRead(() => new Promise(() => {}));
   await assert.rejects(waitForHierarchy(f.rt, { timeoutMs: 20 }), error => {
     assert.equal(error.code, 'busy');
-    assert.match(error.message, /safe to retry.*1 second/i);
+    assert.match(error.message, /hierarchy change.*safe to retry in a few seconds/i);
     return true;
   });
   assert.equal(f.calls, 0);
+  assert.deepEqual(f.doc.operations, {});
+});
+
+test('a timed-out admission read is cancelled and reported as queued reads, not a hierarchy change', async () => {
+  const { waitForHierarchy } = await import('../server/access.js');
+  const f = fixture();
+  await f.rt.snapshots.refresh();
+  assert.equal(f.rt.snapshots.hierarchyCurrent, true);
+  let seen = null;
+  const read = (signal) => { seen = signal; return new Promise(() => {}); };
+  await assert.rejects(waitForHierarchy(f.rt, { read, timeoutMs: 20 }), error => {
+    assert.equal(error.code, 'busy');
+    assert.equal(error.hierarchyBusy, true);
+    assert.equal(error.readQueued, true);
+    assert.match(error.message, /Beads reads are queued behind other work/);
+    assert.doesNotMatch(error.message, /hierarchy change/);
+    return true;
+  });
+  assert.equal(seen?.aborted, true);
   assert.deepEqual(f.doc.operations, {});
 });
 

@@ -20,8 +20,8 @@ function liveSession(host, sessionId) {
   return Boolean(s && !s.archived && s.status !== 'exited');
 }
 
-export function holdsBead(rt, host, sessionId, beadId) {
-  const bead = rt.snapshots.graph.beads[beadId];
+export function holdsBead(rt, host, sessionId, beadId, graph = rt.snapshots.graph) {
+  const bead = graph.beads[beadId];
   return Boolean(bead && bead.status !== 'closed' && bead.assignee === actorFor(sessionId) && liveSession(host, sessionId));
 }
 
