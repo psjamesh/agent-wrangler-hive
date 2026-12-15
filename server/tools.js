@@ -189,10 +189,8 @@ function compactBead(rt, b, { full, cell, brief = false }) {
     updated_at: b.updatedAt,
   };
   if (full) {
-    if (!brief) {
-      out.goal = b.goal || undefined;
-      out.acceptance = b.acceptance || undefined;
-    }
+    out.goal = b.goal || undefined;
+    out.acceptance = b.acceptance || undefined;
     out.summary = b.summary || undefined;
     if (!brief) out.evidence = b.evidence.slice(-10);
     out.attached_sessions = attachmentsFor(rt, rt.host, b.id);
@@ -375,7 +373,7 @@ export const contextTool = hiveTool({
     include_closed: z.boolean().optional().describe('Hive scope only: include every closed cell. Otherwise the compact view leaves them out and detail full shows the 20 most recent.'),
     bead_id: beadId.optional().describe('Cell to focus on. With scope bead, restrict the read to this cell; otherwise also return it in full as focus.'),
     retitle_backlog: z.boolean().optional().describe('Also return retitle_backlog: topics the human started that still carry Hive\'s automatic name and that the queen has already answered, newest first, for renaming with hive_update_thread.'),
-    detail: z.enum(['compact', 'full']).optional().describe('Hive scope only. compact (default) keeps every attention item, open cells without goal, acceptance or evidence, PRs not merged or closed, the last few messages and unsettled requests; closed cells, other PRs, older messages and settled requests are left to detail reads. full returns everything as before.'),
+    detail: z.enum(['compact', 'full']).optional().describe('Hive scope only. compact (default) keeps every attention item, open cells with goal and acceptance but without evidence, PRs not merged or closed, the last few messages and unsettled requests; closed cells, other PRs, older messages and settled requests are left to detail reads. full returns everything as before.'),
     history: strictObject({
       thread_id: z.string().min(1).max(80),
       before: z.string().min(1).max(80).optional().describe('message_id to page back from; use next_before from the previous page.'),

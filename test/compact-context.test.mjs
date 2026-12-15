@@ -61,7 +61,9 @@ test('hive_context defaults to the compact view; detail full and include_closed 
   assert.equal(ctx.queen_launches, undefined);
   const work = ctx.beads.find(b => b.bead_id === 'work');
   assert.equal(work.summary, 'Current summary');
-  assert.equal(work.goal, undefined);
+  assert.equal(work.goal, 'Goal of work');
+  assert.equal(work.acceptance, 'Acceptance of work');
+  assert.equal(ctx.beads.find(b => b.bead_id === 'cluster').goal, 'Goal of cluster');
   assert.equal(work.evidence, undefined);
   assert.equal(work.evidence_count, 5);
 
