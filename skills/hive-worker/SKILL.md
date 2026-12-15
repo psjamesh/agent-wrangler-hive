@@ -87,6 +87,39 @@ On host API ^1.95.0, a manual `restore_session` can restart an archived worker w
 
 If restore is refused, the queen should check `hive_context` and reconcile any stale claim with `hive_release_bead` (`force: true` and a reason) before launching a fresh worker with `hive_spawn_worker` on open, unclaimed work. A fresh worker starts a new conversation; include the relevant findings and remaining work in its brief.
 
+## Result mail
+
+When your work reaches a decision point, mail whoever briefed you one typed result: ready, blocked or investigation done. Keep the facts the next decision needs inline. Put logs, reproduction steps and full evidence on the cell or in an artifact, and point to the exact evidence label or `path#section`; a bare link is not evidence. Never send the same long body by mail and in a Hive post. Aim for 6–10 lines, but never drop a gap, a failed, pending or excluded check, or a caveat to save space. Write `none` or `unknown` explicitly; an unknown required gate means not ready.
+
+```text
+READY — <cell>: <outcome>; <PR url>; head <full SHA>
+Next: <I merge under repository policy | queen requests merge approval>
+Review: <round, verdict, approved full SHA>
+Checks at <UTC time>: required <name: result on this head>; other <pending, failed or excluded, and why>
+Verification: <key test counts or acceptance measurement, and how>
+Gaps: <unmet acceptance, skipped coverage, dependencies; or none>
+Delivery: <claim owner; install or activation obligation and its owner>
+Evidence: <cell evidence label; artifact path#section>
+```
+
+```text
+BLOCKED — <cell>: <operation and blocker>; request <id or none>
+State: <what cannot proceed; changes already made, or none>
+Need: <one decision or action; recommended recovery; session that must act>
+Verified: <bounded check and its result>
+Continuation: <owner and resume condition>; evidence <label or path#section>
+```
+
+```text
+INVESTIGATION DONE — <cell>: <verdict and recommendation>
+Decision: <request id, or none>
+Evidence: <1–3 decisive numbers with units, window, measured or estimated>
+Limits: <confidence, unknowns, what would change the recommendation>
+Artifact: <path#section>; cell evidence <label>; next <owner and action>
+```
+
+READY means ready for the named next step. It never grants merge approval, and any head change makes it stale. Decisions and approvals still go through `hive_request_input`; mail may name the request but is not a second approval channel.
+
 ## Finish or hand off
 
 - Closure releases dependents for automatic pickup: **closed means delivered**. Follow the repository’s delivery boundary and keep responsibility through verified installation or recorded delegation to its documented automatic route. Record that delegation and its remaining operational obligation; do not claim a running revision without verification. Opening a PR or passing review is not delivery. By default, a queen delivery handoff records `merge-wait` or `install-wait`, the remaining steps and `waiting_for`, then releases the claim with `hive_release_bead(status: "open")`.

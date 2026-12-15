@@ -102,6 +102,7 @@ test('Claude and Codex worker launches add no denied tools and record unrestrict
   assert(calls.every((c) => !('disallowedTools' in c)));
   assert.doesNotMatch(calls[0].intent, /are denied|cannot restrict for this provider/);
   assert.match(calls[0].intent, /do not use spawn_session, spawn_workflow or schedule_session; they leave the session untracked/);
+  assert.match(calls[0].intent, /by Agent Wrangler mail, using the hive-worker skill's result mail templates/);
   await workers.spawnWorker(f.rt, f.host, f.actor(), { bead_id: 'a', intent: 'again', agent: 'codex' }).catch(() => {});
   f.live.a.assignee = null; f.live.a.status = 'open';
   await workers.spawnWorker(f.rt, f.host, f.actor(), { bead_id: 'a', intent: 'codex build', agent: 'codex' });
