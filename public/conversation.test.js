@@ -665,6 +665,24 @@ test('topics and messages omit copy controls while resolving a link opens histor
   assert.equal(f.ui.cellId(), null);
 });
 
+test('a link to an older message opens it while the hive\'s full conversation is still loading', (t) => {
+  const f = fixture(t);
+  const thread = { id: 'thr_target', title: 'An older topic', count: 30, retained: 30 };
+  const old = { id: 'msg_old', threadId: thread.id, author: 'session', sessionId: 'queen', text: 'Older', n: 3, at: 3, ack: { required: true, rev: 0, state: { kind: 'read' } } };
+  const latest = { id: 'msg_new', threadId: thread.id, author: 'session', sessionId: 'queen', text: 'Newest', n: 30, at: 30, ack: { required: true, rev: 0, state: null } };
+  f.cell.threads = [thread];
+  f.cell.messages = [latest];
+  f.cell.detailLoading = true;
+  f.ui.openDeepLink({ cellId: f.cell.id, thread, messageId: old.id, messages: [old], more: true, anchorN: 4 }, f.hive.metaEpoch);
+  let out = f.draw();
+  assert.equal(out.list.querySelector('.is-link-target')?.dataset.id, old.id);
+  f.cell.messages = [old, latest];
+  delete f.cell.detailLoading;
+  out = f.draw();
+  assert.equal(out.list.querySelector('.is-link-target')?.dataset.id, old.id);
+  assert.deepEqual(out.list.querySelectorAll('.hive-message').map(m => m.dataset.id), [old.id, latest.id]);
+});
+
 test('delayed link replies and timeouts preserve navigation made after the lookup started', (t) => {
   const previousWindow = globalThis.window;
   t.after(() => { globalThis.window = previousWindow; });

@@ -36,10 +36,18 @@ export function overlayDetail(cell, got) {
   return { ...cell, messages, requests: currentRequests(cell, got.requests) };
 }
 
-export function createCellDetails({ send, onChange, now = () => Date.now() }) {
+export function createCellDetails({ send, onChange, now = () => Date.now(), later = (fn, ms) => setTimeout(fn, ms), cancel = (t) => clearTimeout(t) }) {
   const held = new Map();
   const inflight = new Map();
   const asked = new Map();
+  const retries = new Map();
+  const unretry = (cellId) => { if (retries.has(cellId)) cancel(retries.get(cellId)); retries.delete(cellId); };
+  const retry = (cellId) => {
+    unretry(cellId);
+    const t = later(() => { retries.delete(cellId); onChange(); }, RETRY_MS);
+    t?.unref?.();
+    retries.set(cellId, t);
+  };
   let version = 0;
   let memo = null;
 
@@ -49,10 +57,11 @@ export function createCellDetails({ send, onChange, now = () => Date.now() }) {
     if (last && last.key === want && last.epoch === epoch && (last.ok || now() - last.at < RETRY_MS)) return;
     asked.set(cellId, { key: want, epoch, at: now(), ok: false });
     inflight.set(cellId, want);
+    unretry(cellId);
     const known = held.get(cellId);
     send({ type: 'hive-cell-detail', cellId, ...(known && known.epoch === epoch ? { known: known.key } : {}) }, { quiet: true, onReply: (frame) => {
       inflight.delete(cellId);
-      if (!frame?.ok || frame.metaEpoch !== epoch) { onChange(); return; }
+      if (!frame?.ok || frame.metaEpoch !== epoch) { retry(cellId); onChange(); return; }
       if (!frame.unchanged) {
         held.set(cellId, { epoch, key: frame.key, data: frame });
         version += 1;
@@ -67,8 +76,8 @@ export function createCellDetails({ send, onChange, now = () => Date.now() }) {
     apply(hive, cellId) {
       const cell = cellId ? hive?.cells?.[cellId] : null;
       if (!cell?.detailKey) return hive;
-      const drop = (id) => { held.delete(id); asked.delete(id); };
-      for (const id of [...held.keys(), ...asked.keys()]) if (id !== cellId) drop(id);
+      const drop = (id) => { held.delete(id); asked.delete(id); unretry(id); };
+      for (const id of [...held.keys(), ...asked.keys(), ...retries.keys()]) if (id !== cellId) drop(id);
       const epoch = hive.metaEpoch;
       let got = held.get(cellId);
       if (got && got.epoch !== epoch) { drop(cellId); got = null; }

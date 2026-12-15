@@ -94,8 +94,10 @@ test('hive-cell-detail serves the cached detail and repeats nothing the tab hold
 function board() {
   const sent = [];
   let clock = 0, changes = 0;
-  const details = createCellDetails({ send: (frame, opts) => sent.push({ frame, opts }), onChange: () => { changes += 1; }, now: () => clock });
-  return { sent, details, tick: ms => { clock += ms; }, changes: () => changes };
+  const timers = new Set();
+  const details = createCellDetails({ send: (frame, opts) => sent.push({ frame, opts }), onChange: () => { changes += 1; }, now: () => clock, later: (fn, ms) => { const t = { fn, at: clock + ms }; timers.add(t); return t; }, cancel: t => timers.delete(t) });
+  const tick = ms => { clock += ms; for (const t of [...timers]) if (t.at <= clock) { timers.delete(t); t.fn(); } };
+  return { sent, details, tick, timers, changes: () => changes };
 }
 
 const compactHive = (key, extra = {}) => ({
@@ -208,4 +210,40 @@ test('a held request the graph has since settled takes the graph\'s marks', asyn
   assert.equal(out.requests.r.title, 'Choose');
   assert.equal(out.requests.r.state, 'answered');
   assert.equal(Object.values(out.requests).filter(needsHuman).length, 0);
+});
+
+test('a failed load wakes the open hive to retry without waiting for another graph', () => {
+  const b = board();
+  const hive = compactHive('k1');
+  b.details.apply(hive, 'live');
+  b.sent[0].opts.onReply({ ok: false, error: 'timeout', timeout: true });
+  assert.equal(b.timers.size, 1);
+  const before = b.changes();
+  b.tick(4999);
+  assert.equal(b.changes(), before);
+  b.tick(1);
+  assert.equal(b.changes(), before + 1, 'the retry rerenders once');
+  b.details.apply(hive, 'live');
+  assert.equal(b.sent.length, 2);
+  b.sent[1].opts.onReply({ ok: false, error: 'busy' });
+  b.details.apply(hive, 'other');
+  assert.equal(b.timers.size, 0, 'leaving the hive cancels its retry');
+});
+
+test('the board graph keeps in full every request the Needs you views count', () => {
+  const f = fixture();
+  const states = [['open'], ['answered', 'pending'], ['answered', 'failed'], ['answered', 'uncertain'], ['answered', 'delivered'], ['closed'], ['dismissed']];
+  const audiences = [['human'], ['queen'], ['route-repair', { forwarded: true }], ['route-repair', { routeReason: 'no-queen' }], ['route-repair', {}]];
+  let n = 0;
+  for (const [state, delivery] of states) for (const [audience, extra = {}] of audiences) {
+    const id = `x${n++}`;
+    f.doc.requests[id] = { id, cellId: 'live', audience, ...extra, state, createdAt: 600 + n, title: id, body: id, threadId: tid('topic29'), messageId: `m29-${n % 4}`, requesterSessionId: 'worker', ...(delivery ? { answer: { author: 'human', text: 'ok' }, delivery: { state: delivery, attempts: [{ id: 'a1' }] } } : {}) };
+  }
+  const full = f.project();
+  const { graph } = compactForBoard(full);
+  const ui = uiFor();
+  const ctx = h => ({ hive: h, graph: { sessions: [] }, ui });
+  assert.deepEqual(needsRows(ctx(graph), [graph.cells.live]), needsRows(ctx(full), [full.cells.live]));
+  assert.deepEqual(cellMetrics(ctx(graph), graph.cells.live), cellMetrics(ctx(full), full.cells.live));
+  for (const [id, r] of Object.entries(full.cells.live.requests)) assert.ok(graph.cells.live.requests[id] || graph.cells.live.requestMarks[id]?.state === r.state, id);
 });
