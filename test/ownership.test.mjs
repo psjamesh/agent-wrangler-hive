@@ -581,6 +581,48 @@ test('repeated rounds of changes requested notify the builder each time and keep
   assert.equal(f.live.a.metadata.hive_evidence.length, 3);
 });
 
+test('an approved verdict is delivered to the builder once, through host.deliver so a dormant builder wakes', async () => {
+  const f = fixture(1); reviewFixture(f); await dispatchFixture(f);
+  const sent = []; f.host.deliver = async (sid, text) => { sent.push({ sid, text }); return { mode: 'dormant' }; };
+  const { give, record } = await reviewRounds(f);
+  await give('approved', 'c1', 'Looks right');
+  await give('approved', 'c1', 'Looks right');
+  const builder = f.actor().sessionId;
+  const approvals = sent.filter((m) => /Review of a approved at commit c1/.test(m.text));
+  assert.equal(approvals.length, 1);
+  assert.equal(approvals[0].sid, builder);
+  assert.match(approvals[0].text, /Looks right/);
+  assert.equal(record().delivery.state, 'delivered');
+});
+
+test('recovery never sends legacy, carried or superseded approvals to the builder', async () => {
+  const f = fixture(1); reviewFixture(f); await dispatchFixture(f);
+  const sent = []; f.host.deliver = async (sid, text) => { sent.push({ sid, text }); return { mode: 'live' }; };
+  const { give, out } = await reviewRounds(f);
+  await give('approved', 'c1', 'Looks right');
+  const approvals = () => sent.filter((m) => /Review of a approved/.test(m.text)).length;
+  assert.equal(approvals(), 1);
+  const resend = async (edit) => {
+    f.rt.metadata.mutate((d) => { const r = d.reviews[out.review_id]; delete r.delivery; edit(r, d); });
+    await reviews.recoverReviews(f.rt, f.host);
+  };
+  // An approval recorded before builders were told (no notifyBuilder marker).
+  await resend((r) => { delete r.verdict.notifyBuilder; });
+  assert.equal(approvals(), 1);
+  // A pure-rebase carry: approval-follow owns that notice.
+  await resend((r) => { r.verdict = { ...r.verdict, notifyBuilder: true, carriedFrom: { round: 1, commit: 'c1' } }; });
+  assert.equal(approvals(), 1);
+  // An approval superseded by a newer review of the same work.
+  await resend((r, d) => {
+    delete r.verdict.carriedFrom;
+    d.reviews.newer = { id: 'newer', cellId: r.cellId, workBeadId: r.workBeadId, state: 'changes_requested', createdAt: (r.createdAt || 0) + 1 };
+  });
+  assert.equal(approvals(), 1);
+  // The current, reviewer-given approval is still sent once on recovery.
+  await resend((r, d) => { delete d.reviews.newer; });
+  assert.equal(approvals(), 2);
+});
+
 test('an identical repeat of the latest round stays idempotent and a conflicting verdict for the same commit is refused', async () => {
   const f = fixture(1); reviewFixture(f); await dispatchFixture(f);
   const { give, record } = await reviewRounds(f);

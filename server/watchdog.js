@@ -25,8 +25,9 @@ import { closeoutAttention, syncCloseouts } from './closeouts.js';
 import { DRIFT_KINDS, driftFlags, markDriftNotice, syncThreadDrift } from './thread-drift.js';
 import { humanMergeAsk, mergeWaitSubject } from './merge-wait.js';
 import { deliverMergeNotices, mergeNoticeFlags } from './merge-notices.js';
+import { stillUnread, unreadMailCandidates, unreadMailReason, wakeable, wakeReceipt, wakeText } from './unread-mail.js';
 
-export const WATCHDOG_DEFAULTS = Object.freeze({ workerMinutes: 30, idleMinutes: 30, reviewMinutes: 60, messageMinutes: 30, queenResponseMinutes: 30, waitHours: 24, deferredDays: 7, untrackedMinutes: 30, waitGraceMinutes: 30, humanWaitMinutes: 10, mergeWaitMinutes: 10, pickupHeldMinutes: 5, idleReadyMinutes: 15, escalateMinutes: 30 });
+export const WATCHDOG_DEFAULTS = Object.freeze({ workerMinutes: 30, idleMinutes: 30, reviewMinutes: 60, messageMinutes: 30, queenResponseMinutes: 30, waitHours: 24, deferredDays: 7, untrackedMinutes: 30, waitGraceMinutes: 30, humanWaitMinutes: 10, mergeWaitMinutes: 10, unreadMailMinutes: 10, pickupHeldMinutes: 5, idleReadyMinutes: 15, escalateMinutes: 30 });
 const DAY_MS = 86400000;
 const FOLLOW_GRACE_MS = 15 * 60000;
 const stamp = value => typeof value === 'number' && Number.isFinite(value) ? value : typeof value === 'string' ? Date.parse(value) || 0 : 0;
@@ -82,7 +83,7 @@ export function setWatchdogSettings(rt, { cellId, settings }) {
   refuseSnapshot(cell);
   if (!settings || typeof settings !== 'object' || Array.isArray(settings) || !Object.keys(settings).length
     || Object.entries(settings).some(([key, value]) => !Object.hasOwn(WATCHDOG_DEFAULTS, key) || !Number.isFinite(value) || value <= 0 || value > 525600)) {
-    throw new HiveError('Work monitoring thresholds must be positive numbers up to 525600, using workerMinutes, idleMinutes, reviewMinutes, messageMinutes, queenResponseMinutes, waitHours, deferredDays, untrackedMinutes, waitGraceMinutes, humanWaitMinutes, mergeWaitMinutes, pickupHeldMinutes, idleReadyMinutes and escalateMinutes.');
+    throw new HiveError('Work monitoring thresholds must be positive numbers up to 525600, using workerMinutes, idleMinutes, reviewMinutes, messageMinutes, queenResponseMinutes, waitHours, deferredDays, untrackedMinutes, waitGraceMinutes, humanWaitMinutes, mergeWaitMinutes, unreadMailMinutes, pickupHeldMinutes, idleReadyMinutes and escalateMinutes.');
   }
   rt.metadata.mutate(d => { d.cells[cellId].watchdogSettings = { ...watchdogSettings(cell), ...settings }; });
   return { cellId, settings: watchdogSettings(rt.metadata.cell(cellId)) };
@@ -296,6 +297,12 @@ export function collectWatchdog(rt, host, cell, now = Date.now(), index = watchd
       add('stalled_worker', bead.id, [sid, 'idle', since], since, 'Claimed worker is idle without a recorded handoff.', { bead_id: bead.id, session_id: sid });
     }
   }
+  for (const { sessionId: sid, beadId, session, mail } of unreadMailCandidates(rt, host, cell, { doc, beads: [...ids].map(id => beads[id]), open, minutes: settings.unreadMailMinutes, now })) {
+    const wake = wakeReceipt(cell, sid, mail.oldestId);
+    add('unread_hive_mail', sid, mail.oldestId, mail.oldestAt,
+      unreadMailReason({ sessionId: sid, beadId, mail, minutes: Math.floor((now - mail.oldestAt) / 60000), wake }),
+      { bead_id: beadId, session_id: sid, mail_id: mail.oldestId, unread: mail.count, from: mail.from, wakeable: wakeable(session) });
+  }
   for (const b of doc.bindings?.[cell.id] || []) {
     if (!b.active && b.unboundBecause === 'Session missing' && !b.missingSessionNotice && trackedHelperBinding(b)
       && eligibleWorkCell(rt, rt.snapshots.graph, b.beadId)?.id === cell.id) {
@@ -476,6 +483,9 @@ export function syncWaitAnchors(rt) {
 
 const MAX_DIGESTS_PER_PASS = 10;
 const DELIVERY_TIMEOUT_MS = 15000;
+// Waking a dormant session relaunches its agent before the prompt lands.
+const WAKE_TIMEOUT_MS = 60000;
+const MAX_WAKES_PER_PASS = 2;
 
 const NOTICE_KINDS = new Set(['missing_helper_recovered', 'blocked_status_migrated']);
 
@@ -500,14 +510,71 @@ export function createWatchdog({ runtime: rt, host, now = Date.now, setTimer = s
   let running = null, stopped = false, queued = false;
   const active = () => !stopped && isCurrent(rt, host) && rt.host === host && !rt.metadata.error;
   const usable = () => active() && rt.beads.status.state === 'ready' && rt.snapshots.current.loadedAt && !rt.snapshots.current.error && rt.snapshots.hierarchyCurrent !== false;
-  async function boundedDeliver(queen, body) {
+  async function boundedDeliver(sessionId, body, { timeoutMs = DELIVERY_TIMEOUT_MS, label = 'Queen' } = {}) {
     let timer;
     try {
       return await Promise.race([
-        safeDeliver(host, queen, body, rt),
-        new Promise(resolve => { timer = setTimer(() => resolve({ state: 'uncertain', error: 'Queen delivery timed out; it may still arrive.' }), DELIVERY_TIMEOUT_MS); timer?.unref?.(); }),
+        safeDeliver(host, sessionId, body, rt),
+        new Promise(resolve => { timer = setTimer(() => resolve({ state: 'uncertain', error: `${label} delivery timed out; it may still arrive.` }), timeoutMs); timer?.unref?.(); }),
       ]);
     } finally { clearTimer(timer); }
+  }
+  // Wake each dormant holder once per oldest unread Hive message, through
+  // host.deliver (which resumes a dormant session). Live sessions are left to
+  // Agent Wrangler's own mail notification; snoozed, archived and exited ones,
+  // closed cells and disabled hives are never woken. Candidates are recomputed
+  // from current state just before each send, at most MAX_WAKES_PER_PASS per
+  // pass, and this runs before flags are collected so the digest reports the
+  // recorded outcome. A receipt stays until its message is no longer unread.
+  function wakeCandidate(cellId) {
+    const cell = rt.metadata.cell(cellId);
+    if (!usable() || !cell?.enabled || cell.snapshot) return null;
+    const index = { children: new Map() };
+    for (const bead of Object.values(rt.snapshots.graph.beads)) {
+      if (!index.children.has(bead.parentId)) index.children.set(bead.parentId, []);
+      index.children.get(bead.parentId).push(bead.id);
+    }
+    const beads = rt.snapshots.graph.beads;
+    const ids = new Set(), pending = cell.rootBeadId && beads[cell.rootBeadId] ? [cell.rootBeadId] : [];
+    while (pending.length) { const id = pending.pop(); if (ids.has(id)) continue; ids.add(id); pending.push(...(index.children.get(id) || [])); }
+    const all = [...ids].map(id => beads[id]);
+    const doc = rt.metadata.read();
+    return unreadMailCandidates(rt, host, cell, { doc, beads: all, open: all.filter(b => b.status !== 'closed'), minutes: watchdogSettings(cell).unreadMailMinutes, now: now() })
+      .find(c => wakeable(c.session) && !wakeReceipt(cell, c.sessionId, c.mail.oldestId)) || null;
+  }
+  async function wakeUnreadMail() {
+    for (const cell of rt.metadata.cells()) {
+      // A receipt stays while its message is unread, whichever message is
+      // currently oldest, so no message is ever woken for twice.
+      const stale = Object.entries(cell.mailWakes || {}).flatMap(([sid, receipts]) => Object.keys(receipts || {}).filter(mailId => stillUnread(host, sid, mailId) === false).map(mailId => [sid, mailId]));
+      if (stale.length) rt.metadata.mutate(d => {
+        const wakes = d.cells[cell.id]?.mailWakes || {};
+        for (const [sid, mailId] of stale) {
+          delete wakes[sid]?.[mailId];
+          if (wakes[sid] && !Object.keys(wakes[sid]).length) delete wakes[sid];
+        }
+      });
+    }
+    if (typeof host.deliver !== 'function') return;
+    let wakes = 0;
+    for (const { id: cellId } of rt.metadata.cells()) {
+      for (let c = wakeCandidate(cellId); c && wakes < MAX_WAKES_PER_PASS; c = wakeCandidate(cellId)) {
+        if (!active()) return;
+        const at = now();
+        rt.metadata.mutate(d => {
+          const wakes = d.cells[cellId].mailWakes ||= {};
+          (wakes[c.sessionId] ||= {})[c.mail.oldestId] = { state: 'sending', at };
+        });
+        wakes++;
+        const result = await boundedDeliver(c.sessionId, wakeText({ beadId: c.beadId, mail: c.mail }), { timeoutMs: WAKE_TIMEOUT_MS, label: 'Wake' });
+        rt.metadata.mutate(d => {
+          const w = d.cells[cellId]?.mailWakes?.[c.sessionId]?.[c.mail.oldestId];
+          if (w?.at === at) Object.assign(w, result, { finishedAt: now() });
+        });
+        rt.log?.(`hive: woke ${c.sessionId} for unread mail while it works on ${c.beadId}: ${result.state}`);
+        rt.changed();
+      }
+    }
   }
   async function pass() {
     if (!active()) return;
@@ -528,6 +595,8 @@ export function createWatchdog({ runtime: rt, host, now = Date.now, setTimer = s
       syncPickupHoldAnchors(rt, host, now());
       syncThreadDrift(rt, now());
     }
+    if (usable()) await wakeUnreadMail().catch(err => rt.log(`hive: could not wake a worker for unread mail: ${err.message}`));
+    if (!active()) return;
     const changes = new Map(), groups = new Map();
     for (const cell of rt.metadata.cells()) {
       const flags = collectWatchdog(rt, host, cell, now(), index);
@@ -536,7 +605,10 @@ export function createWatchdog({ runtime: rt, host, now = Date.now, setTimer = s
       if (Object.keys(previous).some(id => !next[id]) || flags.some(flag => !previous[flag.id] || previous[flag.id].reason !== flag.reason || previous[flag.id].since !== flag.since)) changes.set(cell.id, next);
       const queen = cell.queenSessionId;
       const key = `${queen}:${cell.queenGeneration || 0}`;
-      for (const flag of flags) if (!next[flag.id].noticed?.[key] && queen) {
+      // A wakeable unread-mail flag waits for its wake outcome (it may have been
+      // capped out this pass) so the queen's one notice reports that outcome.
+      const awaitingWake = flag => flag.kind === 'unread_hive_mail' && flag.wakeable && typeof host.deliver === 'function' && !wakeReceipt(rt.metadata.cell(cell.id), flag.session_id, flag.mail_id);
+      for (const flag of flags) if (!next[flag.id].noticed?.[key] && queen && !awaitingWake(flag)) {
         if (!groups.has(queen)) groups.set(queen, []);
         groups.get(queen).push({ cellId: cell.id, key, flag });
       }

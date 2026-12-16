@@ -67,6 +67,10 @@ export function activationBrief({ cell, taskName }) {
 // An explicit unknown outcome wins over the mode: AW reports
 // { mode: 'error', outcome: 'unknown' } after a paste may already have landed.
 // Only an error with no unknown outcome is treated as not delivered.
+// Mode 'dormant' means host.deliver resumed a dormant session and handed it the
+// text; AW returns it only after that wake, so it counts as delivered. Peer
+// send_message mail is different: it stays queued for a dormant session, which
+// the unread_hive_mail watchdog flag covers (server/unread-mail.js).
 export function deliveryState(result) {
   if (result?.outcome === 'unknown') return { state: 'uncertain', error: result.error || 'Delivery could not be confirmed.' };
   if (!result || result.mode === 'error') return { state: 'failed', error: result?.error || 'Delivery failed.' };
