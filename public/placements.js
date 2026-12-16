@@ -1,14 +1,15 @@
 // A cell dropped on another cluster is drawn in that cluster, with its
 // colour and pattern, until the graph shows it has left its old parent. The
-// saved positions and the new parent arrive on separate channels, so the
-// parent is kept after the positions have settled.
+// saved positions and the new parent arrive on separate channels, so a
+// saved move's parent is kept after its positions have settled. An unsaved
+// move is never copied, so a refusal can still drop it.
 const parentPending = (p, beads) => Object.entries(p.parents || {}).some(([id, { from }]) => beads?.[id] && beads[id].parentId === from);
 
 export function settlePlacements(placements, hive) {
   const out = [];
   for (const p of placements) {
     if (p.epoch === hive.metaEpoch && (p.until === null || hive.metaVersion < p.until)) out.push(p);
-    else if (parentPending(p, hive.beads)) out.push(Object.keys(p.positions || {}).length ? { ...p, positions: {} } : p);
+    else if (p.until !== null && parentPending(p, hive.beads)) out.push(Object.keys(p.positions || {}).length ? { ...p, positions: {} } : p);
   }
   return out;
 }

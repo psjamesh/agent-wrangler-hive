@@ -74,3 +74,10 @@ test('a second move before the graph catches up draws the cell in its latest clu
   const again = { ...move(), parents: { a2: { from: 'alpha', to: 'top' } }, positions: { a2: { q: 6, r: 6 } } };
   assert.equal(placedBeads('cell', beads, [move(), again]).a2.parentId, 'top');
 });
+
+test('a move not yet saved is dropped whole on an epoch change, so a refusal leaves nothing behind', () => {
+  const beads = graphBeads();
+  const pending = move();
+  assert.deepEqual(settlePlacements([pending], { metaEpoch: 'e2', metaVersion: 1, beads }), []);
+  assert.equal(drawn(beads, []).head, 'alpha');
+});
