@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { MetadataStore } from './metadata-store.js';
 import { attachmentsInbox, imageName, cleanupOrphanAttachments, messageDir, readAttachment, attachmentThumbnail, MAX_IMAGE_BYTES } from './attachments.js';
-import { publish as rawPublish, recordHumanInput, cellContextConversation } from './conversation.js';
+import { publish as rawPublish, recordHumanInput, cellContextConversation, deliveryText } from './conversation.js';
 import { resolveCaller } from './access.js';
 import { configHandlers } from './handlers.js';
 import { publishWithTopic, createWithTopic } from '../test/helpers/destinations.mjs';
@@ -102,6 +102,21 @@ test('human bytes use server-generated names and identical validation', async (t
   assert.deepEqual((await readAttachment(f.rt, f.cell.id, out.id, 'image-1.png')).bytes, PNG);
   for (const images of [[{ ...image, mime: 'image/jpeg' }], [{ ...image, dataBase64: 'not base64!' }], [{ ...image, dataBase64: Buffer.alloc(MAX_IMAGE_BYTES + 1).toString('base64') }], Array(5).fill(image)]) await assert.rejects(async () => (await recordHumanInput(f.rt, { cellId: f.cell.id, text: 'x', images })));
   assert.equal(f.list().length, 1);
+});
+
+test('a reply in a topic keeps its files and delivers them to the queen like a new message', async (t) => {
+  const f = (await fixture(t));
+  const queen = await f.send([]);
+  const threadId = f.list()[0].threadId;
+  const image = { mime: 'image/png', dataBase64: PNG.toString('base64'), alt: 'Reply screenshot' };
+  const out = await recordHumanInput(f.rt, { cellId: f.cell.id, text: 'Here it is', replyTo: queen.message_id, threadId, images: [image] });
+  assert.equal(out.threadId, threadId);
+  assert.equal(out.replyTo, queen.message_id);
+  assert.deepEqual(out.attachments, [{ file: 'image-1.png', mime: 'image/png', alt: 'Reply screenshot' }]);
+  assert.deepEqual((await readAttachment(f.rt, f.cell.id, out.id, 'image-1.png')).bytes, PNG);
+  const dir = messageDir(f.rt, f.cell.id, out.id);
+  const text = deliveryText({ cell: f.cell, taskName: 'Task', message: out, target: f.list()[0], thread: { id: threadId, title: 'Topic' }, attachmentDir: dir });
+  assert.ok(text.includes(path.join(dir, 'image-1.png')), text);
 });
 
 test('a client-sent attachment never reaches the thread', async (t) => {
