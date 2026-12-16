@@ -29,6 +29,7 @@ import { renderSetup, setupNeeded } from './setup.js';
 import { createStoreNotifications, storeAttention, storeModal, storeNeedsHuman } from './store-attention.js';
 import { renderHive, disposeHiveView, menuRenderStart, menuRenderEnd, disposeMenuWatch } from './hive-view.js';
 import { reducedMotion } from './hex-grid.js';
+import { settlePlacements as settleSavedPlacements } from './placements.js';
 import {
   createBees, beeLevelOf, beeSlider, BEE_LEVEL_SETTING, BEES_SETTING,
 } from './bees.js';
@@ -767,7 +768,7 @@ function sendPlacement(frame, placement, { onSaved = null, onReply = null } = {}
 function settlePlacements() {
   const hive = state.graph?.hive;
   if (!hive) return;
-  state.placements = state.placements.filter((p) => p.epoch === hive.metaEpoch && (p.until === null || hive.metaVersion < p.until));
+  state.placements = settleSavedPlacements(state.placements, hive);
 }
 
 function busy(type) {

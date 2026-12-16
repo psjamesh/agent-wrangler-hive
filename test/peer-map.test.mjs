@@ -9,6 +9,7 @@ import { membersOf, previewMove, planMove, planReveal, createDragPlanner, planHi
 import { layoutBase, stackable } from '../public/layout-base.js';
 import { hiddenWork } from '../public/region-visibility.js';
 import { mapInputs } from '../public/view-inputs.js';
+import { placedBeads, placedLayout } from '../public/placements.js';
 import { overviewCells } from '../public/model.js';
 import { relationsFor, describeRelations } from '../public/cell-view.js';
 import { toPixel, pixelBounds, key, normalAspect } from '../public/hex-layout.js';
@@ -20,7 +21,7 @@ const source = fs.readFileSync(new URL('../public/hive-view.js', import.meta.url
 const start = source.indexOf('function cellMap(');
 const conversationSource = fs.readFileSync(new URL('../public/conversation.js', import.meta.url), 'utf8');
 const relatedCode = conversationSource.slice(conversationSource.indexOf('export function renderRelatedBeads('), conversationSource.indexOf('export function relatedBeads(')).replace('export ', '');
-const code = relatedCode + source.slice(source.indexOf('function placedLayout('), source.indexOf('function focusTile(')) + source.slice(start, source.indexOf('\nexport function renderHive(', start + 1));
+const code = relatedCode + source.slice(start, source.indexOf('\nexport function renderHive(', start + 1));
 function mapFixture({contact=false,enclosed=false,hiveHidingStart=true,related=null,cached=false}={}) {
   const beads = Object.fromEntries([
     ['root', null, 'goal'], ['parent', 'root', 'workstream'], ['a', 'parent', 'work'], ['child', 'parent', 'workstream'], ['b', 'child', 'work'], ['block', 'root', 'work'],
@@ -42,7 +43,7 @@ function mapFixture({contact=false,enclosed=false,hiveHidingStart=true,related=n
   const cell = { id: 'cell', rootBeadId: 'root', beadLayout: saved, enabled: true };
   const form = { cellId: 'cell', headId: contact?'parent':'child', at: { x: 0, y: 0 } };
   if (cached) for (const k of Object.keys(form)) delete form[k];
-  const sent = [], callbacks=[], located=[], asked=[];
+  const sent = [], placements = [], callbacks=[], located=[], asked=[];
   let detached = new Set(), hiveHiding = hiveHidingStart;
   const ctx = {
     hive: { beads, cells: { cell }, edges: [] }, busy: () => false, notice: () => {},
@@ -50,10 +51,10 @@ function mapFixture({contact=false,enclosed=false,hiveHidingStart=true,related=n
       cellId: () => cell.id, pane: () => 'conversation',
       hideDoneForHive: () => hiveHiding, setHideDoneForHive: (cellId, on) => { hiveHiding = on; },
       detachedRegions: () => detached, setDetachedRegions: (cellId, ids) => { detached = new Set(ids); },
-      placements: () => [], selectedBeadId: () => null,
+      placements: () => placements, selectedBeadId: () => null,
       form: (name) => name === 'wsMenu' && Object.keys(form).length ? form : null,
       setForm: (name, next) => { if (name === 'wsMenu') { for (const k of Object.keys(form)) delete form[k]; if (next) Object.assign(form, next); } },
-      sendPlacement: (msg,placement,options) => {sent.push(msg);callbacks.push(options?.onSaved);},
+      sendPlacement: (msg,placement,options) => {sent.push(msg);placements.push(placement);callbacks.push(options?.onSaved);},
     },
   };
   let options, menu;
@@ -61,7 +62,7 @@ function mapFixture({contact=false,enclosed=false,hiveHidingStart=true,related=n
   let tileNodes = [];
   const element = { classList: { add() {} }, addEventListener() {}, querySelectorAll: () => tileNodes };
   const sandbox = {
-    mapInputs, overviewCells, hiveViews: new WeakMap(), disposeHivePopover() {}, automaticPlacements: new WeakMap(), globalSearchBox: () => null, cellPanels: () => ({ header: [], related: null }),
+    mapInputs, placedBeads, placedLayout, overviewCells, hiveViews: new WeakMap(), disposeHivePopover() {}, automaticPlacements: new WeakMap(), globalSearchBox: () => null, cellPanels: () => ({ header: [], related: null }),
     syncChildren: (el, children) => {
       for (const child of el.children || []) if (child && !children.includes(child)) child.parentNode = null;
       el.children = children;
@@ -94,7 +95,7 @@ function mapFixture({contact=false,enclosed=false,hiveHidingStart=true,related=n
   const call = cached ? 'renderHive(ctx);' : 'cellMap(ctx, cell, related);';
   vm.runInNewContext(`${code}\n${renderCode}\n${call}`, sandbox);
   const hiveToggle = () => options.viewControls.flat(Infinity).find((item) => item?.['data-focus-key'] === 'hide-done:cell');
-  return { element, hiveToggle, saved, beads, cell, ctx, located, tileNodes: () => tileNodes, mapRenders: () => mapRenders, detached: () => detached, options: () => options, menu: () => menu, form, sent, callbacks, asked, render: () => vm.runInNewContext(call, sandbox) };
+  return { element, hiveToggle, saved, beads, cell, ctx, located, tileNodes: () => tileNodes, mapRenders: () => mapRenders, detached: () => detached, options: () => options, menu: () => menu, form, sent, placements, callbacks, asked, render: () => vm.runInNewContext(call, sandbox) };
 }
 
 test('map relations ignore hidden done prerequisites and dependents and restore them on Show done', () => {
@@ -204,6 +205,13 @@ test('dropping a cell on another cluster sends one reparent, confirming only acr
   assert.equal(f.sent[0].type, 'hive-bead-reparent');
   assert.equal(f.sent[0].parentId, 'child');
   assert.equal(f.sent[0].expectedUpdatedAt, 'v1');
+  const tile = (id) => f.options().items.find((i) => i.id === id);
+  f.render();
+  assert.equal(f.beads.c1.parentId, 'parent', 'the graph has not caught up yet');
+  const head = (id) => tile(id).layout.patchHeads[tile(id).layout.halo[id]];
+  assert.equal(head('b'), 'child');
+  assert.equal(head('c1'), 'child', 'the dropped cell is drawn in its new sub-cluster, with its pattern, at once');
+  f.placements.length = 0;
   f.asked.answer = false;
   f.options().onDrop('c1', at('o1'));
   await new Promise((r) => setImmediate(r));
@@ -217,6 +225,7 @@ test('dropping a cell on another cluster sends one reparent, confirming only acr
   assert.equal(f.sent.length, 2);
   assert.equal(f.sent[1].parentId, 'other');
   assert.equal(f.options().movePreview('c1', at('o1')).ok, true);
+  f.placements.length = 0;
   f.beads.c1.assignee = 'aw:worker';
   f.beads.other.hasWorkerProfile = true;
   f.render();
@@ -224,6 +233,7 @@ test('dropping a cell on another cluster sends one reparent, confirming only acr
   f.options().onDrop('c1', at('o1'));
   await new Promise((r) => setImmediate(r));
   assert.equal(f.asked.at(-1).message, 'Move “C1” to the Other cluster? It takes that cluster’s colour. Workers launched on it from now on use that cluster’s worker profile. The worker holding it carries on and is told about the move.');
+  f.placements.length = 0;
   f.beads.c1.hasWorkerProfile = true;
   f.render();
   f.options().onDrop('c1', at('o1'));
