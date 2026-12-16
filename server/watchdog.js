@@ -25,8 +25,9 @@ import { closeoutAttention, syncCloseouts } from './closeouts.js';
 import { DRIFT_KINDS, driftFlags, markDriftNotice, syncThreadDrift } from './thread-drift.js';
 import { humanMergeAsk, mergeWaitSubject } from './merge-wait.js';
 import { deliverMergeNotices, mergeNoticeFlags } from './merge-notices.js';
+import { hiveRecipients, hiveSenders, unreadHiveMail, unreadMailReason, wakeable, wakeText } from './unread-mail.js';
 
-export const WATCHDOG_DEFAULTS = Object.freeze({ workerMinutes: 30, idleMinutes: 30, reviewMinutes: 60, messageMinutes: 30, queenResponseMinutes: 30, waitHours: 24, deferredDays: 7, untrackedMinutes: 30, waitGraceMinutes: 30, humanWaitMinutes: 10, mergeWaitMinutes: 10, pickupHeldMinutes: 5, idleReadyMinutes: 15, escalateMinutes: 30 });
+export const WATCHDOG_DEFAULTS = Object.freeze({ workerMinutes: 30, idleMinutes: 30, reviewMinutes: 60, messageMinutes: 30, queenResponseMinutes: 30, waitHours: 24, deferredDays: 7, untrackedMinutes: 30, waitGraceMinutes: 30, humanWaitMinutes: 10, mergeWaitMinutes: 10, unreadMailMinutes: 10, pickupHeldMinutes: 5, idleReadyMinutes: 15, escalateMinutes: 30 });
 const DAY_MS = 86400000;
 const FOLLOW_GRACE_MS = 15 * 60000;
 const stamp = value => typeof value === 'number' && Number.isFinite(value) ? value : typeof value === 'string' ? Date.parse(value) || 0 : 0;
@@ -82,7 +83,7 @@ export function setWatchdogSettings(rt, { cellId, settings }) {
   refuseSnapshot(cell);
   if (!settings || typeof settings !== 'object' || Array.isArray(settings) || !Object.keys(settings).length
     || Object.entries(settings).some(([key, value]) => !Object.hasOwn(WATCHDOG_DEFAULTS, key) || !Number.isFinite(value) || value <= 0 || value > 525600)) {
-    throw new HiveError('Work monitoring thresholds must be positive numbers up to 525600, using workerMinutes, idleMinutes, reviewMinutes, messageMinutes, queenResponseMinutes, waitHours, deferredDays, untrackedMinutes, waitGraceMinutes, humanWaitMinutes, mergeWaitMinutes, pickupHeldMinutes, idleReadyMinutes and escalateMinutes.');
+    throw new HiveError('Work monitoring thresholds must be positive numbers up to 525600, using workerMinutes, idleMinutes, reviewMinutes, messageMinutes, queenResponseMinutes, waitHours, deferredDays, untrackedMinutes, waitGraceMinutes, humanWaitMinutes, mergeWaitMinutes, unreadMailMinutes, pickupHeldMinutes, idleReadyMinutes and escalateMinutes.');
   }
   rt.metadata.mutate(d => { d.cells[cellId].watchdogSettings = { ...watchdogSettings(cell), ...settings }; });
   return { cellId, settings: watchdogSettings(rt.metadata.cell(cellId)) };
@@ -296,6 +297,17 @@ export function collectWatchdog(rt, host, cell, now = Date.now(), index = watchd
       add('stalled_worker', bead.id, [sid, 'idle', since], since, 'Claimed worker is idle without a recorded handoff.', { bead_id: bead.id, session_id: sid });
     }
   }
+  const senders = hiveSenders(doc, cell, [...ids].map(id => beads[id]));
+  for (const [sid, beadId] of hiveRecipients(doc, cell, open)) {
+    const session = host?.sessions?.get?.(sid);
+    if (!session || session.archived || (!session.dormant && session.status === 'working')) continue;
+    const mail = unreadHiveMail(host, sid, senders);
+    if (!mail || now - mail.oldestAt < settings.unreadMailMinutes * 60000) continue;
+    const wake = cell.mailWakes?.[sid]?.mailId === mail.oldestId ? cell.mailWakes[sid] : null;
+    add('unread_hive_mail', sid, mail.oldestId, mail.oldestAt,
+      unreadMailReason({ sessionId: sid, beadId, mail, minutes: Math.floor((now - mail.oldestAt) / 60000), wake }),
+      { bead_id: beadId, session_id: sid, mail_id: mail.oldestId, unread: mail.count, from: mail.from, wakeable: wakeable(session) });
+  }
   for (const b of doc.bindings?.[cell.id] || []) {
     if (!b.active && b.unboundBecause === 'Session missing' && !b.missingSessionNotice && trackedHelperBinding(b)
       && eligibleWorkCell(rt, rt.snapshots.graph, b.beadId)?.id === cell.id) {
@@ -476,6 +488,8 @@ export function syncWaitAnchors(rt) {
 
 const MAX_DIGESTS_PER_PASS = 10;
 const DELIVERY_TIMEOUT_MS = 15000;
+// Waking a dormant session relaunches its agent before the prompt lands.
+const WAKE_TIMEOUT_MS = 60000;
 
 const NOTICE_KINDS = new Set(['missing_helper_recovered', 'blocked_status_migrated']);
 
@@ -500,14 +514,44 @@ export function createWatchdog({ runtime: rt, host, now = Date.now, setTimer = s
   let running = null, stopped = false, queued = false;
   const active = () => !stopped && isCurrent(rt, host) && rt.host === host && !rt.metadata.error;
   const usable = () => active() && rt.beads.status.state === 'ready' && rt.snapshots.current.loadedAt && !rt.snapshots.current.error && rt.snapshots.hierarchyCurrent !== false;
-  async function boundedDeliver(queen, body) {
+  async function boundedDeliver(sessionId, body, { timeoutMs = DELIVERY_TIMEOUT_MS, label = 'Queen' } = {}) {
     let timer;
     try {
       return await Promise.race([
-        safeDeliver(host, queen, body, rt),
-        new Promise(resolve => { timer = setTimer(() => resolve({ state: 'uncertain', error: 'Queen delivery timed out; it may still arrive.' }), DELIVERY_TIMEOUT_MS); timer?.unref?.(); }),
+        safeDeliver(host, sessionId, body, rt),
+        new Promise(resolve => { timer = setTimer(() => resolve({ state: 'uncertain', error: `${label} delivery timed out; it may still arrive.` }), timeoutMs); timer?.unref?.(); }),
       ]);
     } finally { clearTimer(timer); }
+  }
+  // Wake each dormant holder once per oldest unread Hive message, through
+  // host.deliver (which resumes a dormant session). Live sessions are left to
+  // Agent Wrangler's own mail notification; snoozed, archived and exited ones
+  // and closed cells are never woken (the flag only exists on open cells).
+  async function wakeUnreadMail() {
+    for (const cell of rt.metadata.cells()) {
+      if (!cell.enabled || cell.snapshot) continue;
+      const flagged = new Set(Object.values(cell.watchdogFlags || {}).filter(f => f.kind === 'unread_hive_mail').map(f => f.session_id));
+      if (Object.keys(cell.mailWakes || {}).some(sid => !flagged.has(sid))) {
+        rt.metadata.mutate(d => { for (const sid of Object.keys(d.cells[cell.id].mailWakes || {})) if (!flagged.has(sid) && d.cells[cell.id].mailWakes[sid].state !== 'sending') delete d.cells[cell.id].mailWakes[sid]; });
+      }
+      for (const flag of Object.values(rt.metadata.cell(cell.id)?.watchdogFlags || {})) {
+        if (!active()) return;
+        if (flag.kind !== 'unread_hive_mail' || !flag.wakeable || rt.metadata.cell(cell.id)?.mailWakes?.[flag.session_id]?.mailId === flag.mail_id) continue;
+        const session = host.sessions?.get?.(flag.session_id);
+        if (!wakeable(session) || typeof host.deliver !== 'function') continue;
+        const bead = rt.snapshots.graph.beads[flag.bead_id];
+        if (!bead || bead.status === 'closed') continue;
+        const at = now();
+        rt.metadata.mutate(d => { d.cells[cell.id].mailWakes = { ...(d.cells[cell.id].mailWakes || {}), [flag.session_id]: { mailId: flag.mail_id, state: 'sending', at } }; });
+        const result = await boundedDeliver(flag.session_id, wakeText({ beadId: flag.bead_id, mail: { count: flag.unread, from: flag.from } }), { timeoutMs: WAKE_TIMEOUT_MS, label: 'Wake' });
+        rt.metadata.mutate(d => {
+          const w = d.cells[cell.id]?.mailWakes?.[flag.session_id];
+          if (w?.at === at) Object.assign(w, result, { finishedAt: now() });
+        });
+        rt.log?.(`hive: woke ${flag.session_id} for unread mail on ${flag.bead_id}: ${result.state}`);
+        rt.changed();
+      }
+    }
   }
   async function pass() {
     if (!active()) return;
@@ -545,6 +589,7 @@ export function createWatchdog({ runtime: rt, host, now = Date.now, setTimer = s
       rt.metadata.mutate(d => { for (const [cellId, flags] of changes) d.cells[cellId].watchdogFlags = flags; });
       rt.changed();
     }
+    if (usable()) await wakeUnreadMail();
     let attempts = 0;
     for (const [queen, candidates] of groups) {
       if (!active() || attempts >= MAX_DIGESTS_PER_PASS) return;

@@ -581,6 +581,20 @@ test('repeated rounds of changes requested notify the builder each time and keep
   assert.equal(f.live.a.metadata.hive_evidence.length, 3);
 });
 
+test('an approved verdict is delivered to the builder once, through host.deliver so a dormant builder wakes', async () => {
+  const f = fixture(1); reviewFixture(f); await dispatchFixture(f);
+  const sent = []; f.host.deliver = async (sid, text) => { sent.push({ sid, text }); return { mode: 'dormant' }; };
+  const { give, record } = await reviewRounds(f);
+  await give('approved', 'c1', 'Looks right');
+  await give('approved', 'c1', 'Looks right');
+  const builder = f.actor().sessionId;
+  const approvals = sent.filter((m) => /Review of a approved at commit c1/.test(m.text));
+  assert.equal(approvals.length, 1);
+  assert.equal(approvals[0].sid, builder);
+  assert.match(approvals[0].text, /Looks right/);
+  assert.equal(record().delivery.state, 'delivered');
+});
+
 test('an identical repeat of the latest round stays idempotent and a conflicting verdict for the same commit is refused', async () => {
   const f = fixture(1); reviewFixture(f); await dispatchFixture(f);
   const { give, record } = await reviewRounds(f);

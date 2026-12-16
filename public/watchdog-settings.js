@@ -14,6 +14,7 @@ const fields = [
   ['queenResponseMinutes', 'Queen not responding (minutes)', 30],
   ['humanWaitMinutes', 'Waiting on the human with no open request (minutes)', 10],
   ['mergeWaitMinutes', 'Approved merge-wait handoff with no merge request (minutes)', 10],
+  ['unreadMailMinutes', 'Unread Hive mail to a worker (minutes)', 10],
   ['escalateMinutes', 'Stalled worker toast after the queen is woken (minutes)', 30],
 ];
 

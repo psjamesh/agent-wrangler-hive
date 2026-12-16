@@ -1,0 +1,151 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { HiveRuntime } from '../server/runtime.js';
+import { deliveryState } from '../server/sessions.js';
+import { collectWatchdog, createWatchdog, WATCHDOG_DEFAULTS } from '../server/watchdog.js';
+
+const MIN = 60000;
+const T0 = Date.parse('2026-12-16T10:00:00Z');
+
+test('delivery state: a live paste and a woken dormant session are both delivered', () => {
+  assert.deepEqual(deliveryState({ mode: 'live' }), { state: 'delivered', error: '' });
+  // host.deliver resumes a dormant session and only then reports mode 'dormant'.
+  assert.deepEqual(deliveryState({ mode: 'dormant' }), { state: 'delivered', error: '' });
+});
+
+test('delivery state: an unconfirmed wake or paste is uncertain, and an error or no result fails', () => {
+  assert.equal(deliveryState({ mode: 'dormant', outcome: 'unknown', error: 'Woke the session but could not confirm' }).state, 'uncertain');
+  assert.equal(deliveryState({ mode: 'live', outcome: 'unknown' }).state, 'uncertain');
+  assert.equal(deliveryState({ mode: 'error', outcome: 'unknown' }).state, 'uncertain');
+  assert.deepEqual(deliveryState({ mode: 'error', error: 'archived' }), { state: 'failed', error: 'archived' });
+  assert.equal(deliveryState(null).state, 'failed');
+  assert.equal(deliveryState({ mode: 'queued' }).state, 'uncertain');
+});
+
+function fixture(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hive-unread-mail-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const rt = new HiveRuntime({ env: { AW_DATA_DIR: dir } });
+  let now = T0;
+  const sessions = { queen: { status: 'idle' }, rev: { status: 'idle' }, outsider: { status: 'idle' }, worker: { status: 'idle', dormant: true, lastActivity: now } };
+  const mail = { worker: [] };
+  const sent = [];
+  let deliverResult = { mode: 'dormant' };
+  const host = {
+    stores: { hive: rt },
+    sessions: { get: id => sessions[id], list: () => Object.keys(sessions).map(sessionId => ({ sessionId })) },
+    mail: { list: id => mail[id] || [] },
+    deliver: async (id, text) => { sent.push({ id, text }); return deliverResult; },
+  };
+  rt.metadata.lifetime.attach(rt, host);
+  const beads = { root: { id: 'root', status: 'open', kind: 'goal' }, ws: { id: 'ws', parentId: 'root', status: 'open', kind: 'workstream' } };
+  rt.snapshots = { current: { loadedAt: now, error: null, graph: { beads, edges: [] } }, get graph() { return this.current.graph; } };
+  rt.beads.status.state = 'ready';
+  rt.metadata.mutate(d => { d.cells.cell = { id: 'cell', rootBeadId: 'root', enabled: true, queenSessionId: 'queen' }; });
+  // The worker is waiting for review, which suppresses dormant_claim; this
+  // flag must fire anyway.
+  beads.work = { id: 'work', parentId: 'ws', kind: 'work', status: 'in_progress', ownerSessionId: 'worker', waitingFor: 'Waiting for review', updatedAt: new Date(now).toISOString(), evidence: [] };
+  rt.metadata.mutate(d => { d.reviews.r = { id: 'r', cellId: 'cell', workBeadId: 'work', reviewerSessionId: 'rev', state: 'approved', createdAt: now }; });
+  const watchdog = createWatchdog({ runtime: rt, host, now: () => now });
+  const unread = () => collectWatchdog(rt, host, rt.metadata.cell('cell'), now).filter(f => f.kind === 'unread_hive_mail');
+  const post = (from, extra = {}) => { const m = { id: `mail_${mail.worker.length}`, from, fromLabel: `${from} label`, at: now, size: 10, state: 'unread', readAt: null, ...extra }; mail.worker.push(m); return m; };
+  return { rt, host, sessions, beads, mail, sent, watchdog, unread, post, advance: ms => { now += ms; }, now: () => now, setDeliver: r => { deliverResult = r; } };
+}
+
+test('unread Hive mail to a bound worker flags after ten minutes, even while it records a wait', t => {
+  const f = fixture(t);
+  assert.equal(WATCHDOG_DEFAULTS.unreadMailMinutes, 10);
+  f.post('queen');
+  f.advance(10 * MIN - 1); assert.deepEqual(f.unread(), []);
+  f.advance(1);
+  const [flag] = f.unread();
+  assert.equal(flag.bead_id, 'work'); assert.equal(flag.session_id, 'worker'); assert.equal(flag.mail_id, 'mail_0');
+  assert.equal(flag.unread, 1); assert.equal(flag.wakeable, true);
+  assert.match(flag.reason, /1 unread Hive message/);
+  assert.match(flag.reason, /send_message does not wake a dormant session/);
+  assert.match(flag.reason, /hive_request_input \(session_id worker\)/);
+  assert.match(flag.reason, /Let mail and status notices wake dormant sessions/);
+  assert.equal(f.rt.metadata.read().cells.cell.watchdogFlags, undefined);
+});
+
+test('only unread mail from Hive, its queen or its participants counts', t => {
+  const f = fixture(t);
+  f.post('outsider');
+  f.post('worker');
+  f.post('queen', { state: 'read', readAt: f.now() });
+  f.advance(30 * MIN); assert.deepEqual(f.unread(), []);
+  f.post('rev'); f.advance(10 * MIN);
+  assert.equal(f.unread().length, 1);
+  f.mail.worker.at(-1).state = 'read';
+  assert.deepEqual(f.unread(), []);
+  f.post('ext:hive'); f.advance(10 * MIN);
+  assert.equal(f.unread()[0].from, 'ext:hive label');
+});
+
+test('no flag for a closed cell, an archived or busy session, or a host without mail', t => {
+  const f = fixture(t);
+  f.post('queen'); f.advance(20 * MIN);
+  assert.equal(f.unread().length, 1);
+  f.beads.work.status = 'closed'; assert.deepEqual(f.unread(), []);
+  f.beads.work.status = 'in_progress';
+  f.sessions.worker = { status: 'working' }; assert.deepEqual(f.unread(), []);
+  f.sessions.worker = { status: 'idle', archived: true }; assert.deepEqual(f.unread(), []);
+  f.sessions.worker = { status: 'idle' };
+  const live = f.unread();
+  assert.equal(live.length, 1); assert.equal(live[0].wakeable, false);
+  delete f.host.mail; assert.deepEqual(f.unread(), []);
+});
+
+test('the watchdog wakes a dormant holder once per oldest unread message and records the result', async t => {
+  const f = fixture(t);
+  f.post('queen'); f.advance(10 * MIN);
+  await f.watchdog.run();
+  const wakes = () => f.sent.filter(m => m.id === 'worker');
+  assert.equal(wakes().length, 1);
+  assert.match(wakes()[0].text, /Unread mail: you have 1 unread message\(s\) from your hive about work/);
+  assert.match(wakes()[0].text, /read_mail/);
+  assert.deepEqual({ ...f.rt.metadata.cell('cell').mailWakes.worker, at: 0, finishedAt: 0 }, { mailId: 'mail_0', state: 'delivered', error: '', at: 0, finishedAt: 0 });
+  // The queen hears about the flag, and the flag reports the wake.
+  assert.ok(f.sent.some(m => m.id === 'queen' && /unread_hive_mail/.test(m.text)));
+  assert.match(f.unread()[0].reason, /Hive woke it/);
+  f.advance(5 * MIN); await f.watchdog.run();
+  assert.equal(wakes().length, 1);
+  // A later message alone does not re-wake while the oldest is still unread.
+  f.post('rev'); f.advance(15 * MIN); await f.watchdog.run();
+  assert.equal(wakes().length, 1);
+  // Once the worker reads its mail the wake record is pruned; new mail wakes again.
+  for (const m of f.mail.worker) m.state = 'read';
+  await f.watchdog.run();
+  assert.equal(f.rt.metadata.cell('cell').mailWakes.worker, undefined);
+  f.post('queen'); f.advance(10 * MIN); await f.watchdog.run();
+  assert.equal(wakes().length, 2);
+});
+
+test('a failed wake is reported in the flag and not retried for the same message', async t => {
+  const f = fixture(t);
+  f.setDeliver({ mode: 'error', error: 'Session resumed but produced no live pane' });
+  f.post('queen'); f.advance(10 * MIN);
+  await f.watchdog.run();
+  assert.equal(f.rt.metadata.cell('cell').mailWakes.worker.state, 'failed');
+  assert.match(f.unread()[0].reason, /tried to wake it with a prompt to call read_mail \(failed: Session resumed but produced no live pane\)/);
+  await f.watchdog.run();
+  assert.equal(f.sent.filter(m => m.id === 'worker').length, 1);
+});
+
+test('the watchdog never wakes a snoozed, live or archived holder, or one in a disabled hive', async t => {
+  const f = fixture(t);
+  f.post('queen'); f.advance(10 * MIN);
+  f.sessions.worker = { status: 'snoozed', dormant: true };
+  await f.watchdog.run();
+  f.sessions.worker = { status: 'idle' };
+  await f.watchdog.run();
+  f.sessions.worker = { status: 'idle', dormant: true, archived: true };
+  await f.watchdog.run();
+  f.sessions.worker = { status: 'idle', dormant: true };
+  f.rt.metadata.mutate(d => { d.cells.cell.enabled = false; });
+  await f.watchdog.run();
+  assert.deepEqual(f.sent.filter(m => m.id === 'worker'), []);
+});
