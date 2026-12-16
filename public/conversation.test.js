@@ -2968,7 +2968,7 @@ test('an inline reply sends through the topic send path without following the ne
   input.value = 'Inline answer'; input.fire('input');
   buttons(box, 'Send reply').fire('click');
   const frame = f.sent.at(-1);
-  assert.deepEqual(frame, { type: 'hive-send', cellId: f.cell.id, threadId: thr, text: 'Inline answer', replyTo: 'q2', ackRev: 0, readThrough: null });
+  assert.deepEqual(frame, { type: 'hive-send', images: [], cellId: f.cell.id, threadId: thr, text: 'Inline answer', replyTo: 'q2', ackRev: 0, readThrough: null });
   f.replies.at(-1).onReply({ ok: true, messageId: 'h9', threadId: thr, delivery: { state: 'delivered' } });
   assert.equal(calls.follow, 0);
   assert.deepEqual(calls.hold, [key]);
@@ -2982,6 +2982,49 @@ test('an inline reply sends through the topic send path without following the ne
   globalThis.window = { location: { hash: '' } };
   notices.at(-1).opts.actions[0].onClick();
   assert.equal(globalThis.window.location.hash, hiveLink(f.cell.id, thr, 'h9'));
+});
+
+test('an inline reply attaches pasted, dropped and picked files and sends them with the reply', async (t) => {
+  const { f, replyButton, inline, buttons } = inlineFixture(t);
+  replyButton(f.draw(), 'q2').fire('click');
+  let box = inline(f.draw())[0];
+  const send = buttons(box, 'Send reply');
+  const attach = buttons(box, 'Attach files');
+  assert.ok(attach);
+  assert.equal(attach.parentElement.parentElement, send.parentElement);
+  assert.ok(box.querySelector('.hive-image-panel'));
+  let finish;
+  const slow = { name: 'shot.png', type: 'image/png', size: 1, arrayBuffer: () => new Promise((r) => { finish = r; }) };
+  const input = box.querySelector('textarea');
+  input.value = 'See screenshot'; input.fire('input');
+  input.fire('paste', { clipboardData: { files: [slow] } });
+  assert.equal(send.disabled, true);
+  buttons(box, 'Send reply').fire('click');
+  assert.equal(f.sent.length, 0);
+  finish(new Uint8Array([1, 2]).buffer);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(send.disabled, false);
+  const log = Object.assign(new Blob(['line'], { type: 'text/plain' }), { name: 'run.log' });
+  box.fire('drop', { dataTransfer: { types: ['Files'], files: [log] } });
+  await new Promise((r) => setImmediate(r));
+  box = inline(f.draw())[0];
+  const picker = box.querySelectorAll('input').find(el => el.attributes.type === 'file');
+  picker.files = [Object.assign(new Blob(['{}'], { type: 'application/json' }), { name: 'state.json' })];
+  picker.fire('change');
+  await new Promise((r) => setImmediate(r));
+  box = inline(f.draw())[0];
+  assert.equal(box.querySelectorAll('.hive-image-panel').length, 1);
+  assert.equal(box.querySelector('.hive-image-tray').children.length, 3);
+  buttons(box, 'Send reply').fire('click');
+  const frame = f.sent.at(-1);
+  assert.equal(frame.replyTo, 'q2');
+  assert.equal(frame.threadId, thr);
+  assert.deepEqual(frame.images.map(i => [i.mime, i.alt]), [['image/png', 'shot.png'], ['text/plain', 'run.log'], ['application/json', 'state.json']]);
+  f.replies.at(-1).onReply({ ok: true, messageId: 'h9', threadId: thr, delivery: { state: 'delivered' } });
+  replyButton(f.draw(), 'q2').fire('click');
+  box = inline(f.draw())[0];
+  assert.equal(box.querySelector('.hive-image-tray').hidden, true);
+  assert.equal(box.querySelector('.hive-image-tray').children.length, 0);
 });
 
 test('an inline reply warns that its text is a message, not an answer, while the topic has an open decision', (t) => {

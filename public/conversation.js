@@ -212,6 +212,7 @@ export const inlineReplyKey = key => `${key}:inline`;
 
 function inlineReply({ cell, t, key, target, ui, ctx, warning }) {
   const draftKey = inlineReplyKey(key);
+  const images = imageDraft(ui, draftKey);
   let saved = inlineReplies.get(ui);
   if (!saved || saved.key !== draftKey) {
     saved = { key: draftKey, textarea: h('textarea'), li: h('li', { class: 'hive-inline-reply' }) };
@@ -235,10 +236,10 @@ function inlineReply({ cell, t, key, target, ui, ctx, warning }) {
   };
   const submit = () => {
     const raw = textarea.value;
-    if (!raw.trim() || guard.over() || sending(ui, ctx, draftKey)) return;
+    if (!raw.trim() || guard.over() || images.busy() || sending(ui, ctx, draftKey)) return;
     ui.holdMessages?.(key);
     sendTopicMessage({
-      cell, t, ui, ctx, draftKey, raw, target, readThrough: null,
+      cell, t, ui, ctx, draftKey, raw, target, images, readThrough: null,
       onSent: () => {},
       sentNotice: frame => ({ text: 'Reply sent.', opts: { severity: 'success', actions: frame.messageId ? [{ label: 'Show reply', onClick: () => openHiveLink(globalThis.window, hiveLink(cell.id, t.id, frame.messageId)) }] : undefined } }),
     });
@@ -253,11 +254,13 @@ function inlineReply({ cell, t, key, target, ui, ctx, warning }) {
     h('div', { class: 'hive-composer-send' },
       h('button', { type: 'button', class: 'hive-link-btn', 'data-focus-key': `inline-reply-cancel:${key}`, onclick: close }, 'Cancel'),
       h('button', { type: 'button', class: 'hive-btn hive-btn-primary', 'data-focus-key': `inline-reply-send:${key}`, 'data-focus-fallback': replyFocus, disabled: busy, onclick: submit }, busy ? 'Sending…' : 'Send reply')));
-  const guard = lengthGuard(ui, ctx, textarea, row, null, draftKey);
+  const guard = lengthGuard(ui, ctx, textarea, row, images, draftKey);
   li.dataset.replyTo = target.id;
   li.onkeydown = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation?.(); close(); } };
   li.onclick = e => e.stopPropagation?.();
-  return syncChildren(li, [textarea, warning ? hint : null, sendStatus(ui, draftKey), guard.note, row]);
+  syncChildren(li, [textarea, warning ? hint : null, sendStatus(ui, draftKey), guard.note, row]);
+  attachImages(li, row, imageComposer({ ui, key: draftKey, textarea, root: li, onChange: guard.update, disabled: busy }));
+  return li;
 }
 
 // The topic's one way of sending: the message composer and an inline reply
@@ -477,7 +480,7 @@ function sendStatus(ui, key) {
 function attachImages(composer, row, panel) {
   const hint = panel.querySelector('.hive-image-hint');
   const box = row.querySelector('.hive-composer-send');
-  if (hint && box) box.insertBefore(hint, box.querySelector('.hive-btn-primary'));
+  if (hint && box) box.insertBefore(hint, box.firstChild);
   composer.insertBefore(panel, row);
 }
 
