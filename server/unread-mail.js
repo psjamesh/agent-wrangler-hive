@@ -29,8 +29,11 @@ export function hiveParticipation(doc, cell, beads) {
   open('ext:hive');
   open(cell.queenSessionId);
   for (const bead of beads) if (bead?.ownerSessionId && bead.status !== 'closed') open(bead.ownerSessionId);
+  // Bindings are stored with their start time in `at`; one without a start
+  // time is not counted, so old unrelated mail never qualifies retroactively.
   for (const b of doc.bindings?.[cell.id] || []) {
-    const from = stamp(b.boundAt) || stamp(b.createdAt) || 0;
+    const from = stamp(b.at);
+    if (!from) continue;
     open(b.sessionId, from, b.active ? Infinity : (stamp(b.unboundAt) || from) + PARTICIPATION_GRACE_MS);
   }
   for (const r of Object.values(doc.reviews || {})) {
@@ -70,6 +73,9 @@ export function unreadHiveMail(host, sessionId, windows) {
   if (!unread.length) return null;
   return { count: unread.length, oldestAt: unread[0].at, oldestId: unread[0].id, from: unread[0].fromLabel || unread[0].from };
 }
+
+// Wake receipts are kept per session and message id: cell.mailWakes[sid][mailId].
+export const wakeReceipt = (cell, sessionId, mailId) => cell?.mailWakes?.[sessionId]?.[mailId] || null;
 
 // True while that message is still unread; null when the host cannot say.
 export function stillUnread(host, sessionId, mailId) {

@@ -93,7 +93,7 @@ test('mail counts only when its sender took part in the hive when it was sent', 
   assert.deepEqual(f.unread(), []);
   // Nor is mail sent before a helper was bound.
   f.post('helper');
-  f.rt.metadata.mutate(d => { d.bindings.cell = [{ id: 'b', sessionId: 'helper', beadId: 'work', role: 'helper', active: true, boundAt: f.now() + MIN }]; });
+  f.rt.metadata.mutate(d => { d.bindings.cell = [{ id: 'b', sessionId: 'helper', beadId: 'work', role: 'helper', note: '', boundBy: 'aw:queen', at: f.now() + MIN, active: true }]; });
   f.advance(10 * MIN); assert.deepEqual(f.unread(), []);
   f.post('helper'); f.advance(10 * MIN);
   assert.equal(f.unread().length, 1);
@@ -124,7 +124,7 @@ test('the watchdog wakes a dormant holder once per oldest unread message and the
   assert.equal(wakes().length, 1);
   assert.match(wakes()[0].text, /Unread mail: you have 1 unread message\(s\) from your hive's participants/);
   assert.match(wakes()[0].text, /Call read_mail now, then continue your work on work/);
-  assert.deepEqual({ ...f.rt.metadata.cell('cell').mailWakes.worker, at: 0, finishedAt: 0 }, { mailId: 'worker_mail_0', state: 'delivered', error: '', at: 0, finishedAt: 0 });
+  assert.deepEqual({ ...f.rt.metadata.cell('cell').mailWakes.worker.worker_mail_0, at: 0, finishedAt: 0 }, { state: 'delivered', error: '', at: 0, finishedAt: 0 });
   // The wake runs before the digest, so the queen's first notice reports it.
   const digest = f.sent.find(m => m.id === 'queen' && /unread_hive_mail/.test(m.text));
   assert.match(digest.text, /Hive woke it with a prompt to call read_mail/);
@@ -147,7 +147,7 @@ test('the receipt survives a working spell, so the same unread message never wak
   await f.watchdog.run();
   f.sessions.worker = { status: 'working' };
   f.advance(MIN); await f.watchdog.run();
-  assert.equal(f.rt.metadata.cell('cell').mailWakes.worker.mailId, 'worker_mail_0');
+  assert.equal(f.rt.metadata.cell('cell').mailWakes.worker.worker_mail_0.state, 'delivered');
   f.sessions.worker = { status: 'idle', dormant: true };
   f.advance(MIN); await f.watchdog.run();
   assert.equal(f.sent.filter(m => m.id === 'worker').length, 1);
@@ -158,11 +158,11 @@ test('a failed, timed-out or interrupted wake is reported in the flag and not re
   f.setDeliver({ mode: 'error', error: 'Session resumed but produced no live pane' });
   f.post('queen'); f.advance(10 * MIN);
   await f.watchdog.run();
-  assert.equal(f.rt.metadata.cell('cell').mailWakes.worker.state, 'failed');
+  assert.equal(f.rt.metadata.cell('cell').mailWakes.worker.worker_mail_0.state, 'failed');
   assert.match(f.unread()[0].reason, /tried to wake it with a prompt to call read_mail \(failed: Session resumed but produced no live pane\)/);
   await f.watchdog.run();
   assert.equal(f.sent.filter(m => m.id === 'worker').length, 1);
-  f.rt.metadata.mutate(d => { d.cells.cell.mailWakes.worker.state = 'sending'; });
+  f.rt.metadata.mutate(d => { d.cells.cell.mailWakes.worker.worker_mail_0.state = 'sending'; });
   assert.match(f.unread()[0].reason, /interrupted before its result was recorded, so whether it arrived is unconfirmed/);
 });
 
@@ -194,4 +194,52 @@ test('each wake is revalidated: disabling the hive during one send stops the nex
   };
   await f.watchdog.run();
   assert.equal(f.sent.filter(m => m.id === 'worker' || m.id === 'worker2').length, 1);
+});
+
+test('a binding without a start time never makes old mail count', t => {
+  const f = fixture(t);
+  f.post('helper');
+  f.rt.metadata.mutate(d => { d.bindings.cell = [{ id: 'b', sessionId: 'helper', beadId: 'work', role: 'helper', active: true }]; });
+  f.advance(20 * MIN); assert.deepEqual(f.unread(), []);
+});
+
+test('every attempted message keeps its receipt while unread, so a changing oldest message never re-wakes', async t => {
+  const f = fixture(t);
+  const wakes = () => f.sent.filter(m => m.id === 'worker').map(m => m.text);
+  f.post('queen'); f.advance(MIN); f.post('rev'); f.advance(10 * MIN);
+  await f.watchdog.run();
+  assert.equal(wakes().length, 1);
+  // The queen changes, so the reviewer's later message becomes the oldest.
+  f.rt.metadata.mutate(d => { d.cells.cell.queenSessionId = 'queen2'; });
+  f.sessions.queen2 = { status: 'idle' };
+  f.advance(MIN); await f.watchdog.run();
+  assert.equal(wakes().length, 2);
+  // The original queen returns: its message is oldest again but was already woken for.
+  f.rt.metadata.mutate(d => { d.cells.cell.queenSessionId = 'queen'; });
+  f.advance(MIN); await f.watchdog.run();
+  assert.equal(wakes().length, 2);
+  assert.deepEqual(Object.keys(f.rt.metadata.cell('cell').mailWakes.worker).sort(), ['worker_mail_0', 'worker_mail_1']);
+});
+
+test('a wake capped out of one pass is reported to the queen only once its outcome is known', async t => {
+  const f = fixture(t);
+  for (const n of [2, 3]) {
+    f.sessions[`worker${n}`] = { status: 'idle', dormant: true };
+    f.mail[`worker${n}`] = f.mail[`worker${n}`] || [];
+    f.beads[`work${n}`] = { id: `work${n}`, parentId: 'ws', kind: 'work', status: 'in_progress', ownerSessionId: `worker${n}`, updatedAt: new Date(f.now()).toISOString(), evidence: [] };
+  }
+  for (const to of ['worker', 'worker2', 'worker3']) f.post('queen', {}, to);
+  f.advance(10 * MIN);
+  await f.watchdog.run();
+  const woken = () => f.sent.filter(m => /^worker/.test(m.id)).map(m => m.id);
+  assert.equal(woken().length, 2);
+  const digests = () => f.sent.filter(m => m.id === 'queen' && /unread_hive_mail/.test(m.text)).map(m => m.text);
+  assert.equal(digests().length, 1);
+  const [left] = ['worker', 'worker2', 'worker3'].filter(id => !woken().includes(id));
+  assert.ok(!digests()[0].includes(`Session ${left},`));
+  f.setDeliver({ mode: 'dormant', outcome: 'unknown', error: 'Woke the session but could not confirm' });
+  f.advance(MIN); await f.watchdog.run();
+  assert.equal(woken().length, 3);
+  assert.equal(digests().length, 2);
+  assert.match(digests()[1], new RegExp(`Session ${left},[^\\n]*tried to wake it with a prompt to call read_mail \\(uncertain`));
 });

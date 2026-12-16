@@ -25,7 +25,7 @@ import { closeoutAttention, syncCloseouts } from './closeouts.js';
 import { DRIFT_KINDS, driftFlags, markDriftNotice, syncThreadDrift } from './thread-drift.js';
 import { humanMergeAsk, mergeWaitSubject } from './merge-wait.js';
 import { deliverMergeNotices, mergeNoticeFlags } from './merge-notices.js';
-import { stillUnread, unreadMailCandidates, unreadMailReason, wakeable, wakeText } from './unread-mail.js';
+import { stillUnread, unreadMailCandidates, unreadMailReason, wakeable, wakeReceipt, wakeText } from './unread-mail.js';
 
 export const WATCHDOG_DEFAULTS = Object.freeze({ workerMinutes: 30, idleMinutes: 30, reviewMinutes: 60, messageMinutes: 30, queenResponseMinutes: 30, waitHours: 24, deferredDays: 7, untrackedMinutes: 30, waitGraceMinutes: 30, humanWaitMinutes: 10, mergeWaitMinutes: 10, unreadMailMinutes: 10, pickupHeldMinutes: 5, idleReadyMinutes: 15, escalateMinutes: 30 });
 const DAY_MS = 86400000;
@@ -298,7 +298,7 @@ export function collectWatchdog(rt, host, cell, now = Date.now(), index = watchd
     }
   }
   for (const { sessionId: sid, beadId, session, mail } of unreadMailCandidates(rt, host, cell, { doc, beads: [...ids].map(id => beads[id]), open, minutes: settings.unreadMailMinutes, now })) {
-    const wake = cell.mailWakes?.[sid]?.mailId === mail.oldestId ? cell.mailWakes[sid] : null;
+    const wake = wakeReceipt(cell, sid, mail.oldestId);
     add('unread_hive_mail', sid, mail.oldestId, mail.oldestAt,
       unreadMailReason({ sessionId: sid, beadId, mail, minutes: Math.floor((now - mail.oldestAt) / 60000), wake }),
       { bead_id: beadId, session_id: sid, mail_id: mail.oldestId, unread: mail.count, from: mail.from, wakeable: wakeable(session) });
@@ -540,12 +540,20 @@ export function createWatchdog({ runtime: rt, host, now = Date.now, setTimer = s
     const all = [...ids].map(id => beads[id]);
     const doc = rt.metadata.read();
     return unreadMailCandidates(rt, host, cell, { doc, beads: all, open: all.filter(b => b.status !== 'closed'), minutes: watchdogSettings(cell).unreadMailMinutes, now: now() })
-      .find(c => wakeable(c.session) && cell.mailWakes?.[c.sessionId]?.mailId !== c.mail.oldestId) || null;
+      .find(c => wakeable(c.session) && !wakeReceipt(cell, c.sessionId, c.mail.oldestId)) || null;
   }
   async function wakeUnreadMail() {
     for (const cell of rt.metadata.cells()) {
-      const stale = Object.entries(cell.mailWakes || {}).filter(([sid, w]) => stillUnread(host, sid, w.mailId) === false);
-      if (stale.length) rt.metadata.mutate(d => { for (const [sid, w] of stale) if (d.cells[cell.id]?.mailWakes?.[sid]?.mailId === w.mailId) delete d.cells[cell.id].mailWakes[sid]; });
+      // A receipt stays while its message is unread, whichever message is
+      // currently oldest, so no message is ever woken for twice.
+      const stale = Object.entries(cell.mailWakes || {}).flatMap(([sid, receipts]) => Object.keys(receipts || {}).filter(mailId => stillUnread(host, sid, mailId) === false).map(mailId => [sid, mailId]));
+      if (stale.length) rt.metadata.mutate(d => {
+        const wakes = d.cells[cell.id]?.mailWakes || {};
+        for (const [sid, mailId] of stale) {
+          delete wakes[sid]?.[mailId];
+          if (wakes[sid] && !Object.keys(wakes[sid]).length) delete wakes[sid];
+        }
+      });
     }
     if (typeof host.deliver !== 'function') return;
     let wakes = 0;
@@ -553,11 +561,14 @@ export function createWatchdog({ runtime: rt, host, now = Date.now, setTimer = s
       for (let c = wakeCandidate(cellId); c && wakes < MAX_WAKES_PER_PASS; c = wakeCandidate(cellId)) {
         if (!active()) return;
         const at = now();
-        rt.metadata.mutate(d => { d.cells[cellId].mailWakes = { ...(d.cells[cellId].mailWakes || {}), [c.sessionId]: { mailId: c.mail.oldestId, state: 'sending', at } }; });
+        rt.metadata.mutate(d => {
+          const wakes = d.cells[cellId].mailWakes ||= {};
+          (wakes[c.sessionId] ||= {})[c.mail.oldestId] = { state: 'sending', at };
+        });
         wakes++;
         const result = await boundedDeliver(c.sessionId, wakeText({ beadId: c.beadId, mail: c.mail }), { timeoutMs: WAKE_TIMEOUT_MS, label: 'Wake' });
         rt.metadata.mutate(d => {
-          const w = d.cells[cellId]?.mailWakes?.[c.sessionId];
+          const w = d.cells[cellId]?.mailWakes?.[c.sessionId]?.[c.mail.oldestId];
           if (w?.at === at) Object.assign(w, result, { finishedAt: now() });
         });
         rt.log?.(`hive: woke ${c.sessionId} for unread mail while it works on ${c.beadId}: ${result.state}`);
@@ -594,7 +605,10 @@ export function createWatchdog({ runtime: rt, host, now = Date.now, setTimer = s
       if (Object.keys(previous).some(id => !next[id]) || flags.some(flag => !previous[flag.id] || previous[flag.id].reason !== flag.reason || previous[flag.id].since !== flag.since)) changes.set(cell.id, next);
       const queen = cell.queenSessionId;
       const key = `${queen}:${cell.queenGeneration || 0}`;
-      for (const flag of flags) if (!next[flag.id].noticed?.[key] && queen) {
+      // A wakeable unread-mail flag waits for its wake outcome (it may have been
+      // capped out this pass) so the queen's one notice reports that outcome.
+      const awaitingWake = flag => flag.kind === 'unread_hive_mail' && flag.wakeable && typeof host.deliver === 'function' && !wakeReceipt(rt.metadata.cell(cell.id), flag.session_id, flag.mail_id);
+      for (const flag of flags) if (!next[flag.id].noticed?.[key] && queen && !awaitingWake(flag)) {
         if (!groups.has(queen)) groups.set(queen, []);
         groups.get(queen).push({ cellId: cell.id, key, flag });
       }
