@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
 import { activeKids } from '../public/archive-layout.js';
 import { layoutCell, groupRegions } from '../public/cell-layout.js';
 import { subPattern } from '../public/workstream-colours.js';
@@ -81,3 +83,22 @@ test('a move not yet saved is dropped whole on an epoch change, so a refusal lea
   assert.deepEqual(settlePlacements([pending], { metaEpoch: 'e2', metaVersion: 1, beads }), []);
   assert.equal(drawn(beads, []).head, 'alpha');
 });
+
+const clientSource = fs.readFileSync(new URL('../public/client.js', import.meta.url), 'utf8');
+const sendCode = clientSource.slice(clientSource.indexOf('function sendPlacement('), clientSource.indexOf('\nfunction busy(', clientSource.indexOf('function sendPlacement(')));
+for (const reply of [{ ok: false, error: 'refused' }, { ok: true, metaEpoch: 'new', metaVersion: 2 }]) {
+  test(`an epoch change before the reply still lets the move be dropped: ${reply.ok ? 'saved in another epoch' : 'refused'}`, () => {
+    const beads = { a: { id: 'a', parentId: 'alpha' } };
+    const state = { graph: { hive: { metaEpoch: 'old', metaVersion: 1, beads } }, placements: [] };
+    let onReply;
+    const sandbox = { state, settleSavedPlacements: settlePlacements, notice() {}, send: (_frame, options) => { onReply = options.onReply; } };
+    vm.createContext(sandbox);
+    vm.runInContext(sendCode, sandbox);
+    sandbox.sendPlacement({}, { kind: 'beads', cellId: 'cell', positions: { a: { q: 1, r: 1 } }, parents: { a: { from: 'alpha', to: 'beta' } } });
+    state.graph.hive = { metaEpoch: 'new', metaVersion: 1, beads };
+    sandbox.settlePlacements();
+    onReply(reply);
+    assert.equal(state.placements.length, 0);
+    assert.equal(placedBeads('cell', beads, state.placements).a.parentId, 'alpha');
+  });
+}
