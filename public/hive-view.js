@@ -8,6 +8,7 @@ import { subtreeMembers } from './region-attachments.js';
 import { hiddenWork } from './region-visibility.js';
 import { bindMapSearch, searchReveals, rankBeads } from './map-search.js';
 import { mapInputs } from './view-inputs.js';
+import { placedBeads, placedLayout } from './placements.js';
 import { h, syncChildren } from './dom.js';
 import { renderHexMap } from './hex-grid.js';
 import { toPixel, pixelBounds, key } from './hex-layout.js';
@@ -103,18 +104,6 @@ function placedCells(cells, placements) {
   const moved = cells.map((c) => (isRetired(c) ? c : { ...c, position: at.get(c.id) }));
   const places = overviewPlaces(moved);
   return moved.map((c) => ({ ...c, position: places.get(c.id) }));
-}
-
-function placedLayout(cellId, saved, placements) {
-  const out = { ...saved };
-  for (const p of placements) {
-    if (p.kind !== 'beads' || p.cellId !== cellId) continue;
-    for (const [id, pos] of Object.entries(p.positions)) {
-      if (pos === null) delete out[id];
-      else out[id] = pos;
-    }
-  }
-  return out;
 }
 
 function focusTile(id) {
@@ -371,6 +360,9 @@ function overviewMap(ctx, shown, { retiredCount, showRetired } = {}) {
 }
 
 function cellMap(ctx, cell, related = null, previous = null) {
+  const graphBeads = ctx.hive.beads;
+  const beads = placedBeads(cell.id, graphBeads, ctx.ui.placements());
+  if (beads !== graphBeads) ctx = { ...ctx, hive: { ...ctx.hive, beads } };
   const { hive, ui, send, api } = ctx;
   const archived = archiveHidden({ beads: hive.beads, rootId: cell.rootBeadId, archived: cell.archived || {} });
   const kids = activeKids(hive.beads, archived);
@@ -461,7 +453,7 @@ function cellMap(ctx, cell, related = null, previous = null) {
     const g = it && map.el.querySelector?.(`[data-tile-id="${CSS.escape(id)}"]`);
     g?.setAttribute('transform', `translate(${it.x.toFixed(1)} ${it.y.toFixed(1)})`);
   };
-  const liveBeads = () => ctx.current?.hive?.beads || hive.beads;
+  const liveBeads = () => ctx.current?.hive?.beads || graphBeads;
   const profileNote = (beads, plan) => {
     if (beads[plan.beadId]?.hasWorkerProfile) return 'It keeps its own worker profile.';
     for (let at = beads[plan.destId]; at; at = beads[at.parentId]) if (at.kind === 'workstream' && at.hasWorkerProfile) return 'Workers launched on it from now on use that cluster’s worker profile.';
@@ -478,7 +470,7 @@ function cellMap(ctx, cell, related = null, previous = null) {
     if (plan.cross && !await confirmHive(`Move “${bead.title || plan.beadId}” to the ${top.title || plan.topId} cluster${into}? It takes that cluster’s colour. ${profileNote(beads, plan)}${bead.assignee ? ' The worker holding it carries on and is told about the move.' : ''}`, { title: 'Move to another cluster', accept: 'Move', skipToday: 'hive:skip-cross-cluster-move' })) return;
     ui.sendPlacement(
       { type: 'hive-bead-reparent', cellId: cell.id, beadId: plan.beadId, parentId: plan.destId, expectedUpdatedAt: liveBeads()[plan.beadId]?.updatedAt ?? bead.updatedAt, positions: plan.positions, base, ...(plan.stack?.length ? { stack: plan.stack } : {}) },
-      { kind: 'beads', cellId: cell.id, positions: plan.positions },
+      { kind: 'beads', cellId: cell.id, positions: plan.positions, parents: { [plan.beadId]: { from: bead.parentId, to: plan.destId } } },
       { onReply: (reply) => {
         if (!reply.ok) return;
         if (reply.warning) ctx.notice(reply.warning, { severity: 'info' });
