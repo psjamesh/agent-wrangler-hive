@@ -83,7 +83,12 @@ async function reconcileReview(rt, host, record) {
   // Both verdicts go to the builder through host.deliver, which wakes a dormant
   // builder; a builder waiting on review must not depend on peer mail, which
   // stays unread while it sleeps.
-  if (['changes_requested', 'approved'].includes(latest.state) && !latest.delivery) {
+  // An approval is delivered only when a reviewer gave it with this delivery in
+  // place (verdict.notifyBuilder), never for a pure-rebase carry (approval-follow
+  // announces those) or an older approval superseded by a newer review.
+  const newer = Object.values(rt.metadata.read().reviews || {}).some((r) => r.id !== latest.id && r.workBeadId === latest.workBeadId && (r.createdAt || 0) > (latest.createdAt || 0));
+  const approvalDue = latest.state === 'approved' && latest.verdict?.notifyBuilder && !latest.verdict.carriedFrom && !newer;
+  if ((latest.state === 'changes_requested' || approvalDue) && !latest.delivery) {
     const work = await rt.beads.show(latest.workBeadId);
     if (work?.assignee?.startsWith('aw:') && work.assignee !== actorFor(latest.verdict.by) && work.status !== 'closed') {
       rt.metadata.mutate((d) => { d.reviews[record.id].delivery = { state: 'sending', at: Date.now() }; });
@@ -253,7 +258,7 @@ export async function reviewVerdict(rt, host, actor, input) {
       const fresh = await rt.beads.show(id);
       if (!fresh || fresh.status === 'closed') throw new HiveError('Reviewed work is missing or closed.', 'conflict');
       rt.metadata.mutate((d) => {
-        const r = Object.assign(d.reviews[saved.id], { verdictOpId: opId, verdict: { by: actor.sessionId, value: input.verdict, summary, at: Date.now() }, round: d.reviews[saved.id].round || 1, ...(commit ? { commit } : {}) });
+        const r = Object.assign(d.reviews[saved.id], { verdictOpId: opId, verdict: { by: actor.sessionId, value: input.verdict, summary, at: Date.now(), ...(input.verdict === 'approved' ? { notifyBuilder: true } : {}) }, round: d.reviews[saved.id].round || 1, ...(commit ? { commit } : {}) });
         const prUrl = pinnedPr(d, r);
         if (prUrl) r.prUrl = prUrl; else delete r.prUrl;
       });
