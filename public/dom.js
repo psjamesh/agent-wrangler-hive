@@ -1,6 +1,7 @@
 import { beadReferenceMatches } from './bead-references.js';
 import { hiveLink, parseHiveLink } from './deep-links.js';
 import { sessionLinkId, bareSessionLinks } from './session-links.js';
+import { withoutSetextHeadings } from './markdown-text.js';
 
 let sessionLinkGuard = null;
 let sessionLinkAvailable = () => false;
@@ -49,7 +50,7 @@ export function clear(el) {
 
 export function markdown(api, text, references = null) {
   const el = h('div', { class: 'hive-md' });
-  const html = api?.ui?.markdownPreview ? api.ui.markdownPreview(String(text || '')) : '';
+  const html = api?.ui?.markdownPreview ? api.ui.markdownPreview(withoutSetextHeadings(String(text || ''))) : '';
   if (html) el.innerHTML = html;
   else el.textContent = String(text || '');
   linkBareSessions(el);
