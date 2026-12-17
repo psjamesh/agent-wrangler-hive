@@ -281,3 +281,22 @@ test('cached message references refresh their status', t => {
   Object.assign(hive.beads['hive-one'], { status: 'closed', outcome: 'done' });
   assert.equal(renderConversation(args).list.querySelectorAll('a')[0].getAttribute('title'), 'One · Done');
 });
+
+test('Markdown session links and Open session references share the session link guard', async t => {
+  dom(t);
+  const { requestCard } = await import('../public/requests.js');
+  const { setSessionLinkGuard } = await import('../public/dom.js');
+  const guarded = [];
+  setSessionLinkGuard(id => { guarded.push(id); return false; });
+  const api = { ui: { markdownPreview: () => '<p><a href="#session=worker">Worker</a></p>' } };
+  const r = { id: 'r', title: 'Approve command', audience: 'human', state: 'open', body: 'Links', sessionLink: { sessionId: 'worker', label: 'Open session' } };
+  const el = requestCard(r, { cell: { id: 'cell' }, graph: { sessions: [{ sessionId: 'worker' }] }, api, ui: createUi(), ctx: { busy: () => false } });
+  const links = el.querySelectorAll('a[href]');
+  assert.equal(links.length, 2);
+  for (const link of links) {
+    let prevented = false;
+    for (const fn of link.events.click) fn({ preventDefault() { prevented = true; } });
+    assert.equal(prevented, true);
+  }
+  assert.deepEqual(guarded, ['worker', 'worker']);
+});

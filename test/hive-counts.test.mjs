@@ -5,6 +5,7 @@ import { renderHive } from '../public/hive-view.js';
 import { needsRows, globalInbox } from '../public/global-inbox.js';
 import { renderConversation } from '../public/conversation.js';
 import client, { createUi } from '../public/client.js';
+import { sessionReference } from '../public/dom.js';
 import { projectForGraph } from '../server/projection.js';
 
 class Element {
@@ -40,13 +41,13 @@ class Element {
   getBoundingClientRect() { return { left: 0, top: 0, right: 1000, bottom: 700, width: 1000, height: 700 }; }
 }
 
-function fixture(t, { notify = null, withdraw = null } = {}) {
+function fixture(t, { notify = null, withdraw = null, storage = { get() {}, set() {}, remove() {} }, mountSession = null } = {}) {
   const saved = Object.fromEntries(['Node', 'document', 'requestAnimationFrame', 'cancelAnimationFrame', 'CSS', 'window'].map(k => [k, globalThis[k]]));
   Object.assign(globalThis, { Node: Element, document: { createElement: t => new Element(t), createElementNS: (_, t) => new Element(t), createTextNode: t => Object.assign(new Element('#text'), { text: t }), body: new Element('body'), addEventListener() {}, removeEventListener() {} }, requestAnimationFrame: () => 1, cancelAnimationFrame() {}, CSS: { escape: s => s } });
   document.querySelectorAll = s => document.body.querySelectorAll(s);
   t.after(() => Object.assign(globalThis, saved));
   let view;
-  client.register({ api: { state: () => ({ hive: graph.hive || hive }), settings: () => ({ beeLevel: 0, showBees: false }), storage: { get() {}, set() {}, remove() {} }, ...(notify ? { ui: { notify, withdraw } } : {}) }, register(kind, value) { if (kind === 'view') view = value; } });
+  client.register({ api: { state: () => ({ hive: graph.hive || hive }), settings: () => ({ beeLevel: 0, showBees: false }), storage, ...(mountSession ? { mountSession } : {}), ...(notify ? { ui: { notify, withdraw } } : {}) }, register(kind, value) { if (kind === 'view') view = value; } });
   const cell = { id: 'cell_test', taskId: 'Test hive', enabled: true, rootBeadId: 'root', queenSessionId: 'queen', position: {q:0,r:0} };
   const beads = { root: { id:'root', title:'Test hive', kind:'goal', status:'in_progress' }, work: {id:'work', title:'Work', parentId:'root', status:'in_progress', assignee:'aw:worker'}, done: {id:'done', title:'Done', parentId:'root', status:'closed'}, other: {id:'other', title:'Other hive', status:'in_progress'} };
   const doc = { cells: { [cell.id]: cell }, conversation: {}, threads: {}, inbox: {}, bindings: {}, beadLayout: {}, arrangeAspect: {}, restoreNotices: {}, operations: {}, launches: {}, requests: {} };
@@ -638,4 +639,65 @@ test('an open hive on the compact board graph loads and shows its full conversat
     view.update(root, null, f.graph);
     assert.equal(acts.length, 2);
   } finally { view.unmount(root); }
+});
+
+function renderGlobals(t) {
+  const saved = { Element: globalThis.Element, getComputedStyle: globalThis.getComputedStyle };
+  Object.assign(globalThis, { Element, getComputedStyle: () => ({ getPropertyValue: () => '' }) });
+  t.after(() => Object.assign(globalThis, saved));
+}
+
+for (const enabled of [true, false]) test(`an Open session link opens the session over the ${enabled ? '' : 'turned-off '}hive map and Back to the map keeps the topic`, t => {
+  const values = new Map(), mounted = [];
+  const saved = { Element: globalThis.Element, getComputedStyle: globalThis.getComputedStyle };
+  Object.assign(globalThis, { Element, getComputedStyle: () => ({ getPropertyValue: () => '' }) });
+  t.after(() => Object.assign(globalThis, saved));
+  const f = fixture(t, { storage: { get: k => values.get(k), set: (k, v) => values.set(k, v), remove: k => values.delete(k) }, mountSession: (el, sessionId) => { mounted.push(sessionId); return { sessionId, show() {}, unmount() {} }; } });
+  f.cell.enabled = enabled;
+  f.doc.requests = { a: { id: 'a', cellId: f.cell.id, title: 'Approve the build', audience: 'human', state: 'open' } };
+  f.graph.sessions.push({ sessionId: 'worker', name: 'Build worker', status: 'working' });
+  f.draw();
+  f.graph.hive = f.hive;
+  const root = new Element('div');
+  document.body.append(root);
+  f.view.mount(root);
+  try {
+    f.ui.openCell(f.cell.id);
+    f.ui.openThreadFor(f.cell.id, 'thr_topic');
+    f.view.update(root, null, f.graph);
+    const click = sessionReference(f.graph, { sessionId: 'worker' }).fire('click');
+    assert.equal(click.defaultPrevented, true);
+    assert.deepEqual(mounted, ['worker']);
+    f.view.update(root, null, f.graph);
+    assert.equal(root.dataset.view, 'cell-inspecting');
+    assert.ok(root.querySelector('.hive-inspector-slot').querySelector('.hive-inspector-panel'));
+    const back = root.querySelectorAll('button').find(b => b.textContent === 'Back to the map');
+    assert.ok(back, 'the overlay offers Back to the map');
+    back.fire('click');
+    assert.equal(f.ui.inspecting(), null);
+    assert.equal(root.dataset.view, 'cell');
+    assert.equal(root.querySelector('.hive-inspector-slot').children.length, 0);
+    assert.equal(f.ui.cellId(), f.cell.id);
+    assert.equal(f.ui.openThread(f.cell.id), 'thr_topic');
+  } finally { f.view.unmount(root); root.remove(); }
+});
+
+for (const setup of [false, true]) test(`an Open session link falls back to the board session view on the ${setup ? 'store setup' : 'All hives'} view`, t => {
+  renderGlobals(t);
+  const mounted = [], values = new Map();
+  const f = fixture(t, { storage: { get: k => values.get(k), set: (k, v) => values.set(k, v), remove: k => values.delete(k) }, mountSession: (el, sessionId) => { mounted.push(sessionId); return { sessionId, show() {}, unmount() {} }; } });
+  if (setup) f.ui.openCell(f.cell.id);
+  else f.doc.requests = { a: { id: 'a', cellId: f.cell.id, title: 'Approve the build', audience: 'human', state: 'open' } };
+  f.graph.sessions.push({ sessionId: 'worker', status: 'working' });
+  f.draw();
+  f.graph.hive = setup ? { ...f.hive, metadataError: 'unavailable' } : f.hive;
+  const root = new Element('div');
+  f.view.mount(root);
+  try {
+    f.view.update(root, null, f.graph);
+    assert.equal(root.dataset.view, setup ? undefined : 'overview');
+    if (setup) assert.match(root.textContent, /Set up Hive/);
+    assert.equal(sessionReference(f.graph, { sessionId: 'worker' }).fire('click').defaultPrevented, undefined);
+    assert.deepEqual(mounted, []);
+  } finally { f.view.unmount(root); }
 });

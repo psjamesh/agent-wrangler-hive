@@ -18,3 +18,11 @@ const BARE = /(?<![\w/#&?=.-])#session=([A-Za-z0-9_-]+)/g;
 export function bareSessionLinks(text) {
   return [...String(text || '').matchAll(BARE)].map((m) => ({ index: m.index, text: m[0], id: m[1] }));
 }
+
+export function sessionLinkGuard({ sessions, history, notice, inspect }) {
+  return (id) => {
+    const problem = sessionLinkProblem(sessions(), history(), id);
+    if (problem) { notice(problem); return false; }
+    return !inspect(id);
+  };
+}

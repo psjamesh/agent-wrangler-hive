@@ -24,7 +24,7 @@ import { disposePanels } from './cell-view.js';
 import { disposeImages } from './attachments.js';
 import { h, clear, syncChildren, visibleBand, HIVE_ICON, setSessionLinkGuard, setSessionLinkAvailability } from './dom.js';
 import { disposeAllExtLaunch, refreshExtLaunch, sweepExtLaunch } from './ext-launch-fields.js';
-import { sessionLinkProblem } from './session-links.js';
+import { sessionLinkGuard } from './session-links.js';
 import { renderSetup, setupNeeded } from './setup.js';
 import { createStoreNotifications, storeAttention, storeModal, storeNeedsHuman } from './store-attention.js';
 import { renderHive, disposeHiveView, menuRenderStart, menuRenderEnd, disposeMenuWatch } from './hive-view.js';
@@ -789,12 +789,16 @@ export function notice(text, opts) {
 
 setSessionLinkAvailability(id => Boolean(state.graph?.sessions?.some(s => s.sessionId === id && !s.archived)));
 
-setSessionLinkGuard((id) => {
-  const problem = sessionLinkProblem(state.graph?.sessions, state.history, id);
-  if (!problem) return true;
-  notice(problem, { brief: true });
-  return false;
-});
+setSessionLinkGuard(sessionLinkGuard({
+  sessions: () => state.graph?.sessions,
+  history: () => state.history,
+  notice: problem => notice(problem, { brief: true }),
+  inspect: (id) => {
+    if (!state.inspectable || !state.api?.mountSession) return false;
+    state.ui.inspect(id);
+    return true;
+  },
+}));
 
 function announceRestores(hive) {
   if (hive) announceRestoreNotices(state.restoreToasted, hive, toast, send, document.visibilityState === 'visible');
@@ -1206,6 +1210,7 @@ export function rerender() {
     releaseFollowers();
     const l = layoutOf(root);
     setView(root, null);
+    state.inspectable = false;
     clear(l.top).append(h('div', { class: 'hive-empty' }, 'Waiting for Hive data from the server…'));
     clear(l.bottom);
     return;
@@ -1214,6 +1219,7 @@ export function rerender() {
   if (state.linkRequest && !state.hiveShown && state.api?.act) {
     const l = layoutOf(root);
     setView(root, null);
+    state.inspectable = false;
     clear(l.top).append(h('div', { class: 'hive-empty', role: 'status' }, 'Opening link…'));
     clear(l.bottom);
     return;
@@ -1242,6 +1248,7 @@ export function rerender() {
   const l = layoutOf(root);
   watchSize(root);
   setView(root, out.view || null);
+  state.inspectable = Boolean(out.view?.inspectable);
   syncChildren(l.top, [out.top, storeModalEl(ctx)], captureScroll);
   syncChildren(l.bottom, [out.bottom], captureScroll);
   sweepExtLaunch((key) => Boolean(state.ui.form(key)));
@@ -1472,6 +1479,7 @@ const overview = {
       disposeMenuWatch();
       state.bees?.unmount();
       closeInspector();
+      state.inspectable = false;
       state.root = null;
       state.layout = null;
       state.sizer?.observer?.disconnect();

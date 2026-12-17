@@ -781,8 +781,8 @@ export function renderHive(ctx) {
     if (!cached.top) cached.top = h('div', { class: 'hive-cellview', onkeydown: panels.onKeyDown });
     const root = cell.rootBeadId ? hive.beads[cell.rootBeadId] : null;
     let body;
-    if (!cell.enabled && !cell.retired) body = h('div', { class: 'hive-stage hive-stage-note' }, h('p', {}, 'This hive is off. Its record is kept; turn it on to see its work and to let agents use it.'));
-    else if (panels.inspecting) body = panels.inspectbar;
+    if (panels.inspecting) body = panels.inspectbar;
+    else if (!cell.enabled && !cell.retired) body = h('div', { class: 'hive-stage hive-stage-note' }, h('p', {}, 'This hive is off. Its record is kept; turn it on to see its work and to let agents use it.'));
     else if (!root) body = h('div', { class: 'hive-stage hive-stage-note' }, h('p', {}, 'The hive description is not in the store yet. See "To reconcile" above.'));
     else {
       const sig = mapInputs(ctx, cell);
@@ -803,7 +803,7 @@ export function renderHive(ctx) {
       top,
       bottom: panels.dock,
       inspector: panels.inspecting,
-      view: { inspecting: panels.inspecting, panels: Boolean(panels.dock), pane: ui.pane() },
+      view: { inspecting: panels.inspecting, inspectable: true, panels: Boolean(panels.dock), pane: ui.pane() },
     };
   }
   const total = cells.reduce((n, c) => n + cellCounts(hive, c).total, 0);
