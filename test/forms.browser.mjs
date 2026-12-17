@@ -10,6 +10,7 @@ import { retireDrawer } from '/public/retire-view.js';
 import { workstreamDrawer, completeKey } from '/public/workstream-view.js';
 import { queenInstructions } from '/public/cell-view.js';
 import { openNewRoutine, schedulesView, scheduleCard, newRoutineKey } from '/public/routine-view.js';
+import { workerProfileForm } from '/public/worker-profile.js';
 const store = new Map();
 client.register({ api: { storage: { get: k => store.get(k), set: (k, v) => store.set(k, v), remove: k => store.delete(k) } }, register() {} });
 const ui = createUi();
@@ -18,7 +19,7 @@ const hive = { beads: { ws: { id: 'ws', title: 'Stream', parentId: 'root', statu
 const ctx = { ui, hive, api: {}, busy: () => false, send: (m, o) => { sent.push(m); replies.push(o.onReply); }, notice: (...a) => notices.push(a) };
 const root = document.getElementById('root');
 const mount = (node) => { root.replaceChildren(node || ''); return root; };
-window.t = { renderConversation, openNewRoutine, schedulesView, scheduleCard, newRoutineKey, ui, ctx, sent, replies, notices, mount, retireDrawer, workstreamDrawer, completeKey, queenInstructions };
+window.t = { workerProfileForm, renderConversation, openNewRoutine, schedulesView, scheduleCard, newRoutineKey, ui, ctx, sent, replies, notices, mount, retireDrawer, workstreamDrawer, completeKey, queenInstructions };
 </script></body></html>`;
 
 test('schedule, retire, reopen, complete-workstream and queen-instructions forms validate, submit, fail and succeed in a real browser (isolated Chrome, synthetic data)', { skip: !process.env.HIVE_TEST_CHROME ? 'Set HIVE_TEST_CHROME to a Chrome binary' : !process.env.HIVE_TEST_CDP ? 'Set HIVE_TEST_CDP to an isolated Chrome port' : false }, async (t) => {
@@ -113,6 +114,20 @@ test('schedule, retire, reopen, complete-workstream and queen-instructions forms
     assert.equal(layout.scrolls, layout.count === 30, JSON.stringify(layout));
     assert.equal(layout.panelScroll, 0, JSON.stringify(layout));
   }
+  const profile = await run(`
+    const panel = document.createElement('section');
+    panel.className = 'hive-panel hive-details';
+    panel.style.height = '1600px';
+    panel.append(t.workerProfileForm({ ...t.ctx, hive: { agents: [{ id: 'claude', label: 'Claude', available: true, models: [{ value: 'opus' }] }] } }, { id: 'c1' }, { id: 'ws', title: 'Stream' }));
+    t.mount(panel);
+    const rect = name => [...panel.querySelectorAll('form > label.hive-field')].find(l => l.firstChild.textContent === name).getBoundingClientRect();
+    const fields = ['Agent', 'Model', 'Effort', 'Working folder'].map(rect);
+    const control = panel.querySelector('form > label.hive-field select').getBoundingClientRect();
+    return { heights: fields.map(r => r.height), gaps: fields.slice(1).map((r, i) => r.top - fields[i].bottom), controlBottom: control.bottom, agentBottom: fields[0].bottom };
+  `);
+  for (const height of profile.heights) assert.ok(height < 80, JSON.stringify(profile));
+  for (const gap of profile.gaps) assert.ok(gap >= 0 && gap <= 20, JSON.stringify(profile));
+  assert.ok(profile.agentBottom - profile.controlBottom <= 2, JSON.stringify(profile));
   const submit = `document.querySelector('form button[type="submit"]').click();`;
   const retire = await run(`
     const cell = { id: 'c1', enabled: true };
