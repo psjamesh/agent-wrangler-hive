@@ -794,8 +794,7 @@ setSessionLinkGuard(sessionLinkGuard({
   history: () => state.history,
   notice: problem => notice(problem, { brief: true }),
   inspect: (id) => {
-    const cellId = state.ui?.cellId?.();
-    if (!cellId || !state.graph?.hive?.cells?.[cellId] || !state.api?.mountSession) return false;
+    if (!state.inspectable || !state.api?.mountSession) return false;
     state.ui.inspect(id);
     return true;
   },
@@ -1211,6 +1210,7 @@ export function rerender() {
     releaseFollowers();
     const l = layoutOf(root);
     setView(root, null);
+    state.inspectable = false;
     clear(l.top).append(h('div', { class: 'hive-empty' }, 'Waiting for Hive data from the server…'));
     clear(l.bottom);
     return;
@@ -1219,6 +1219,7 @@ export function rerender() {
   if (state.linkRequest && !state.hiveShown && state.api?.act) {
     const l = layoutOf(root);
     setView(root, null);
+    state.inspectable = false;
     clear(l.top).append(h('div', { class: 'hive-empty', role: 'status' }, 'Opening link…'));
     clear(l.bottom);
     return;
@@ -1247,6 +1248,7 @@ export function rerender() {
   const l = layoutOf(root);
   watchSize(root);
   setView(root, out.view || null);
+  state.inspectable = Boolean(out.view?.inspectable);
   syncChildren(l.top, [out.top, storeModalEl(ctx)], captureScroll);
   syncChildren(l.bottom, [out.bottom], captureScroll);
   sweepExtLaunch((key) => Boolean(state.ui.form(key)));
@@ -1477,6 +1479,7 @@ const overview = {
       disposeMenuWatch();
       state.bees?.unmount();
       closeInspector();
+      state.inspectable = false;
       state.root = null;
       state.layout = null;
       state.sizer?.observer?.disconnect();
