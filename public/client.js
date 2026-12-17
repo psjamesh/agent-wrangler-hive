@@ -24,7 +24,7 @@ import { disposePanels } from './cell-view.js';
 import { disposeImages } from './attachments.js';
 import { h, clear, syncChildren, visibleBand, HIVE_ICON, setSessionLinkGuard, setSessionLinkAvailability } from './dom.js';
 import { disposeAllExtLaunch, refreshExtLaunch, sweepExtLaunch } from './ext-launch-fields.js';
-import { sessionLinkProblem } from './session-links.js';
+import { sessionLinkGuard } from './session-links.js';
 import { renderSetup, setupNeeded } from './setup.js';
 import { createStoreNotifications, storeAttention, storeModal, storeNeedsHuman } from './store-attention.js';
 import { renderHive, disposeHiveView, menuRenderStart, menuRenderEnd, disposeMenuWatch } from './hive-view.js';
@@ -789,12 +789,17 @@ export function notice(text, opts) {
 
 setSessionLinkAvailability(id => Boolean(state.graph?.sessions?.some(s => s.sessionId === id && !s.archived)));
 
-setSessionLinkGuard((id) => {
-  const problem = sessionLinkProblem(state.graph?.sessions, state.history, id);
-  if (!problem) return true;
-  notice(problem, { brief: true });
-  return false;
-});
+setSessionLinkGuard(sessionLinkGuard({
+  sessions: () => state.graph?.sessions,
+  history: () => state.history,
+  notice: problem => notice(problem, { brief: true }),
+  inspect: (id) => {
+    const cellId = state.ui?.cellId?.();
+    if (!cellId || !state.graph?.hive?.cells?.[cellId] || !state.api?.mountSession) return false;
+    state.ui.inspect(id);
+    return true;
+  },
+}));
 
 function announceRestores(hive) {
   if (hive) announceRestoreNotices(state.restoreToasted, hive, toast, send, document.visibilityState === 'visible');

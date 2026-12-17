@@ -281,3 +281,25 @@ test('cached message references refresh their status', t => {
   Object.assign(hive.beads['hive-one'], { status: 'closed', outcome: 'done' });
   assert.equal(renderConversation(args).list.querySelectorAll('a')[0].getAttribute('title'), 'One · Done');
 });
+
+test('a Markdown session link in a request body opens the Inspect overlay over the open hive', async t => {
+  dom(t);
+  const { requestCard } = await import('../public/requests.js');
+  const values = new Map([['cell', JSON.stringify('cell')]]);
+  const mounted = [];
+  let view;
+  client.register({ api: {
+    state: () => ({ hive: { cells: { cell: { id: 'cell', enabled: true } }, beads: {} } }),
+    storage: { get: k => values.get(k), set: (k, v) => values.set(k, v), remove: k => values.delete(k) },
+    mountSession: (el, sessionId) => { mounted.push(sessionId); return { sessionId, show() {}, unmount() {} }; },
+  }, register(kind, value) { if (kind === 'view') view = value; } });
+  view.update(null, null, { sessions: [{ sessionId: 'worker' }], tasks: [] });
+  const api = { ui: { markdownPreview: () => '<p><a href="#session=worker">Worker</a></p>' } };
+  const r = { id: 'r', title: 'Approve command', audience: 'human', state: 'open', body: 'Links' };
+  const el = requestCard(r, { cell: { id: 'cell' }, graph: { sessions: [{ sessionId: 'worker' }] }, api, ui: createUi(), ctx: { busy: () => false } });
+  const [link] = el.querySelectorAll('a[href]');
+  let prevented = false;
+  for (const fn of link.events.click) fn({ preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.deepEqual(mounted, ['worker']);
+});

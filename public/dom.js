@@ -10,7 +10,10 @@ export function sessionReference(graph, reference) {
   if (!reference?.sessionId) return null;
   const { sessionId, label = 'Open session' } = reference;
   const available = graph?.sessions?.some(s => s.sessionId === sessionId && !s.archived);
-  return h(available ? 'a' : 'span', { class: available ? 'hive-link-btn' : 'hive-muted', href: available ? `#session=${encodeURIComponent(sessionId)}` : null }, label);
+  return h(available ? 'a' : 'span', { class: available ? 'hive-link-btn' : 'hive-muted', href: available ? `#session=${encodeURIComponent(sessionId)}` : null, onclick: available ? guardSessionClick(sessionId) : null }, label);
+}
+function guardSessionClick(sessionId) {
+  return (e) => { if (sessionLinkGuard && sessionLinkGuard(sessionId) === false) e.preventDefault(); };
 }
 export function setSessionLinkGuard(fn) { sessionLinkGuard = fn; }
 
@@ -58,9 +61,7 @@ export function markdown(api, text, references = null) {
       if (!available) { a.replaceWith(document.createTextNode(a.textContent)); continue; }
       a.removeAttribute('target');
       a.removeAttribute('rel');
-      a.addEventListener('click', (e) => {
-        if (sessionLinkGuard && sessionLinkGuard(sessionId) === false) e.preventDefault();
-      });
+      a.addEventListener('click', guardSessionClick(sessionId));
       continue;
     }
     if (parseHiveLink(a.getAttribute('href'))) continue;
