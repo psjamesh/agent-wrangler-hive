@@ -1,0 +1,166 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  MAX_SUBCLUSTERS, MIN_CELLS_TO_SPLIT, reorgScope, scopeFingerprint, validatePlan, checkPlan, planChanges, previewBeads,
+  compareProposals, describeChanges, samePlan, ghostId,
+} from '../public/reorganise-plan.js';
+
+const node = (id, parentId, extra = {}) => ({ id, parentId, kind: 'work', status: 'open', title: id, ...extra });
+const ws = (id, parentId, extra = {}) => node(id, parentId, { kind: 'workstream', ...extra });
+
+function fixture(cellCount = 8) {
+  const beads = {
+    root: node('root', null, { kind: 'goal' }),
+    head: ws('head', 'root', { title: 'Head' }),
+    ui: ws('ui', 'head', { title: 'UI' }),
+    deep: ws('deep', 'ui', { title: 'Deep' }),
+    old: ws('old', 'head', { title: 'Old' }),
+    done: node('done', 'old', { status: 'closed' }),
+    other: ws('other', 'root'),
+    elsewhere: node('elsewhere', 'other'),
+  };
+  const homes = ['head', 'ui', 'deep', 'old'];
+  for (let i = 1; i <= cellCount; i += 1) beads[`c${i}`] = node(`c${i}`, homes[i % homes.length]);
+  return beads;
+}
+
+const ids = (n, from = 1) => Array.from({ length: n }, (_, i) => `c${from + i}`);
+
+test('the scope is every open work cell and open cluster under the head, closed work left out', () => {
+  const scope = reorgScope(fixture(), 'head');
+  assert.deepEqual(scope.clusters.map((c) => c.id).sort(), ['deep', 'old', 'ui']);
+  assert.deepEqual(scope.cells.map((c) => c.id).sort(), ids(8).sort());
+  assert.equal(scope.cells.some((c) => c.id === 'done' || c.id === 'elsewhere'), false);
+  assert.equal(reorgScope(fixture(), 'c1'), null);
+});
+
+test('the fingerprint changes when the structure changes, not when a cell is claimed', () => {
+  const beads = fixture();
+  const before = scopeFingerprint(reorgScope(beads, 'head'));
+  assert.equal(scopeFingerprint(reorgScope({ ...beads, c1: { ...beads.c1, status: 'in_progress', assignee: 'aw:x' } }, 'head')), before);
+  assert.notEqual(scopeFingerprint(reorgScope({ ...beads, c1: { ...beads.c1, parentId: 'old' } }, 'head')), before);
+  assert.notEqual(scopeFingerprint(reorgScope({ ...beads, c9: node('c9', 'head') }, 'head')), before);
+  assert.notEqual(scopeFingerprint(reorgScope({ ...beads, c1: { ...beads.c1, status: 'closed' } }, 'head')), before);
+  assert.notEqual(scopeFingerprint(reorgScope({ ...beads, ui: { ...beads.ui, title: 'Renamed' } }, 'head')), before);
+});
+
+test('a valid split keeps, renames, creates and removes sub-clusters', () => {
+  const beads = fixture();
+  const scope = reorgScope(beads, 'head');
+  const out = checkPlan(beads, scope, {
+    summary: 'Split by surface',
+    clusters: [
+      { id: 'ui', title: 'Interface', rationale: 'Screens', cells: ids(3) },
+      { id: 'deep', title: 'Deep', rationale: 'Internals', cells: ids(3, 4) },
+      { title: 'Docs', rationale: 'Writing', cells: ['c7', 'c8'] },
+    ],
+    ungrouped: [],
+  });
+  assert.equal(out.ok, true, out.errors.join(' '));
+  const { changes } = out;
+  assert.deepEqual(changes.creates.map((c) => c.title), ['Docs']);
+  assert.deepEqual(changes.renames, [{ id: 'ui', from: 'UI', to: 'Interface' }]);
+  assert.deepEqual(changes.removes.map((r) => r.id), ['old']);
+  assert.ok(changes.reparents.some((r) => r.id === 'deep' && r.to === 'head' && r.cluster));
+  for (const r of changes.reparents.filter((x) => !x.cluster)) assert.notEqual(beads[r.id].parentId, r.to);
+  assert.equal(describeChanges(changes), `adds 1, renames 1, removes 1, moves ${changes.reparents.filter((r) => !r.cluster).length} cells.`);
+});
+
+test(`no more than ${MAX_SUBCLUSTERS} sub-clusters`, () => {
+  const beads = fixture(14);
+  const scope = reorgScope(beads, 'head');
+  const clusters = Array.from({ length: 7 }, (_, i) => ({ title: `G${i}`, rationale: 'r', cells: [`c${i * 2 + 1}`, `c${i * 2 + 2}`] }));
+  const out = validatePlan(scope, { summary: 's', clusters, ungrouped: [] });
+  assert.equal(out.ok, false);
+  assert.match(out.errors.join(' '), /At most 6 sub-clusters/);
+  const six = validatePlan(scope, { summary: 's', clusters: clusters.slice(0, 6), ungrouped: ['c13', 'c14'] });
+  assert.equal(six.ok, true, six.errors.join(' '));
+});
+
+test(`a cluster with fewer than ${MIN_CELLS_TO_SPLIT} open cells is not split`, () => {
+  const beads = fixture(MIN_CELLS_TO_SPLIT - 1);
+  const scope = reorgScope(beads, 'head');
+  const split = validatePlan(scope, { summary: 's', clusters: [{ title: 'A', rationale: 'r', cells: ['c1', 'c2'] }, { title: 'B', rationale: 'r', cells: ['c3', 'c4'] }], ungrouped: ['c5'] });
+  assert.equal(split.ok, false);
+  assert.match(split.errors.join(' '), /split only from 6/);
+  const flat = checkPlan(beads, scope, { summary: 'Keep it flat', clusters: [], ungrouped: ids(5) });
+  assert.equal(flat.ok, true, flat.errors?.join(' '));
+  assert.deepEqual(flat.changes.removes.map((r) => r.id).sort(), ['deep', 'old', 'ui']);
+  assert.equal(validatePlan(reorgScope(fixture(MIN_CELLS_TO_SPLIT), 'head'), { summary: 's', clusters: [{ title: 'A', rationale: 'r', cells: ids(3) }, { title: 'B', rationale: 'r', cells: ids(3, 4) }] }).ok, true);
+});
+
+test('every open cell is placed exactly once, and only cells in scope', () => {
+  const scope = reorgScope(fixture(), 'head');
+  const twice = validatePlan(scope, { summary: 's', clusters: [{ title: 'A', rationale: 'r', cells: ids(4) }, { title: 'B', rationale: 'r', cells: ids(5, 4) }], ungrouped: [] });
+  assert.match(twice.errors.join(' '), /c4 is placed twice/);
+  const missing = validatePlan(scope, { summary: 's', clusters: [{ title: 'A', rationale: 'r', cells: ids(4) }, { title: 'B', rationale: 'r', cells: ids(3, 5) }], ungrouped: [] });
+  assert.match(missing.errors.join(' '), /missing: c8/);
+  const foreign = validatePlan(scope, { summary: 's', clusters: [], ungrouped: [...ids(8), 'elsewhere', 'done', 'ui'] });
+  assert.match(foreign.errors.join(' '), /"elsewhere" in ungrouped is not an open work cell/);
+  assert.match(foreign.errors.join(' '), /"done" in ungrouped/);
+  assert.match(foreign.errors.join(' '), /"ui" in ungrouped/);
+});
+
+test('sub-clusters need a title, a rationale, two cells, a real id and distinct names', () => {
+  const scope = reorgScope(fixture(), 'head');
+  const out = validatePlan(scope, {
+    summary: 'line\nbreak',
+    clusters: [
+      { id: 'other', title: 'A', rationale: 'r', cells: ['c1'] },
+      { title: 'a', rationale: '', cells: ids(7, 2) },
+      { title: 'Bad\n"close x"', rationale: 'r', cells: [] },
+    ],
+  });
+  const text = out.errors.join(' ');
+  assert.match(text, /summary must be one line/);
+  assert.match(text, /keeps "other", which is not an open cluster/);
+  assert.match(text, /holds 1 cell\(s\)/);
+  assert.match(text, /both called "a"/);
+  assert.match(text, /needs a one-line rationale/);
+  assert.match(text, /title must be one line/);
+  assert.equal(validatePlan(scope, { summary: 's', clusters: [{ title: 'Only', rationale: 'r', cells: ids(8) }] }).ok, false);
+});
+
+test('a removed cluster is not closed while open work outside the plan is under it', () => {
+  const beads = fixture();
+  beads.shut = ws('shut', 'old', { status: 'closed' });
+  beads.straggler = node('straggler', 'shut');
+  const scope = reorgScope(beads, 'head');
+  const out = checkPlan(beads, scope, { summary: 's', clusters: [{ id: 'ui', title: 'UI', rationale: 'r', cells: ids(4) }, { id: 'deep', title: 'Deep', rationale: 'r', cells: ids(4, 5) }] });
+  assert.equal(out.ok, false);
+  assert.match(out.errors.join(' '), /"Old" cannot be removed/);
+});
+
+test('nested removed clusters close before their parents, and closed work stays put', () => {
+  const beads = fixture();
+  const scope = reorgScope(beads, 'head');
+  const { changes } = checkPlan(beads, scope, { summary: 's', clusters: [{ id: 'old', title: 'Old', rationale: 'r', cells: ids(4) }, { title: 'New', rationale: 'r', cells: ids(4, 5) }] });
+  assert.deepEqual(changes.removes.map((r) => r.id), ['deep', 'ui']);
+  assert.equal(changes.reparents.some((r) => r.id === 'done'), false);
+});
+
+test('the preview applies the plan to a copy of the beads', () => {
+  const beads = fixture();
+  const scope = reorgScope(beads, 'head');
+  const { plan } = validatePlan(scope, { summary: 's', clusters: [{ id: 'old', title: 'Legacy', rationale: 'r', cells: ids(4) }, { title: 'New', rationale: 'Fresh', cells: ids(4, 5) }] });
+  const { beads: shown, changes } = previewBeads(beads, scope, plan);
+  assert.equal(beads.old.title, 'Old');
+  assert.equal(shown.old.title, 'Legacy');
+  assert.equal(shown.old.renamed, 'Old');
+  assert.equal(shown[ghostId('n1')].title, 'New');
+  assert.equal(shown[ghostId('n1')].ghost, true);
+  assert.equal(shown.c5.parentId, ghostId('n1'));
+  assert.equal(shown.ui, undefined);
+  assert.equal(shown.deep, undefined);
+  assert.equal(changes.removes.length, 2);
+});
+
+test('comparing two proposals names what differs', () => {
+  const scope = reorgScope(fixture(), 'head');
+  const a = validatePlan(scope, { summary: 'a', clusters: [{ title: 'Front', rationale: 'r', cells: ids(4) }, { title: 'Back', rationale: 'r', cells: ids(4, 5) }] }).plan;
+  const b = validatePlan(scope, { summary: 'b', clusters: [{ title: 'Front', rationale: 'r', cells: ids(3) }, { title: 'Back', rationale: 'r', cells: ids(3, 4) }, { title: 'Docs', rationale: 'r', cells: ['c7', 'c8'] }] }).plan;
+  const lines = compareProposals(scope, a, b);
+  assert.deepEqual(lines, ['A has 2 sub-clusters; B has 3.', 'Only B: Docs.', '3 of 8 cells land in differently named places.']);
+  assert.equal(samePlan(a, a), true);
+  assert.equal(samePlan(a, b), false);
+});
