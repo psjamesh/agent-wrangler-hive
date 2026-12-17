@@ -184,6 +184,7 @@ body.light .hive-root { --hive-unread-bg: #edf3fc; }
 
 .hive-form h3 { margin: 0; font-size: 15px; font-weight: 600; }
 .hive-form .hive-actions { margin: 4px 0 0; }
+.hive-form:not(.hive-form-inline) > .hive-field { flex: 0 0 auto; }
 
 .hive-form-inline {
   flex-direction: row;
