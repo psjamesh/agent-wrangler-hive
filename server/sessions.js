@@ -117,8 +117,6 @@ async function queenCatalog(host) {
 }
 
 export async function launchQueen(rt, host, { cellId, cwd, agent, model, effort, autoCompactTokens, intent, instructions, ext, handoff = null, handoverSourceSessionId, archiveSourceAfterHandover, allowCrossTaskSource = false }) {
-  const catalog = await queenCatalog(host);
-  assertCurrent(rt, host);
   if (rt.metadata.error) throw new HiveError(rt.metadata.error);
   let cell = rt.metadata.cell(cellId);
   if (!cell) throw new HiveError(`Unknown hive ${cellId}.`);
@@ -146,13 +144,13 @@ export async function launchQueen(rt, host, { cellId, cwd, agent, model, effort,
   });
   const opts = { intent: queenBrief({ cell, taskName: task.name, extra, launch: rt.metadata.read().launches[launchId] }), taskId: cell.taskId, ext: launchExt(rt.metadata.cell(cellId), { launchId }) };
   if (typeof cwd === 'string' && cwd.trim()) opts.cwd = cwd.trim();
-  const chosen = withQueenTier(catalog, resolveAgent(agent), { model, effort });
-  for (const [k, v] of [['agent', agent], ['model', chosen.model], ['effort', chosen.effort]]) if (typeof v === 'string' && v.trim()) opts[k] = v.trim();
-  if (opts.model && !opts.agent && opts.model !== (typeof model === 'string' ? model.trim() : '')) opts.agent = resolveAgent(agent);
   if (autoCompactTokens != null) opts.autoCompactTokens = autoCompactTokens;
   let result;
   launchesInFlight.add(launchId);
   try {
+    const chosen = withQueenTier(await queenCatalog(host), resolveAgent(agent), { model, effort });
+    for (const [k, v] of [['agent', agent], ['model', chosen.model], ['effort', chosen.effort]]) if (typeof v === 'string' && v.trim()) opts[k] = v.trim();
+    if (opts.model && !opts.agent && opts.model !== (typeof model === 'string' ? model.trim() : '')) opts.agent = resolveAgent(agent);
     assertCurrent(rt, host);
     result = await host.sessions.spawn(applyLaunchPolicy(opts));
   } catch (err) {

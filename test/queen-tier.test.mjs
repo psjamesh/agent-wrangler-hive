@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { launchQueen } from '../server/sessions.js';
 import { configHandlers } from '../server/handlers.js';
 import { queenTierAgents as catalog } from './helpers/agents.mjs';
-import { QUEEN_TIERS, queenTierLaunch, withQueenTier } from '../public/queen-tier.js';
+import { QUEEN_TIERS, queenModelStatus, queenTierLaunch, withQueenTier } from '../public/queen-tier.js';
 
 function fixture(agents = { list: async () => catalog() }) {
   let doc = { cells: { cell: { id: 'cell', taskId: 'task', enabled: true, queenGeneration: 0, queens: [] } }, launches: {}, bindings: {} };
@@ -95,4 +95,49 @@ test('the human launch handler applies the tier and keeps explicit choices', asy
   assert.equal((await handle({ cellId: 'cell', agent: 'claude', model: 'sonnet', effort: '' })).ok, true);
   assert.equal(f.last().model, 'sonnet');
   assert.equal('effort' in f.last(), false);
+});
+
+test('overlapping launches cannot both spawn while the catalog is read', async () => {
+  const resolvers = [];
+  const f = fixture({ list: () => new Promise((resolve) => resolvers.push(resolve)) });
+  const first = launch(f, {});
+  const second = launch(f, {}).then(() => 'launched', (err) => err.message);
+  resolvers[0](catalog());
+  await first;
+  resolvers[1]?.(catalog());
+  assert.match(await second, /already pending/);
+  assert.equal(f.spawned.length, 1);
+  assert.equal(f.last().model, 'opus');
+});
+
+test('a launch whose run ends during the catalog read is recorded as failed', async () => {
+  let resolve;
+  const f = fixture({ list: () => new Promise((r) => { resolve = r; }) });
+  let current = true;
+  f.rt.metadata.lifetime = { assertCurrent() { if (!current) throw new Error('Hive restarted'); }, isCurrent: () => current };
+  const pending = launch(f, {});
+  current = false;
+  resolve(catalog());
+  await assert.rejects(pending, /Hive restarted/);
+  assert.equal(Object.values(f.rt.metadata.read().launches)[0].state, 'failed');
+  assert.equal(f.spawned.length, 0);
+});
+
+test('stronger Codex families and dated Claude ids rank against the tier', () => {
+  const agents = catalog().map((a) => a.id === 'codex' ? { ...a, models: [...a.models, { value: 'gpt-6.3-astra', resolved: 'gpt-6.3-astra' }] } : a);
+  assert.equal(queenModelStatus({ agent: 'codex', currentModel: 'gpt-6.3-astra' }, agents).state, 'strong');
+  assert.equal(queenModelStatus({ agent: 'codex', model: 'gpt-6.3-astra' }, agents).state, 'strong');
+  assert.equal(queenModelStatus({ agent: 'codex', model: 'gpt-6-astra' }, agents).state, 'strong');
+  assert.equal(queenModelStatus({ agent: 'codex', currentModel: 'gpt-6.2-sol' }, agents).state, 'strong');
+  assert.equal(queenModelStatus({ agent: 'codex', currentModel: 'gpt-6.1-terra' }, agents).state, 'weak');
+  assert.equal(queenModelStatus({ agent: 'codex', currentModel: 'gpt-6-luna' }, agents).state, 'weak');
+  for (const model of ['claude-opus-5-5-20260101', 'claude-fable-5-2-20260101']) assert.equal(queenModelStatus({ agent: 'claude', currentModel: model }, agents).state, 'strong');
+  assert.equal(queenModelStatus({ agent: 'claude', currentModel: 'claude-opus-4-20260101' }, agents).state, 'weak');
+});
+
+test('a model Hive cannot rank stays flagged and says so', () => {
+  const status = queenModelStatus({ agent: 'codex', currentModel: 'gpt-reserve' }, catalog());
+  assert.equal(status.state, 'unranked');
+  assert.match(status.text, /on gpt-reserve, which Hive cannot rank against the strong tier\. Queens should be on a strong model: gpt-6\.1-sol at high effort\./);
+  assert.equal(queenModelStatus({ agent: 'claude', model: 'opusplan' }, [{ id: 'claude', models: [{ value: 'opusplan', resolved: null }] }]).state, 'unranked');
 });

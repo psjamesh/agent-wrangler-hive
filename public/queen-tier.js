@@ -4,7 +4,7 @@
 // newer or stronger family is never flagged. Agents absent here have no tier.
 export const QUEEN_TIERS = {
   claude: { model: 'claude-opus-5-5', effort: 'high', rank: (id) => familyRank(/^claude-([a-z]+)-(\d{1,2})(?:-(\d{1,2})(?!\d))?/.exec(id), 1, 2, 3, ['haiku', 'sonnet', 'opus', 'fable']) },
-  codex: { model: 'gpt-6.1-sol', effort: 'high', rank: (id) => familyRank(/^gpt-(\d+)(?:\.(\d+))?-([a-z]+)/.exec(id), 3, 1, 2, ['sol']) },
+  codex: { model: 'gpt-6.1-sol', effort: 'high', rank: (id) => familyRank(/^gpt-(\d+)(?:\.(\d+))?-([a-z]+)/.exec(id), 3, 1, 2, ['luna', 'terra', 'sol', 'astra']) },
 };
 
 function familyRank(m, family, major, minor, families) {
@@ -51,7 +51,8 @@ export function withQueenTier(agents, agentId, { model, effort } = {}) {
 
 // What a queen session runs on, judged against its agent's tier: the
 // observed model first, then the recorded launch model through the catalog.
-// `state` is strong, weak, unknown, or null when the agent has no tier.
+// `state` is strong, weak, unranked, unknown, or null when the agent has no
+// tier.
 export function queenModelStatus(session, agents) {
   if (!session) return null;
   const agentId = session.agent || 'claude';
@@ -68,5 +69,6 @@ export function queenModelStatus(session, agents) {
   if (!rank && !observed && !Array.isArray(agents)) return null;
   const floor = tier.rank(tier.model);
   if (rank && atLeast(rank, floor)) return { state: 'strong', model, tier, text: '' };
+  if (!rank) return { state: 'unranked', model: shown, tier, text: `This queen is on ${shown}, which Hive cannot rank against the strong tier. ${expected}` };
   return { state: 'weak', model: shown, tier, text: `This queen is on ${shown}. ${expected}` };
 }
