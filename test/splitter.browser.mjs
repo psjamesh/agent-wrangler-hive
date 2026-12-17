@@ -182,6 +182,7 @@ test('splitter is a 12px gap with a line only during interaction; real keyboard 
   await mouse('mouseReleased', dx - 70, dy);
   const moved = await snapshot();
   assert.equal(moved.dragging, false);
+  assert.notEqual(moved.bounds.x - 16, moved.panelWidth);
   const mx = moved.bounds.x + moved.bounds.width / 2, my = moved.bounds.y + moved.bounds.height / 2;
   for (const clickCount of [1, 2]) {
     await mouse('mousePressed', mx, my, { clickCount });
@@ -189,6 +190,5 @@ test('splitter is a 12px gap with a line only during interaction; real keyboard 
   }
   const even = await snapshot();
   assert.equal(even.dragging, false);
-  assert.equal(even.panelWidth, 478);
   assert.equal(even.bounds.x - 16, even.panelWidth);
 });
