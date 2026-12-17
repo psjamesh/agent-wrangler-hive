@@ -1,29 +1,19 @@
-const FENCE = /^\s*(`{3,}|~{3,})(.*)$/;
-const UNDERLINE = /^ {0,3}(-{3,}|=+)[ \t]*$/;
+let parser = null;
 
-export function withoutSetextHeadings(text) {
-  const lines = String(text ?? '').split('\n');
-  const out = [];
-  let fence = null;
-  for (const line of lines) {
-    const open = FENCE.exec(line.replace(/\r$/, ''));
-    if (fence) {
-      if (open && open[1][0] === fence[0] && open[1].length >= fence.length && !open[2].trim()) fence = null;
-      out.push(line);
-      continue;
-    }
-    if (open && !(open[1][0] === '`' && open[2].includes('`'))) {
-      fence = open[1];
-      out.push(line);
-      continue;
-    }
-    const underline = UNDERLINE.exec(line.replace(/\r$/, ''));
-    const previous = out.length ? out[out.length - 1] : '';
-    if (!underline || !previous.trim()) {
-      out.push(line);
-      continue;
-    }
-    out.push('', '---');
-  }
-  return out.join('\n');
+function defaultParser() {
+  const factory = globalThis.markdownit;
+  if (typeof factory !== 'function') return null;
+  return (parser ||= factory({ html: false, linkify: true, typographer: false, breaks: false }));
+}
+
+export function withoutSetextHeadings(text, md = defaultParser()) {
+  const source = String(text ?? '');
+  if (!md || !/^[ \t>]*(-+|=+)[ \t]*$/m.test(source)) return source;
+  const underlines = md.parse(source, {})
+    .filter(token => token.type === 'heading_open' && (token.markup === '-' || token.markup === '=') && token.map)
+    .map(token => token.map[1] - 1);
+  if (!underlines.length) return source;
+  const lines = source.replace(/\r\n?/g, '\n').split('\n');
+  for (const index of underlines) lines[index] = lines[index].replace(/[-=]+([ \t]*)$/, '***$1');
+  return lines.join('\n');
 }
