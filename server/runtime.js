@@ -21,6 +21,7 @@ import { createPrLabelSweep } from './pr-label-discovery.js';
 import { createApprovalFollow } from './approval-follow.js';
 import { createKeepAwake, keepAwakeSettings } from './keep-awake.js';
 import { createExternalWatch } from './external-watch.js';
+import { reconcileReorganise } from './reorganise.js';
 
 export const BD_PATH_SETTING = 'bdPath';
 const KEEP_AWAKE_TICK_MS = 30000;
@@ -318,6 +319,9 @@ export class HiveRuntime {
     this.watchdog?.schedule();
     reconcileInactiveBindings(this, this.host);
     if (this.host && this.metadata.available) reconcileRequests(this, this.host);
+    if (this.host && this.metadata.available) {
+      try { reconcileReorganise(this, this.host); } catch (err) { this.log(`hive: reorganise reconcile failed: ${err.message}`); }
+    }
     this.migrateRegions();
     const snap = this.snapshots.current;
     const key = `${snap.revision}:${this.metadata.version}:${this.beads.status.checkedAt}:${this.beads.status.state}:${trackingKey(this)}:${workLimit(this)}:${[...helperSlots(this).keys()].join(',')}`;

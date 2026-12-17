@@ -55,6 +55,7 @@ function emptyDoc() {
     originTopics: {},
     threadDrift: {},
     approvalFollow: {},
+    reorganise: {},
   };
 }
 

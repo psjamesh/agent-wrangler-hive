@@ -76,7 +76,7 @@ const str = (v) => (typeof v === 'string' ? v.trim() : '');
 
 // Checks a proposal against the scope. Returns the proposal in canonical form
 // with every problem found, so a model can be told all of them at once.
-export function validatePlan(scope, raw) {
+export function validatePlan(scope, raw, { rebased = false } = {}) {
   const errors = [];
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ok: false, errors: ['The proposal is not an object.'], plan: null };
   const summary = str(raw.summary);
@@ -88,8 +88,8 @@ export function validatePlan(scope, raw) {
   if (!ungrouped) errors.push('ungrouped must be a list of cell ids.');
   const clusters = list || [];
   if (clusters.length > MAX_SUBCLUSTERS) errors.push(`At most ${MAX_SUBCLUSTERS} sub-clusters are allowed; this proposal has ${clusters.length}.`);
-  if (clusters.length === 1) errors.push('A split needs at least two sub-clusters. Use none to keep every cell directly in the cluster.');
-  if (clusters.length && !splitAllowed(scope)) errors.push(`This cluster has ${scope.cells.length} open work cell(s); it is split only from ${MIN_CELLS_TO_SPLIT}, so the proposal must have no sub-clusters.`);
+  if (!rebased && clusters.length === 1) errors.push('A split needs at least two sub-clusters. Use none to keep every cell directly in the cluster.');
+  if (!rebased && clusters.length && !splitAllowed(scope)) errors.push(`This cluster has ${scope.cells.length} open work cell(s); it is split only from ${MIN_CELLS_TO_SPLIT}, so the proposal must have no sub-clusters.`);
   const existing = new Map(scope.clusters.map((c) => [c.id, c]));
   const cellIds = new Set(scope.cells.map((c) => c.id));
   const placed = new Map();
@@ -132,7 +132,7 @@ export function validatePlan(scope, raw) {
     const cells = Array.isArray(c.cells) ? c.cells : null;
     if (!cells) errors.push(`${where} ("${title}") needs a list of cells.`);
     const kept = (cells || []).filter((cid) => place(cid, `"${title || where}"`));
-    if (cells && cells.length < MIN_CELLS_PER_SUBCLUSTER) errors.push(`"${title || where}" holds ${cells.length} cell(s); every sub-cluster needs at least ${MIN_CELLS_PER_SUBCLUSTER}.`);
+    if (!rebased && cells && cells.length < MIN_CELLS_PER_SUBCLUSTER) errors.push(`"${title || where}" holds ${cells.length} cell(s); every sub-cluster needs at least ${MIN_CELLS_PER_SUBCLUSTER}.`);
     out.push({ ...(id ? { id } : { key: `n${++n}` }), title, rationale, cells: kept });
   }
   const loose = (ungrouped || []).filter((cid) => place(cid, 'ungrouped'));
@@ -261,8 +261,8 @@ export function samePlan(a, b) {
 }
 
 // validatePlan, plus the checks that need the beads themselves.
-export function checkPlan(beads, scope, raw) {
-  const out = validatePlan(scope, raw);
+export function checkPlan(beads, scope, raw, options = {}) {
+  const out = validatePlan(scope, raw, options);
   if (!out.ok) return out;
   const changes = planChanges(beads, scope, out.plan);
   if (changes.stranded.length) {
@@ -270,4 +270,95 @@ export function checkPlan(beads, scope, raw) {
     return { ok: false, errors: [`${names} cannot be removed: open work outside this reorganisation is still under ${changes.stranded.length === 1 ? 'it' : 'them'}. Keep ${changes.stranded.length === 1 ? 'it' : 'them'}.`], plan: null };
   }
   return { ...out, changes };
+}
+
+// A proposal is a delta against the cluster as it was when the proposal was
+// made: its base. The map stays editable while proposals are compared, so
+// every view and the final apply rebase the delta on the live work:
+// - cells added since the base go to an "Unsorted" sub-cluster (or stay
+//   ungrouped when the proposal has no sub-clusters or no room for one more);
+// - cells closed, deleted or moved out of the cluster are dropped;
+// - a cell the human moved stays where they put it;
+// - a sub-cluster the human renamed keeps their name, one they removed is
+//   not brought back and its planned cells go to "Unsorted", and one they
+//   added is kept as it is.
+export const STALE_DRIFT = 0.25;
+export const UNSORTED = 'Unsorted';
+const KEPT_RATIONALE = 'Kept as it was arranged while comparing.';
+
+export function baseOf(scope) {
+  return {
+    headId: scope.headId,
+    clusters: scope.clusters.map((c) => ({ id: c.id, title: c.title, parentId: c.parentId })),
+    cells: scope.cells.map((c) => ({ id: c.id, parentId: c.parentId })),
+  };
+}
+
+export function rebasePlan(base, plan, beads) {
+  const live = reorgScope(beads, base.headId);
+  if (!live || live.status === 'closed') return null;
+  const baseCells = new Map(base.cells.map((c) => [c.id, c]));
+  const baseClusters = new Map(base.clusters.map((c) => [c.id, c]));
+  const liveCells = new Map(live.cells.map((c) => [c.id, c]));
+  const liveClusters = new Map(live.clusters.map((c) => [c.id, c]));
+  const added = live.cells.filter((c) => !baseCells.has(c.id)).map((c) => c.id);
+  const removed = base.cells.filter((c) => !liveCells.has(c.id)).map((c) => c.id);
+  const moved = new Set(live.cells.filter((c) => baseCells.has(c.id) && baseCells.get(c.id).parentId !== c.parentId).map((c) => c.id));
+  const clustersAdded = live.clusters.filter((c) => !baseClusters.has(c.id)).map((c) => c.id);
+  const clustersGone = base.clusters.filter((c) => !liveClusters.has(c.id)).map((c) => c.id);
+  const renamed = new Set(live.clusters.filter((c) => baseClusters.has(c.id) && baseClusters.get(c.id).title !== c.title).map((c) => c.id));
+  const stays = (id) => liveCells.has(id) && !moved.has(id);
+  const orphans = [];
+  const clusters = [];
+  for (const c of plan.clusters) {
+    if (c.id && !liveClusters.has(c.id)) {
+      orphans.push(...c.cells.filter(stays));
+      continue;
+    }
+    const cells = c.cells.filter(stays);
+    if (!c.id && !cells.length) continue;
+    clusters.push({ ...c, title: c.id && renamed.has(c.id) ? liveClusters.get(c.id).title : c.title, cells });
+  }
+  const ungrouped = plan.ungrouped.filter(stays);
+  const entry = (id) => {
+    let c = clusters.find((x) => x.id === id);
+    if (!c) {
+      c = { id, title: liveClusters.get(id).title, rationale: KEPT_RATIONALE, cells: [] };
+      clusters.push(c);
+    }
+    return c;
+  };
+  for (const id of moved) {
+    const dest = liveCells.get(id).parentId;
+    if (dest === base.headId) ungrouped.push(id);
+    else entry(dest).cells.push(id);
+  }
+  for (const id of clustersAdded) entry(id);
+  orphans.push(...added);
+  if (orphans.length) {
+    const taken = new Set(clusters.map((c) => c.title.toLowerCase()));
+    if (clusters.length && clusters.length < MAX_SUBCLUSTERS) {
+      let title = UNSORTED;
+      for (let i = 2; taken.has(title.toLowerCase()); i += 1) title = `${UNSORTED} ${i}`;
+      clusters.push({ key: 'unsorted', title, rationale: 'Work added, or left without a place, while comparing.', cells: orphans });
+    } else ungrouped.push(...orphans);
+  }
+  const touched = added.length + removed.length + moved.size;
+  const structural = clustersAdded.length + clustersGone.length + renamed.size;
+  const drift = { added, removed, moved: [...moved], clustersAdded, clustersGone, renamed: [...renamed] };
+  return {
+    scope: live,
+    plan: { summary: plan.summary, clusters, ungrouped },
+    drift,
+    changed: touched + structural > 0,
+    stale: structural > 0 || touched >= Math.max(1, base.cells.length) * STALE_DRIFT,
+  };
+}
+
+// The rebased proposal, checked against the live work, with its writes.
+export function livePlan(beads, base, plan) {
+  const rebased = rebasePlan(base, plan, beads);
+  if (!rebased) return { ok: false, errors: ['The cluster is no longer open.'] };
+  const checked = checkPlan(beads, rebased.scope, rebased.plan, { rebased: true });
+  return { ...rebased, ...checked, plan: checked.plan || rebased.plan };
 }

@@ -14,6 +14,7 @@ import { SUPPORTED_BD, attentionAt } from './beads.js';
 import { archivedHere, archiveHidden, activeKids } from '../public/archive-layout.js';
 import { awaitingQueen, humanConversationDoc, threadIndex, threadSummary, threadRecords, ownThreads, byRecent, inboxSlice, linkedTargets, THREAD_PAGE, INBOX_BACKLOG } from './conversation.js';
 import { DRIFT_KINDS } from './thread-drift.js';
+import { projectReorganise } from './reorganise.js';
 
 const stamp = value => typeof value === 'number' && Number.isFinite(value) ? value : Date.parse(value) || 0;
 
@@ -142,6 +143,7 @@ export function projectForGraph({ runtime, snapshot }) {
       arrangeAspect: doc.arrangeAspect[cell.id] ?? null,
       workstreamColours: doc.workstreamColours?.[cell.id] || {},
       workstreamShades: doc.workstreamShades?.[cell.id] || {},
+      reorganise: projectReorganise(doc, cell.id),
       archived: cell.rootBeadId ? archivedHere({ beads, rootId: cell.rootBeadId, archived: doc.archived }) : {},
       restoreNotices: Array.isArray(doc.restoreNotices[cell.id]) ? doc.restoreNotices[cell.id] : [],
       ...(viewable || !cell.snapshot ? projectConversation(doc, cell.id) : { threads: [], messages: [], threadsTruncated: false, threadsAfter: null, inbox: null }),

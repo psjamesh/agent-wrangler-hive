@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   MAX_SUBCLUSTERS, MIN_CELLS_TO_SPLIT, reorgScope, scopeFingerprint, validatePlan, checkPlan, planChanges, previewBeads,
-  compareProposals, describeChanges, samePlan, ghostId,
+  compareProposals, describeChanges, samePlan, ghostId, baseOf, rebasePlan, livePlan,
 } from '../public/reorganise-plan.js';
 
 const node = (id, parentId, extra = {}) => ({ id, parentId, kind: 'work', status: 'open', title: id, ...extra });
@@ -163,4 +163,44 @@ test('comparing two proposals names what differs', () => {
   assert.deepEqual(lines, ['A has 2 sub-clusters; B has 3.', 'Only B: Docs.', '3 of 8 cells land in differently named places.']);
   assert.equal(samePlan(a, a), true);
   assert.equal(samePlan(a, b), false);
+});
+
+test('a rebase with no edits is the proposal itself and not stale', () => {
+  const beads = fixture();
+  const scope = reorgScope(beads, 'head');
+  const { plan } = validatePlan(scope, { summary: 's', clusters: [{ id: 'ui', title: 'UI', rationale: 'r', cells: ids(4) }, { title: 'New', rationale: 'r', cells: ids(4, 5) }] });
+  const out = rebasePlan(baseOf(scope), plan, beads);
+  assert.equal(out.changed, false);
+  assert.equal(out.stale, false);
+  assert.deepEqual(out.plan, plan);
+});
+
+test('a little drift rebases quietly; a quarter of the cells or any cluster change marks it stale', () => {
+  const beads = fixture();
+  const scope = reorgScope(beads, 'head');
+  const base = baseOf(scope);
+  const { plan } = validatePlan(scope, { summary: 's', clusters: [{ id: 'ui', title: 'UI', rationale: 'r', cells: ids(4) }, { title: 'New', rationale: 'r', cells: ids(4, 5) }] });
+  const one = rebasePlan(base, plan, { ...beads, c9: node('c9', 'head') });
+  assert.equal(one.changed, true);
+  assert.equal(one.stale, false);
+  assert.deepEqual(one.plan.clusters.at(-1), { key: 'unsorted', title: 'Unsorted', rationale: 'Work added, or left without a place, while comparing.', cells: ['c9'] });
+  const two = rebasePlan(base, plan, { ...beads, c9: node('c9', 'head'), c10: node('c10', 'head') });
+  assert.equal(two.stale, true);
+  const renamed = rebasePlan(base, plan, { ...beads, ui: { ...beads.ui, title: 'Screens' } });
+  assert.equal(renamed.stale, true);
+  assert.equal(renamed.plan.clusters[0].title, 'Screens');
+  const added = livePlan({ ...beads, mine: ws('mine', 'head', { title: 'Mine' }) }, base, plan);
+  assert.equal(added.ok, true, added.errors?.join(' '));
+  assert.ok(added.plan.clusters.some((c) => c.id === 'mine'));
+  assert.equal(added.changes.removes.some((r) => r.id === 'mine'), false);
+});
+
+test('a flat proposal keeps added cells ungrouped', () => {
+  const beads = fixture(5);
+  const scope = reorgScope(beads, 'head');
+  const { plan } = validatePlan(scope, { summary: 'flat', clusters: [], ungrouped: ids(5) });
+  const out = livePlan({ ...beads, c9: node('c9', 'ui') }, baseOf(scope), plan);
+  assert.equal(out.ok, true, out.errors?.join(' '));
+  assert.deepEqual(out.plan.clusters, []);
+  assert.ok(out.plan.ungrouped.includes('c9'));
 });

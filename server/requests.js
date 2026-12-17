@@ -26,6 +26,7 @@ const HISTORY_CAP = 500;
 const deliveries = new WeakMap();
 const subjectPasses = new WeakMap();
 const values = rt => Object.values(rt.metadata.read().requests || {});
+export const isSystem = r => Boolean(r?.system && typeof r.system.kind === 'string');
 const needsRewrite = r => r.state === 'open' && r.audience === 'human' && hasRewrite(r.forwarded) && r.forwarded.contentRevision !== r.contentRevision;
 const fail = (message, code = 'invalid') => { throw new HiveError(message, code); };
 const bounded = (v, name, max, required = false) => {
@@ -187,7 +188,7 @@ function queenRoute(host, cell) {
 export function reconcileRequests(rt, host, { now = Date.now(), startup = false, requestId = null } = {}) {
   ready(rt);
   for (const r of requestId ? [get(rt, requestId)] : values(rt)) {
-    if (r.state === 'open') {
+    if (r.state === 'open' && !isSystem(r)) {
       let requester;
       try { requester = session(host, r.requesterSessionId); } catch { continue; }
       if (!requester || requester.archived) {
@@ -486,6 +487,7 @@ async function answer(rt, host, r, args, author, sessionId = null, { background 
   return rt.metadata.read().requests?.[r.id] || (sent.pending ? saved : sent.value);
 }
 async function deliverAnswer(rt, host, r) {
+  if (isSystem(r)) return update(rt, r.id, x => { x.delivery = { state: 'delivered', by: 'hive', attempts: [] }; });
   const target = session(host, r.requesterSessionId);
   if (!target || target.archived) return update(rt, r.id, x => { x.delivery.state = 'failed'; x.delivery.error = 'Requester is missing or archived. The answer remains available in Hive.'; });
   return send(rt, host, r.id, 'delivery', r.requesterSessionId, `[Hive request ${r.id}: answered by ${r.answer.author}] ${r.title}\n${r.answer.answers ? answerLines(r, r.answer.answers) : r.answer.optionId ? `Choice: ${(r.options || []).find(o => o.id === r.answer.optionId)?.label || r.answer.optionId} (${r.answer.optionId})${r.answer.text ? `\nNote: ${r.answer.text}` : ''}` : r.answer.text}\n${fileLines(rt, r.cellId, r.answer.attachmentId, r.answer.attachments)}${r.subjectPin ? `${requestSubjectText(r)}\nSubject: ${r.subjectPin.url || r.subjectPin.path}\n` : ''}${link(r)}\nThis is an attributed ${r.answer.author} answer.${r.answer.answers?.some(a => !a.optionId && !a.text) ? ' Skipped questions were not answered; ask again later only if you still need them.' : ''}`);
@@ -614,6 +616,7 @@ export async function notifyStoreReadyAll(rt, host) {
 export async function notifyResolution(rt, host, id) {
   const r = get(rt, id);
   if (r.state !== 'resolved' || r.resolutionDelivery?.state !== 'pending' || r.resolutionDelivery.attempts.length) return r;
+  if (isSystem(r)) return update(rt, id, x => { x.resolutionDelivery = { state: 'delivered', by: 'hive', attempts: [] }; });
   const target = session(host, r.requesterSessionId);
   if (!target || target.archived) return update(rt, id, x => { x.resolutionDelivery.state = 'failed'; x.resolutionDelivery.error = 'Requester unavailable; recover the resolution in Hive.'; });
   return send(rt, host, id, 'resolutionDelivery', r.requesterSessionId, `[Hive request ${r.id}: ${r.resolution.reason}] ${r.title}\nClosed without an answer; no approval was given.\n${link(r)}`);
@@ -697,4 +700,62 @@ export function startRequestSubjects(rt, host) {
   const stop = host.events?.on('pr:observation', reconcile);
   void reconcile();
   return () => stop?.();
+}
+
+// A request Hive itself puts to the human, for a choice a map action is
+// waiting on. It has no requester session: Hive acts on its answer or its
+// resolution (see reorganise.js), so nothing is delivered to anyone.
+export function createSystemRequest(rt, { cellId, beadId = null, threadId = null, topicTitle, title, body, options, expiresAt = null, system }) {
+  ready(rt);
+  const cell = rt.metadata.cell(cellId);
+  if (!cell) fail('Unknown hive.');
+  if (!system?.kind) fail('A system request needs a kind.');
+  const cleanTitle = bounded(title, 'title', 200, true), cleanBody = bounded(body, 'body', 20000, true);
+  const cleanOptions = (options || []).map(o => ({ id: o.id, label: bounded(o.label, 'option label', 80, true), ...(o.description ? { description: bounded(o.description, 'option description', 300) } : {}) }));
+  if (expiresAt !== null && (!Number.isSafeInteger(expiresAt) || expiresAt <= Date.now())) fail('expires_at must be a future timestamp in milliseconds.');
+  const at = Date.now(), rid = newId('hreq'), mid = newId('msg');
+  let r;
+  rt.metadata.mutate(d => {
+    d.threads[cellId] ||= {};
+    const existing = threadId ? d.threads[cellId][threadId] : null;
+    const tid = existing ? threadId : newId('thr');
+    const bead = beadId ? rt.snapshots?.graph?.beads?.[beadId] : null;
+    r = {
+      id: rid, cellId, requesterSessionId: null, system: structuredClone(system), title: cleanTitle, body: cleanBody, kind: 'decision', options: cleanOptions, attachments: [],
+      allowFreeText: true, blocking: false, dedupeKey: null, beadId, threadId: tid, messageId: mid, createdAt: at, updatedAt: at, expiresAt,
+      state: 'open', audience: 'human', routeReason: null, warning: null, queenSessionId: null, queenGeneration: cell.queenGeneration || 0,
+      routeRevision: 1, contentRevision: 1, revision: 1, answer: null, queenNotification: { state: 'delivered', by: 'hive', attempts: [] }, delivery: null,
+    };
+    d.requests[rid] = r;
+    const t = existing || (d.threads[cellId][tid] = { id: tid, cellId, title: bounded(topicTitle || cleanTitle, 'topic title', 120, true), titleBy: 'hive', beadId, createdAt: at, createdBy: 'hive', count: 0, origin: 'request', requestId: rid });
+    preservePublicSequence(d, cellId, t);
+    t.hasRequests = true;
+    t.count++; t.lastAt = at; t.lastMessageId = mid;
+    (d.conversation[cellId] ||= []).push({ id: mid, attachments: [], cellId, author: 'session', role: 'hive', sessionId: null, requestId: rid, text: cleanTitle, at, threadId: tid, beadId, context: beadId ? { beadId, title: bead?.title || null } : null, n: t.count });
+    prune(d);
+  });
+  rt.changed();
+  return structuredClone(r);
+}
+
+// Settles an open system request from the map: answered with the choice made
+// there, or resolved without one. Returns null when it was no longer open, so
+// whichever of the map and the request card acts first wins.
+export function settleSystemRequest(rt, id, { optionId = null, text = null, reason = null } = {}) {
+  ready(rt);
+  const r = rt.metadata.read().requests?.[id];
+  if (!r || !isSystem(r) || r.state !== 'open') return null;
+  return update(rt, id, x => {
+    if (x.state !== 'open') return;
+    x.closedAt = Date.now();
+    if (optionId || text) {
+      x.state = 'answered';
+      x.answer = { optionId, text: text || null, author: 'human', via: 'map', sessionId: null, at: Date.now(), contentRevision: x.contentRevision, inputRevision: x.revision, inputRouteRevision: x.routeRevision };
+      x.delivery = { state: 'delivered', by: 'hive', attempts: [] };
+    } else {
+      x.state = 'resolved';
+      x.resolution = { reason: reason || 'withdrawn', by: 'hive', at: Date.now() };
+      x.resolutionDelivery = { state: 'delivered', by: 'hive', attempts: [] };
+    }
+  });
 }

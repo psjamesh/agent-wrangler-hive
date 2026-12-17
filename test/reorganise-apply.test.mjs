@@ -1,11 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { pickupFixture } from './helpers/pickup.mjs';
+import { fakeRestructure } from './helpers/reorganise.mjs';
 import { BeadsError } from '../server/beads.js';
-import { applyReorganisation, STALE_PLAN } from '../server/reorganise-apply.js';
-import { reorgScope, scopeFingerprint, validatePlan } from '../public/reorganise-plan.js';
-
-const parentOf = (raw) => raw.dependencies.find((d) => d.type === 'parent-child')?.depends_on_id ?? null;
+import { applyReorganisation } from '../server/reorganise-apply.js';
+import { reorgScope, baseOf, validatePlan } from '../public/reorganise-plan.js';
 
 function fixture() {
   const f = pickupFixture();
@@ -26,47 +25,7 @@ function fixture() {
   live.c3.metadata.hive_evidence = JSON.stringify([{ label: 'PR opened' }]);
   live.c2.metadata.hive_pickup = JSON.stringify({ automatic: true, held: false });
   f.board.set('worker-1', { sessionId: 'worker-1', taskId: 'task', status: 'working' });
-  const calls = [];
-  const context = () => ({ issues: structuredClone(Object.values(live)), errors: [] });
-  let nextId = 0;
-  f.behaviour = { restructure: null, beforeRestructureCheck: null };
-  Object.assign(f.rt.beads, {
-    createMany: async ({ nodes }, actor, opId, check) => {
-      calls.push('createMany');
-      check(context());
-      const ids = {};
-      for (const n of nodes) {
-        const id = `new-${++nextId}`;
-        live[id] = { ...cluster(id, n.parentId, n.title), description: n.goal, metadata: { hive_kind: 'workstream', hive_op: opId, hive_cell: n.cellId } };
-        ids[n.key] = id;
-      }
-      return { ids };
-    },
-    restructure: async (steps, actor, opId, check) => {
-      calls.push('restructure');
-      f.behaviour.beforeRestructureCheck?.();
-      check(context());
-      if (f.behaviour.restructure) throw f.behaviour.restructure;
-      for (const s of steps) {
-        assert.ok(live[s.id], `${s.id} exists`);
-        if (s.op === 'move') {
-          assert.equal(parentOf(live[s.id]), s.from);
-          assert.ok(live[s.to], `${s.to} exists`);
-          live[s.id].dependencies = [{ issue_id: s.id, depends_on_id: s.to, type: 'parent-child' }];
-        } else if (s.op === 'rename') live[s.id].title = s.title;
-        else if (s.op === 'close') Object.assign(live[s.id], { status: 'closed', close_reason: s.reason });
-        live[s.id].updated_at = `r${++version}`;
-      }
-      return { status: 'ok' };
-    },
-    deleteMany: async (ids, actor, check) => {
-      calls.push(`deleteMany:${ids.join(',')}`);
-      check(context());
-      for (const id of ids) delete live[id];
-      return {};
-    },
-  });
-  f.calls = calls;
+  fakeRestructure(f);
   f.rt.metadata.mutate((d) => {
     d.beadLayout = { cell: { c3: { q: 9, r: 9 }, ws: { q: 0, r: 0 } } };
     d.threads = { cell: { thr_1: { id: 'thr_1', beadId: 'c1' } } };
@@ -79,7 +38,7 @@ async function proposal(f, raw) {
   const scope = reorgScope(f.rt.snapshots.graph.beads, 'ws');
   const { ok, errors, plan } = validatePlan(scope, raw);
   assert.ok(ok, errors.join(' '));
-  return { plan, fingerprint: scopeFingerprint(scope) };
+  return { plan, base: baseOf(scope) };
 }
 
 const split = {
@@ -91,7 +50,7 @@ const split = {
   ungrouped: [],
 };
 
-const args = (f, p) => ({ cell: f.doc().cells.cell, headId: 'ws', plan: p.plan, fingerprint: p.fingerprint, label: 'A' });
+const args = (f, p) => ({ cell: f.doc().cells.cell, headId: 'ws', plan: p.plan, base: p.base, label: 'A' });
 
 test('applying moves, renames, creates and closes, preserving ids, claims and evidence', async () => {
   const f = fixture();
@@ -132,15 +91,52 @@ test('applying moves, renames, creates and closes, preserving ids, claims and ev
   assert.match(toQueen.message, /closed "Old", "Deep"|closed "Deep", "Old"/);
 });
 
-test('a proposal made before the work changed is refused and changes nothing', async () => {
+test('edits made while comparing are kept when the proposal is confirmed', async () => {
   const f = fixture();
   const p = await proposal(f, split);
-  f.live.c7 = { ...structuredClone(f.live.c6), id: 'c7', dependencies: [{ issue_id: 'c7', depends_on_id: 'ws', type: 'parent-child' }] };
+  const cell = (id, parentId) => ({ ...structuredClone(f.live.c6), id, title: id, dependencies: [{ issue_id: id, depends_on_id: parentId, type: 'parent-child' }] });
+  f.live.c7 = cell('c7', 'ws');
+  f.live.c8 = cell('c8', 'old');
+  delete f.live.c5;
+  f.live.c4.dependencies[0].depends_on_id = 'old';
+  f.live.ui.title = 'Screens';
   await f.rt.snapshots.refresh();
-  const snapshot = structuredClone(f.live);
-  await assert.rejects(applyReorganisation(f.rt, f.host, args(f, p)), (err) => err.code === 'stale' && err.message === STALE_PLAN);
-  assert.deepEqual(f.live, snapshot);
-  assert.deepEqual(f.calls, []);
+  const out = await applyReorganisation(f.rt, f.host, args(f, p));
+  assert.equal(out.rebased, true);
+  assert.equal(out.stale, true);
+  const g = f.graph().beads;
+  assert.equal(g.ui.title, 'Screens');
+  assert.equal(g.c4.parentId, 'old');
+  assert.equal(g.old.status, 'open');
+  const unsorted = Object.values(g).find((b) => b.title === 'Unsorted');
+  assert.ok(unsorted);
+  assert.equal(g.c7.parentId, unsorted.id);
+  assert.equal(g.c8.parentId, unsorted.id);
+  assert.equal(g.c6.parentId, out.created.n1);
+  assert.equal(g.c5, undefined);
+});
+
+test('a sub-cluster removed while comparing is not brought back; its planned cells go to Unsorted', async () => {
+  const f = fixture();
+  const p = await proposal(f, {
+    summary: 'Keep old as storage',
+    clusters: [
+      { id: 'ui', title: 'Interface', rationale: 'Screens', cells: ['a', 'c1', 'c2', 'c3'] },
+      { id: 'old', title: 'Storage', rationale: 'Data', cells: ['b', 'c4', 'c5', 'c6'] },
+    ],
+  });
+  for (const id of ['c2', 'c6']) f.live[id].dependencies[0].depends_on_id = 'ws';
+  f.live.old.status = 'closed';
+  await f.rt.snapshots.refresh();
+  const out = await applyReorganisation(f.rt, f.host, args(f, p));
+  const g = f.graph().beads;
+  assert.equal(g.old.status, 'closed');
+  assert.equal(g.old.title, 'Old');
+  for (const id of ['c2', 'c6']) assert.equal(g[id].parentId, 'ws');
+  const unsorted = Object.values(out.created).find((id) => g[id].title === 'Unsorted');
+  assert.ok(unsorted);
+  for (const id of ['b', 'c4', 'c5']) assert.equal(g[id].parentId, unsorted);
+  assert.equal(out.stale, true);
 });
 
 test('a change between creating the new clusters and moving the work removes them again', async () => {

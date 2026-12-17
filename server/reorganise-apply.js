@@ -6,9 +6,9 @@ import { safeDeliver } from './sessions.js';
 import { withinGrace } from './background-delivery.js';
 import { inheritedWorkerProfile, pickupConsumed } from './pickup.js';
 import { RESERVED_LAUNCH_STATES } from './admission.js';
-import { reorgScope, scopeFingerprint, checkPlan, previewBeads, ghostId, isGhost } from '../public/reorganise-plan.js';
+import { reorgScope, scopeFingerprint, previewBeads, livePlan, ghostId, isGhost } from '../public/reorganise-plan.js';
 
-export const STALE_PLAN = 'The work under this cluster changed since these proposals were made. Nothing was changed; ask for fresh proposals.';
+export const STALE_PLAN = 'The work under this cluster changed while it was being reorganised. Nothing was changed; try again.';
 const STARTING = 'A worker is about to start on a cell this proposal moves, and the move would change its worker profile. Nothing was changed; apply once that worker has started, or take the cell off automatic pickup first.';
 
 const profileKey = (beads, bead) => {
@@ -79,18 +79,18 @@ function holdersOf(doc, cell, beads, ids) {
 // Applies one proposal. Cells and kept clusters move, clusters are renamed
 // and emptied clusters close in one Beads transaction; new sub-clusters are
 // created first, and deleted again if that transaction does not happen.
-export async function applyReorganisation(rt, host, { cell, headId, plan, fingerprint, label = 'proposal' }) {
+export async function applyReorganisation(rt, host, { cell, headId, base, plan, label = 'proposal' }) {
   ensureWritable(rt);
   refuseSnapshot(cell);
   if (cell.retired) throw new HiveError('This hive is retired. Reopen it to reorganise its work.', 'refused');
   if (!cell.enabled) throw new HiveError('This hive is off. Turn it on to reorganise its clusters.', 'refused');
   if (!rt.snapshots.hierarchyCurrent) throw new HiveError(CATCHING_UP, 'stale');
   const beads = rt.snapshots.graph.beads;
-  const scope = reorgScope(beads, headId);
-  if (!scope || scope.status === 'closed' || scopeFingerprint(scope) !== fingerprint) throw new HiveError(STALE_PLAN, 'stale');
-  const checked = checkPlan(beads, scope, plan);
-  if (!checked.ok) throw new HiveError(`This proposal can no longer be applied: ${checked.errors.join(' ')}`, 'stale');
-  const { changes } = checked;
+  if (!base || base.headId !== headId) throw new HiveError('This proposal belongs to another cluster.', 'invalid');
+  const checked = livePlan(beads, base, plan);
+  if (!checked.ok) throw new HiveError(`This proposal no longer fits the cluster: ${checked.errors.join(' ')} Nothing was changed; ask for fresh proposals.`, 'stale');
+  const { scope, changes } = checked;
+  const fingerprint = scopeFingerprint(scope);
   const after = previewBeads(beads, scope, checked.plan).beads;
   const movedCells = changes.reparents.filter((r) => !r.cluster).map((r) => r.id);
   const touched = new Set([headId, ...scope.clusters.map((c) => c.id), ...scope.cells.map((c) => c.id)]);
@@ -164,7 +164,7 @@ export async function applyReorganisation(rt, host, { cell, headId, plan, finger
     out.warnings.push(`The map positions of moved cells could not be reset: ${err.message}`);
   }
   const what = describe(changes, created);
-  const result = { applied: true, op_id: out.opId, created, changes: { creates: changes.creates.length, renames: changes.renames.length, moves: movedCells.length, closes: changes.removes.length }, warnings: out.warnings };
+  const result = { applied: true, op_id: out.opId, created, rebased: checked.changed, stale: checked.stale, drift: checked.drift, changes: { creates: changes.creates.length, renames: changes.renames.length, moves: movedCells.length, closes: changes.removes.length }, warnings: out.warnings };
   const graph = rt.snapshots.graph.beads;
   const holders = holdersOf(rt.metadata.read(), cell, graph, movedCells);
   const tell = async () => {
