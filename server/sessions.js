@@ -1,6 +1,7 @@
 import { workerBeforeDispatch } from './workers.js';
 import { assertCurrent } from './lifetime.js';
-import { applyLaunchPolicy, launchRestriction } from './launch-policy.js';
+import { applyLaunchPolicy, launchRestriction, resolveAgent } from './launch-policy.js';
+import { withQueenTier } from '../public/queen-tier.js';
 import { newId } from './metadata-store.js';
 import { isSessionId } from './bead-model.js';
 import { participation, notePendingParticipant } from './access.js';
@@ -104,7 +105,20 @@ export async function sendActivationBrief(rt, host, { cellId }) {
   return result;
 }
 
+// A queen launch without a model or effort gets its agent's strong tier from
+// the host's catalog. Without a catalog the launch goes ahead unchanged.
+async function queenCatalog(host) {
+  try {
+    const agents = await host.agents?.list?.();
+    return Array.isArray(agents) ? agents : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function launchQueen(rt, host, { cellId, cwd, agent, model, effort, autoCompactTokens, intent, instructions, ext, handoff = null, handoverSourceSessionId, archiveSourceAfterHandover, allowCrossTaskSource = false }) {
+  const catalog = await queenCatalog(host);
+  assertCurrent(rt, host);
   if (rt.metadata.error) throw new HiveError(rt.metadata.error);
   let cell = rt.metadata.cell(cellId);
   if (!cell) throw new HiveError(`Unknown hive ${cellId}.`);
@@ -132,7 +146,9 @@ export async function launchQueen(rt, host, { cellId, cwd, agent, model, effort,
   });
   const opts = { intent: queenBrief({ cell, taskName: task.name, extra, launch: rt.metadata.read().launches[launchId] }), taskId: cell.taskId, ext: launchExt(rt.metadata.cell(cellId), { launchId }) };
   if (typeof cwd === 'string' && cwd.trim()) opts.cwd = cwd.trim();
-  for (const [k, v] of [['agent', agent], ['model', model], ['effort', effort]]) if (typeof v === 'string' && v.trim()) opts[k] = v.trim();
+  const chosen = withQueenTier(catalog, resolveAgent(agent), { model, effort });
+  for (const [k, v] of [['agent', agent], ['model', chosen.model], ['effort', chosen.effort]]) if (typeof v === 'string' && v.trim()) opts[k] = v.trim();
+  if (opts.model && !opts.agent && opts.model !== (typeof model === 'string' ? model.trim() : '')) opts.agent = resolveAgent(agent);
   if (autoCompactTokens != null) opts.autoCompactTokens = autoCompactTokens;
   let result;
   launchesInFlight.add(launchId);

@@ -1,6 +1,6 @@
 import { h } from './dom.js';
 import { handoverFields, handoverError } from './handover-fields.js';
-import { launchDraft, launchFields, launchSummary, instructionsField } from './widgets.js';
+import { launchDraft, launchFields, launchSummary, instructionsField, queenLaunch } from './widgets.js';
 import { disposeExtLaunch, extLaunchFields, readExtLaunch, validateExtLaunch } from './ext-launch-fields.js';
 
 const FORM = 'cell-dialog';
@@ -77,7 +77,7 @@ export function cellDialog(ctx) {
     if (sourceError) return fail(sourceError);
     const extError = validateExtLaunch(FORM);
     if (extError) return fail(extError);
-    const queen = { handoverSourceSessionId: cur.handoverSourceSessionId || '', archiveSourceAfterHandover: cur.archiveSourceAfterHandover !== false, agent: cur.agent || launchDraft(api, cur).agent, model: cur.model, effort: cur.effort, autoCompactTokens: cur.autoCompactTokens, cwd: cur.cwd, ext: readExtLaunch(FORM) };
+    const queen = { handoverSourceSessionId: cur.handoverSourceSessionId || '', archiveSourceAfterHandover: cur.archiveSourceAfterHandover !== false, agent: cur.agent || launchDraft(api, cur).agent, model: queenLaunch(api, cur).model || undefined, effort: queenLaunch(api, cur).effort || undefined, autoCompactTokens: cur.autoCompactTokens, cwd: cur.cwd, ext: readExtLaunch(FORM) };
     let msg;
     if (mode === 'new') {
       if (!cur.name?.trim()) return fail('Give the hive a name.');

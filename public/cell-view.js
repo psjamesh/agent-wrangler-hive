@@ -19,7 +19,7 @@ import { prSummary, pullRequestsSection } from './pr-view.js';
 import { h, syncChildren, markdown, safeHref, relativeTime } from './dom.js';
 import { hexPath, primaryMark, fitLines } from './hex-grid.js';
 import {
-  sessionLabel, statusDot, STATUS_TEXT, childrenMap, agentSummary, capturedAgentSummary, cellBeadIds, waitingOn, workCounts, countsSentence, closedLabel, isDone, displayStatus, recordedWait, STATUS_LABEL, shortBeadId,
+  sessionLabel, sessionNode, statusDot, STATUS_TEXT, childrenMap, agentSummary, capturedAgentSummary, cellBeadIds, waitingOn, workCounts, countsSentence, closedLabel, isDone, displayStatus, recordedWait, STATUS_LABEL, shortBeadId,
 } from './model.js';
 import { renderConversation } from './conversation.js';
 import { workstreamClasses } from './cell-layout.js';
@@ -27,7 +27,8 @@ import { subPattern } from './workstream-colours.js';
 import { retireDrawer, openRetire, openReopen } from './retire-view.js';
 import { isRetired } from './retired.js';
 import { closedButton, workstreamDrawer } from './workstream-view.js';
-import { attentionEl, launchDraft, launchFields, instructionsField, noticesEl, errorNote } from './widgets.js';
+import { attentionEl, launchDraft, launchFields, instructionsField, noticesEl, errorNote, queenLaunch } from './widgets.js';
+import { queenModelStatus } from './queen-tier.js';
 import { disposeExtLaunch, extLaunchFields, readExtLaunch, validateExtLaunch } from './ext-launch-fields.js';
 import { submitForm } from './form-submit.js';
 
@@ -433,14 +434,26 @@ export function queenInstructions(ctx, cell) {
     h('button', { type: 'button', class: 'hive-btn', onclick: () => ui.setForm(key, null) }, 'Cancel')));
 }
 
+// A live queen on a model weaker than its agent's strong tier, or on an
+// unknown one, or null.
+export function weakQueen(ctx, cell) {
+  if (cell.snapshot || !cell.queenSessionId) return null;
+  let agents = null;
+  try { agents = ctx.api?.agents?.(); } catch { agents = null; }
+  const status = queenModelStatus(sessionNode(ctx.graph, cell.queenSessionId), agents);
+  return status && status.state !== 'strong' ? status : null;
+}
+
 function queenBar(ctx, cell) {
   const { graph, ui, send, busy, api } = ctx;
   const launchForm = ui.form(`launch:${cell.id}`);
   const a = cell.activation;
   const launch = launchState(ctx.hive, cell);
+  const weak = weakQueen(ctx, cell);
   return h('div', { class: 'hive-queenbar' },
     h('span', { class: 'hive-fact-label' }, 'Queen'),
     cell.queenSessionId ? sessionButton(ctx, cell.queenSessionId) : h('span', { class: 'hive-setup-pill' }, launch ? launch.text : 'Setup incomplete: no queen'),
+    weak ? h('p', { class: 'hive-queen-model-note', role: 'note' }, `${weak.text} Launch a new queen to switch.`) : null,
     a && a.sessionId === cell.queenSessionId && a.state !== 'delivered'
       ? h('span', { class: 'hive-muted' }, `Brief ${a.state}${a.error ? `: ${a.error}` : ''} `)
       : null,
@@ -466,7 +479,8 @@ function queenBar(ctx, cell) {
         const extError = validateExtLaunch(`launch:${cell.id}`);
         if (extError) return ctx.notice(extError);
         const { instructions, ...settings } = form;
-        send({ type: 'hive-queen-launch', cellId: cell.id, ...settings, agent: settings.agent || launchDraft(api, settings).agent, ext: readExtLaunch(`launch:${cell.id}`), instructions: instructions ?? cell.queenInstructions ?? '' }, {
+        const tiered = queenLaunch(api, settings);
+        send({ type: 'hive-queen-launch', cellId: cell.id, ...settings, agent: settings.agent || launchDraft(api, settings).agent, model: tiered.model || undefined, effort: tiered.effort || undefined, ext: readExtLaunch(`launch:${cell.id}`), instructions: instructions ?? cell.queenInstructions ?? '' }, {
           onReply: (frame) => {
             if (!frame.ok) return ctx.notice(frame.error || 'The queen did not launch.', { severity: 'error' });
             ui.setForm(`launch:${cell.id}`, null);
@@ -531,14 +545,16 @@ function queenPill(ctx, cell, openQueen) {
   const dot = statusDot(graph, cell.queenSessionId);
   const a = cell.activation;
   const brief = a && a.sessionId === cell.queenSessionId ? { failed: 'brief not delivered', uncertain: 'brief unconfirmed' }[a.state] : null;
+  const weak = weakQueen(ctx, cell);
   return h('button', {
     type: 'button',
-    class: `hive-queen-pill${brief ? ' is-warn' : ''}`,
+    class: `hive-queen-pill${brief || weak ? ' is-warn' : ''}`,
     'aria-haspopup': 'dialog', 'data-focus-key': `queen-open:${cell.id}`, onclick: openQueen,
-    title: `Queen: ${sessionLabel(graph, cell.queenSessionId)}, ${STATUS_TEXT[dot]}. Manage the queen.`,
+    title: `Queen: ${sessionLabel(graph, cell.queenSessionId)}, ${STATUS_TEXT[dot]}.${weak ? ` ${weak.text}` : ''} Manage the queen.`,
   },
   h('span', { class: `hive-dot-inline hive-dot-${dot}`, 'aria-hidden': 'true' }),
-  `Queen${['working', 'job', 'idle'].includes(dot) ? '' : ` ${STATUS_TEXT[dot]}`}`, brief ? ` · ${brief}` : '');
+  `Queen${['working', 'job', 'idle'].includes(dot) ? '' : ` ${STATUS_TEXT[dot]}`}`, brief ? ` · ${brief}` : '',
+  weak ? h('span', { class: 'hive-queen-model-flag' }, h('span', { 'aria-hidden': 'true' }, '⚠ '), weak.model ? `on ${weak.model}` : 'model unknown') : null);
 }
 
 function headProgress(counts) {

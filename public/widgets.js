@@ -1,6 +1,7 @@
 import { confirmHive, promptHive } from './confirm-dialog.js';
 import { h, relativeTime } from './dom.js';
 import { taskName } from './model.js';
+import { queenTierLaunch, withQueenTier } from './queen-tier.js';
 
 const STALE_PENDING_MS = 60000;
 
@@ -112,9 +113,19 @@ export const field = (label, control, hint) => h('label', { class: 'hive-field' 
 
 export const errorNote = (error) => error ? h('p', { class: 'hive-dialog-error', role: 'alert' }, error) : null;
 
+// The launch a queen form makes: a missing model or effort is the agent's
+// strong queen tier, as the server would apply it.
+export function queenLaunch(api, value) {
+  const agents = agentOptions(api);
+  const agent = value.agent || agents[0]?.id || '';
+  return { ...value, ...withQueenTier(agents, agent, value) };
+}
+
 export function launchFields(api, value, onChange, onPatch = onChange) {
   const agents = agentOptions(api);
   const agent = value.agent || agents[0]?.id || '';
+  const tier = queenTierLaunch(agents, agent);
+  const chosen = queenLaunch(api, value);
   const models = agents.find((a) => a.id === agent)?.models || [];
   const efforts = agents.find((a) => a.id === agent)?.efforts || [];
   const presets = compactPresets(agents, agent);
@@ -123,18 +134,20 @@ export function launchFields(api, value, onChange, onPatch = onChange) {
   const setAgent = (e) => {
     const next = e.target.value;
     const keep = compactPresets(agents, next).includes(value.autoCompactTokens);
-    onChange({ agent: next, autoCompactTokens: keep ? value.autoCompactTokens : undefined });
+    onChange({ agent: next, model: undefined, effort: undefined, autoCompactTokens: keep ? value.autoCompactTokens : undefined });
   };
   const patch = (k) => (e) => onPatch({ [k]: e.target.value });
+  const tierEffort = Boolean(tier?.effort) && chosen.model === tier.model;
   return [
     agents.length ? field('Agent', h('select', { onchange: setAgent, 'data-focus-key': 'launch-agent' },
       agents.map((a) => h('option', { value: a.id, selected: a.id === agent }, a.label || a.id)))) : null,
     models.length ? field('Model', h('select', { onchange: set('model'), 'data-focus-key': 'launch-model' },
-      h('option', { value: '' }, 'Default'), models.map((m) => h('option', { value: m.value, selected: m.value === value.model }, m.label || m.value)))) : null,
+      tier ? null : h('option', { value: '' }, 'Default'), models.map((m) => h('option', { value: m.value, selected: m.value === chosen.model }, `${m.label || m.value}${m.value === tier?.model ? ' (recommended for queens)' : ''}`))),
+    tier ? 'Queens run on a strong model by default. A weaker model is flagged on the Queen control.' : null) : null,
     efforts.length ? field('Effort', h('select', { onchange: set('effort'), 'data-focus-key': 'launch-effort' },
-      h('option', { value: '' }, 'Default'), efforts.map((e) => {
+      tierEffort ? null : h('option', { value: '' }, 'Default'), efforts.map((e) => {
         const v = typeof e === 'string' ? e : e.value;
-        return h('option', { value: v, selected: v === value.effort }, typeof e === 'string' ? e : e.label || v);
+        return h('option', { value: v, selected: v === chosen.effort }, typeof e === 'string' ? e : e.label || v);
       }))) : null,
     compactChoices.length ? field('Auto-compaction threshold', h('select', { onchange: (e) => onChange({ autoCompactTokens: e.target.value ? Number(e.target.value) : undefined }), 'data-focus-key': 'launch-auto-compact' },
       h('option', { value: '' }, 'Default'),
@@ -146,18 +159,19 @@ export function launchFields(api, value, onChange, onPatch = onChange) {
 // The core draft other extensions' dispatch fields validate against.
 export function launchDraft(api, value) {
   const agent = value.agent || agentOptions(api)[0]?.id;
-  return Object.fromEntries(Object.entries({ agent, model: value.model, cwd: value.cwd?.trim() }).filter(([, v]) => v));
+  return Object.fromEntries(Object.entries({ agent, model: queenLaunch(api, value).model, cwd: value.cwd?.trim() }).filter(([, v]) => v));
 }
 
 // One line describing what a launch with these settings will use.
 export function launchSummary(api, value) {
   const agents = agentOptions(api);
   const a = agents.find((x) => x.id === (value.agent || agents[0]?.id)) || null;
-  const model = a?.models?.find((m) => m.value === value.model);
+  const chosen = queenLaunch(api, value);
+  const model = a?.models?.find((m) => m.value === chosen.model);
   return [
     a ? a.label || a.id : 'default agent',
-    model ? model.label || model.value : 'default model',
-    value.effort ? `${value.effort} effort` : 'default effort',
+    model ? model.label || model.value : chosen.model || 'default model',
+    chosen.effort ? `${chosen.effort} effort` : 'default effort',
     Number.isInteger(value.autoCompactTokens) ? `compacts at ${formatTokens(value.autoCompactTokens)}` : null,
     value.cwd?.trim() ? value.cwd.trim() : 'default folder',
   ].filter(Boolean).join(' · ');

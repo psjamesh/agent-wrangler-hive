@@ -1381,6 +1381,8 @@ span.hive-bead-reference { text-decoration: underline dotted; text-underline-off
 .hive-pill-btn:hover { border-color: var(--hive-comb-strong); }
 .hive-queen-pill.is-warn { border-color: color-mix(in srgb, var(--warn, var(--hive-honey)) 60%, var(--border)); color: var(--warn-fg, var(--fg)); }
 .hive-pill-btn { background: transparent; }
+.hive-queen-model-flag { margin-left: 6px; font-size: 0.85em; font-weight: 600; }
+.hive-queen-model-note { flex-basis: 100%; margin: 4px 0 0; color: var(--warn-fg, var(--fg)); }
 
 .hive-cellhead .hive-attention { max-height: 30vh; overflow: auto; }
 
