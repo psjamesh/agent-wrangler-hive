@@ -1,7 +1,8 @@
 import { workerBeforeDispatch } from './workers.js';
 import { assertCurrent } from './lifetime.js';
 import { applyLaunchPolicy, launchRestriction, resolveAgent } from './launch-policy.js';
-import { withQueenTier } from '../public/queen-tier.js';
+import { withQueenDefault } from '../public/queen-front.js';
+import { readAgentRatings } from './queen-front.js';
 import { newId } from './metadata-store.js';
 import { isSessionId } from './bead-model.js';
 import { participation, notePendingParticipant } from './access.js';
@@ -105,15 +106,14 @@ export async function sendActivationBrief(rt, host, { cellId }) {
   return result;
 }
 
-// A queen launch without a model or effort gets its agent's strong tier from
-// the host's catalog. Without a catalog the launch goes ahead unchanged.
-async function queenCatalog(host) {
-  try {
-    const agents = await host.agents?.list?.();
-    return Array.isArray(agents) ? agents : null;
-  } catch {
-    return null;
-  }
+// A queen launch without a model or effort gets its agent's best measured
+// setting from the host's model front. Without a catalog or front the launch
+// goes ahead unchanged.
+async function queenSetting(host, agentId, choice) {
+  let agents = null;
+  try { agents = await host.agents?.list?.(); } catch { agents = null; }
+  if (!Array.isArray(agents)) return withQueenDefault(null, null, agentId, choice);
+  return withQueenDefault(await readAgentRatings(host, agents, agentId), agents, agentId, choice);
 }
 
 export async function launchQueen(rt, host, { cellId, cwd, agent, model, effort, autoCompactTokens, intent, instructions, ext, handoff = null, handoverSourceSessionId, archiveSourceAfterHandover, allowCrossTaskSource = false }) {
@@ -148,7 +148,7 @@ export async function launchQueen(rt, host, { cellId, cwd, agent, model, effort,
   let result;
   launchesInFlight.add(launchId);
   try {
-    const chosen = withQueenTier(await queenCatalog(host), resolveAgent(agent), { model, effort });
+    const chosen = await queenSetting(host, resolveAgent(agent), { model, effort });
     for (const [k, v] of [['agent', agent], ['model', chosen.model], ['effort', chosen.effort]]) if (typeof v === 'string' && v.trim()) opts[k] = v.trim();
     if (opts.model && !opts.agent && opts.model !== (typeof model === 'string' ? model.trim() : '')) opts.agent = resolveAgent(agent);
     assertCurrent(rt, host);

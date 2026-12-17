@@ -28,7 +28,7 @@ import { retireDrawer, openRetire, openReopen } from './retire-view.js';
 import { isRetired } from './retired.js';
 import { closedButton, workstreamDrawer } from './workstream-view.js';
 import { attentionEl, launchDraft, launchFields, instructionsField, noticesEl, errorNote, queenLaunch } from './widgets.js';
-import { queenModelStatus } from './queen-tier.js';
+import { queenRating } from './queen-front.js';
 import { disposeExtLaunch, extLaunchFields, readExtLaunch, validateExtLaunch } from './ext-launch-fields.js';
 import { submitForm } from './form-submit.js';
 
@@ -434,13 +434,13 @@ export function queenInstructions(ctx, cell) {
     h('button', { type: 'button', class: 'hive-btn', onclick: () => ui.setForm(key, null) }, 'Cancel')));
 }
 
-// A live queen on a model weaker than its agent's strong tier, or on an
-// unknown one, or null.
+// How a live queen's setting rates against its agent's best measured one,
+// when it is not strong, or null.
 export function weakQueen(ctx, cell) {
   if (cell.snapshot || !cell.queenSessionId) return null;
   let agents = null;
   try { agents = ctx.api?.agents?.(); } catch { agents = null; }
-  const status = queenModelStatus(sessionNode(ctx.graph, cell.queenSessionId), agents);
+  const status = queenRating(sessionNode(ctx.graph, cell.queenSessionId), ctx.hive?.queenRatings, agents);
   return status && status.state !== 'strong' ? status : null;
 }
 
@@ -453,7 +453,7 @@ function queenBar(ctx, cell) {
   return h('div', { class: 'hive-queenbar' },
     h('span', { class: 'hive-fact-label' }, 'Queen'),
     cell.queenSessionId ? sessionButton(ctx, cell.queenSessionId) : h('span', { class: 'hive-setup-pill' }, launch ? launch.text : 'Setup incomplete: no queen'),
-    weak ? h('p', { class: 'hive-queen-model-note', role: 'note' }, `${weak.text} Launch a new queen to switch.`) : null,
+    weak ? h('p', { class: `hive-queen-model-note${weak.state === 'unrated' ? ' is-unrated' : ''}`, role: 'note' }, weak.state === 'unrated' ? weak.text : `${weak.text} Launch a new queen to switch.`) : null,
     a && a.sessionId === cell.queenSessionId && a.state !== 'delivered'
       ? h('span', { class: 'hive-muted' }, `Brief ${a.state}${a.error ? `: ${a.error}` : ''} `)
       : null,
@@ -479,7 +479,7 @@ function queenBar(ctx, cell) {
         const extError = validateExtLaunch(`launch:${cell.id}`);
         if (extError) return ctx.notice(extError);
         const { instructions, ...settings } = form;
-        const tiered = queenLaunch(api, settings);
+        const tiered = queenLaunch(api, settings, ctx.hive?.queenRatings);
         send({ type: 'hive-queen-launch', cellId: cell.id, ...settings, agent: settings.agent || launchDraft(api, settings).agent, model: tiered.model || undefined, effort: tiered.effort || undefined, ext: readExtLaunch(`launch:${cell.id}`), instructions: instructions ?? cell.queenInstructions ?? '' }, {
           onReply: (frame) => {
             if (!frame.ok) return ctx.notice(frame.error || 'The queen did not launch.', { severity: 'error' });
@@ -488,8 +488,8 @@ function queenBar(ctx, cell) {
           },
         });
       },
-    }, launchFields(api, launchForm, (next) => ui.setForm(`launch:${cell.id}`, { ...ui.form(`launch:${cell.id}`), ...next }), (p) => ui.patchForm(`launch:${cell.id}`, p)),
-    extLaunchFields(api, `launch:${cell.id}`, { draft: launchDraft(api, launchForm), saved: cell.sessionExt, graph: ctx.boardGraph }),
+    }, launchFields(api, launchForm, (next) => ui.setForm(`launch:${cell.id}`, { ...ui.form(`launch:${cell.id}`), ...next }), (p) => ui.patchForm(`launch:${cell.id}`, p), ctx.hive?.queenRatings),
+    extLaunchFields(api, `launch:${cell.id}`, { draft: launchDraft(api, launchForm, ctx.hive?.queenRatings), saved: cell.sessionExt, graph: ctx.boardGraph }),
     cell.sessionExt && Object.keys(cell.sessionExt).length && api?.dispatchFields?.mount ? h('small', { class: 'hive-muted' }, 'This hive has saved launch settings from other extensions. Launching replaces them with the values above for every later session.') : null,
     handoverFields(ctx.hive, launchForm, next => ui.setForm(`launch:${cell.id}`, { ...ui.form(`launch:${cell.id}`), ...next }), cell.taskId, Boolean(cell.queenSessionId)),
     instructionsField(launchForm.instructions ?? cell.queenInstructions ?? '', (text) => ui.patchForm(`launch:${cell.id}`, { instructions: text }), `launch-instructions:${cell.id}`),
@@ -546,15 +546,16 @@ function queenPill(ctx, cell, openQueen) {
   const a = cell.activation;
   const brief = a && a.sessionId === cell.queenSessionId ? { failed: 'brief not delivered', uncertain: 'brief unconfirmed' }[a.state] : null;
   const weak = weakQueen(ctx, cell);
+  const warn = weak && weak.state !== 'unrated';
   return h('button', {
     type: 'button',
-    class: `hive-queen-pill${brief || weak ? ' is-warn' : ''}`,
+    class: `hive-queen-pill${brief || warn ? ' is-warn' : ''}`,
     'aria-haspopup': 'dialog', 'data-focus-key': `queen-open:${cell.id}`, onclick: openQueen,
     title: `Queen: ${sessionLabel(graph, cell.queenSessionId)}, ${STATUS_TEXT[dot]}.${weak ? ` ${weak.text}` : ''} Manage the queen.`,
   },
   h('span', { class: `hive-dot-inline hive-dot-${dot}`, 'aria-hidden': 'true' }),
   `Queen${['working', 'job', 'idle'].includes(dot) ? '' : ` ${STATUS_TEXT[dot]}`}`, brief ? ` · ${brief}` : '',
-  weak ? h('span', { class: 'hive-queen-model-flag' }, h('span', { 'aria-hidden': 'true' }, '⚠ '), weak.model ? `on ${weak.model}` : 'model unknown') : null);
+  weak ? h('span', { class: `hive-queen-model-flag${warn ? '' : ' is-unrated'}` }, warn ? h('span', { 'aria-hidden': 'true' }, '⚠ ') : null, weak.marker) : null);
 }
 
 function headProgress(counts) {

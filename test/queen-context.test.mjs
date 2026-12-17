@@ -2,13 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-import { queenTierAgents } from './helpers/agents.mjs';
+import { queenAgents, queenFrontRows, queenRatingsFor } from './helpers/agents.mjs';
 
 const h = (tag, attrs, ...children) => ({ tag, attrs, children: children.flat(Infinity).filter(Boolean) });
 const walk = (el) => el && typeof el === 'object' ? [el, ...el.children.flatMap(walk)] : [];
 const strings = (el) => typeof el === 'string' ? [el] : el && typeof el === 'object' ? el.children.flatMap(strings) : [];
 const widgets = fs.readFileSync(new URL('../public/widgets.js', import.meta.url), 'utf8').replace(/^import .*;\n/gm, '').replace(/export /g, '');
-const tierCode = fs.readFileSync(new URL('../public/queen-tier.js', import.meta.url), 'utf8').replace(/export /g, '');
+const tierCode = fs.readFileSync(new URL('../public/queen-front.js', import.meta.url), 'utf8').replace(/export /g, '');
 const scope = { h };
 vm.createContext(scope);
 vm.runInContext(tierCode + '\n' + widgets + '\nthis.fields = launchFields; this.summary = launchSummary; this.instructions = instructionsField; this.draft = launchDraft; this.queenLaunch = queenLaunch;', scope);
@@ -314,23 +314,25 @@ test('a graph held back while a field has focus is applied on focus out and befo
   extScope.disposeAllExtLaunch();
 });
 
-const tierApi = { agents: () => queenTierAgents() };
-const tierFixture = () => ({ ...fixture(), api: tierApi });
+const tierApi = { agents: () => queenAgents() };
+const queenRatings = queenRatingsFor([...queenFrontRows(), { agent: 'codex', model: 'gpt-6.1-sol', effort: 'xhigh', quality: 70, usd: 3, minutes: 30 }]);
+const tierFixture = () => { const f = fixture(); return { ...f, api: tierApi, hive: { ...f.hive, queenRatings } }; };
 const selected = (tree, key) => control(tree, key)?.children.find((el) => el.attrs.selected)?.attrs.value;
 const optionValues = (tree, key) => control(tree, key).children.map((el) => el.attrs.value);
-for (const mode of ['new', 'adopt']) test(`${mode} hive queen pre-selects the strong tier and keeps an explicit weaker model`, () => {
+for (const mode of ['new', 'adopt']) test(`${mode} hive queen pre-selects the best measured setting and keeps an explicit weaker model`, () => {
   const f = tierFixture(); open(f.ui, mode, 'open');
   f.ui.patchForm('cell-dialog', { name: 'Hive', taskId: 'task' });
   let tree = draw(f);
-  assert.match(strings(walk(tree).find((el) => el.attrs?.class === 'hive-queen-summary')).join(' '), /claude · opus · high effort/);
+  assert.match(strings(walk(tree).find((el) => el.attrs?.class === 'hive-queen-summary')).join(' '), /Claude · opus · medium effort/);
   f.ui.patchForm('cell-dialog', { queenOpen: true });
   tree = draw(f);
   assert.equal(selected(tree, 'launch-model'), 'opus');
-  assert.equal(selected(tree, 'launch-effort'), 'high');
+  assert.equal(selected(tree, 'launch-effort'), 'medium');
+  assert.match(strings(control(tree, 'launch-model').children.find((el) => el.attrs.selected)).join(''), /queen default, quality 55/);
   assert(!optionValues(tree, 'launch-model').includes(''));
   assert(!optionValues(tree, 'launch-effort').includes(''));
   walk(tree).find((el) => el.tag === 'form').attrs.onsubmit({ preventDefault() {} });
-  assert.deepEqual([f.sent[0].queen.agent, f.sent[0].queen.model, f.sent[0].queen.effort], ['claude', 'opus', 'high']);
+  assert.deepEqual([f.sent[0].queen.agent, f.sent[0].queen.model, f.sent[0].queen.effort], ['claude', 'opus', 'medium']);
   f.ui.patchForm('cell-dialog', { pending: null });
   control(tree, 'launch-model').attrs.onchange({ target: { value: 'sonnet' } });
   tree = draw(f);
@@ -339,16 +341,16 @@ for (const mode of ['new', 'adopt']) test(`${mode} hive queen pre-selects the st
   walk(tree).find((el) => el.tag === 'form').attrs.onsubmit({ preventDefault() {} });
   assert.deepEqual([f.sent[1].queen.model, f.sent[1].queen.effort], ['sonnet', undefined]);
 });
-test('switching the queen agent resets model and effort to the new agent tier', () => {
+test('switching the queen agent resets model and effort to the new agent default', () => {
   const f = tierFixture(); open(f.ui, 'new', 'open');
   f.ui.patchForm('cell-dialog', { name: 'Hive', queenOpen: true, model: 'sonnet', effort: 'medium' });
   let tree = draw(f);
   control(tree, 'launch-agent').attrs.onchange({ target: { value: 'codex' } });
   tree = draw(f);
   assert.equal(selected(tree, 'launch-model'), 'gpt-6.1-sol');
-  assert.equal(selected(tree, 'launch-effort'), 'high');
+  assert.equal(selected(tree, 'launch-effort'), 'xhigh');
   walk(tree).find((el) => el.tag === 'form').attrs.onsubmit({ preventDefault() {} });
-  assert.deepEqual([f.sent[0].queen.agent, f.sent[0].queen.model, f.sent[0].queen.effort], ['codex', 'gpt-6.1-sol', 'high']);
+  assert.deepEqual([f.sent[0].queen.agent, f.sent[0].queen.model, f.sent[0].queen.effort], ['codex', 'gpt-6.1-sol', 'xhigh']);
   f.ui.patchForm('cell-dialog', { pending: null });
   control(tree, 'launch-agent').attrs.onchange({ target: { value: 'gemini' } });
   tree = draw(f);
@@ -357,7 +359,7 @@ test('switching the queen agent resets model and effort to the new agent tier', 
   walk(tree).find((el) => el.tag === 'form').attrs.onsubmit({ preventDefault() {} });
   assert.deepEqual([f.sent[1].queen.agent, f.sent[1].queen.model, f.sent[1].queen.effort], ['gemini', undefined, undefined]);
 });
-test('a new queen from the Queen popover pre-selects the tier and keeps explicit choices', () => {
+test('a new queen from the Queen popover pre-selects the best measured setting and keeps explicit choices', () => {
   const source = fs.readFileSync(new URL('../public/cell-view.js', import.meta.url), 'utf8');
   const code = source.slice(source.indexOf('function queenBar('), source.indexOf('\nconst LAUNCH_TEXT'));
   const queenBar = vm.runInNewContext(code + '\nqueenBar', { ...dialogScope, launchState: () => null, sessionButton: () => h('span', {}, 'Current') });
@@ -367,7 +369,7 @@ test('a new queen from the Queen popover pre-selects the tier and keeps explicit
   tree = queenBar(f, cell);
   assert.equal(selected(tree, 'launch-model'), 'opus');
   walk(tree).find((el) => el.tag === 'form').attrs.onsubmit({ preventDefault() {} });
-  assert.deepEqual([f.sent.at(-1).agent, f.sent.at(-1).model, f.sent.at(-1).effort], ['claude', 'opus', 'high']);
+  assert.deepEqual([f.sent.at(-1).agent, f.sent.at(-1).model, f.sent.at(-1).effort], ['claude', 'opus', 'medium']);
   control(tree, 'launch-model').attrs.onchange({ target: { value: 'haiku' } });
   tree = queenBar(f, cell);
   walk(tree).find((el) => el.tag === 'form').attrs.onsubmit({ preventDefault() {} });
@@ -376,8 +378,13 @@ test('a new queen from the Queen popover pre-selects the tier and keeps explicit
 test('the Queen popover explains a weak queen without a new dialog', () => {
   const source = fs.readFileSync(new URL('../public/cell-view.js', import.meta.url), 'utf8');
   const code = source.slice(source.indexOf('function queenBar('), source.indexOf('\nconst LAUNCH_TEXT'));
-  const weak = { state: 'weak', model: 'claude-sonnet-5-5', text: 'This queen is on claude-sonnet-5-5. Queens should be on a strong model: claude-opus-5-5 at high effort.' };
+  const weak = { state: 'weak', marker: 'rated 42 vs 78', text: 'This queen runs sonnet at high effort, rated 42 against 78. Queens should run on a strong setting: Claude\'s best measured is 78 (Wrangler-bench).' };
   const queenBar = vm.runInNewContext(code + '\nqueenBar', { ...dialogScope, weakQueen: () => weak, launchState: () => null, sessionButton: () => h('span', {}, 'Current') });
   const note = walk(queenBar(tierFixture(), { id: 'cell', taskId: 'task', queenSessionId: 'q' })).find((el) => el.attrs?.class === 'hive-queen-model-note');
-  assert.match(note.children.join(''), /on claude-sonnet-5-5\. Queens should be on a strong model.*Launch a new queen to switch/);
+  assert.match(note.children.join(''), /rated 42 against 78\. Queens should run on a strong setting.*Launch a new queen to switch/);
+  const unrated = { state: 'unrated', marker: 'not rated', text: 'This queen runs opusplan, which the host has not rated.' };
+  const bar = vm.runInNewContext(code + '\nqueenBar', { ...dialogScope, weakQueen: () => unrated, launchState: () => null, sessionButton: () => h('span', {}, 'Current') });
+  const plain = walk(bar(tierFixture(), { id: 'cell', taskId: 'task', queenSessionId: 'q' })).find((el) => el.attrs?.class?.startsWith('hive-queen-model-note'));
+  assert.equal(plain.attrs.class, 'hive-queen-model-note is-unrated');
+  assert.equal(plain.children.join(''), 'This queen runs opusplan, which the host has not rated.');
 });
