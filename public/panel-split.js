@@ -35,6 +35,12 @@ export function installPanelSplit(root, divider, storage) {
     event.preventDefault();
     resize(width);
   });
+  divider.addEventListener('dblclick', event => {
+    event.preventDefault();
+    const style = globalThis.getComputedStyle?.(root);
+    const padding = style ? (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0) : 32;
+    resize((root.clientWidth - padding - (divider.offsetWidth ?? 12)) / 2);
+  });
   divider.addEventListener('pointerdown', event => {
     if (event.button !== 0) return;
     event.preventDefault();
