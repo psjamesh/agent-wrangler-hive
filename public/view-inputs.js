@@ -1,6 +1,7 @@
 import { queenNeedsAttention, queenNotResponding, queenStopped, queenSuspended } from './model.js';
 import { cellWaitingItems } from './waiting-model.js';
 import { closedKey } from './workstream-view.js';
+import { viewKey as reorgViewKey, formKey as reorgKey } from './reorganise-view.js';
 
 const names = graph => (graph?.sessions || []).map(s => [s.sessionId, s.name, s.label, s.lastLabel, s.status, Boolean(s.hasBackgroundShell), s.archived, s.dormant, Boolean(s.exitOutput)]);
 const beadNames = hive => Object.values(hive.beads).map(b => [b.id, b.title, b.parentId, b.status, b.outcome, b.reviewState]);
@@ -33,5 +34,6 @@ export function mapInputs(ctx, cell) {
     ctx.graph?.tasks, cell ? ui.selectedBeadId() : ui.highlightedCell?.(), ui.placements(),
     cell ? ui.hideDoneForHive(cell.id) : null, cell ? [...ui.detachedRegions(cell.id)] : null,
     ui.showRetired?.(), ui.form('mapSearchReveal'), ui.form('wsMenu'), ui.form('key'), ctx.busy('hive-bead-move'),
+    cell ? [cell.reorganise, reorgViewKey(cell, ui.form(reorgKey(cell.id))), ['hive-reorg-apply', 'hive-reorg-revise', 'hive-reorg-cancel', 'hive-reorg-start'].map(ctx.busy)] : null,
   ], (key, value) => key === 'stateCheckedAt' ? undefined : value);
 }

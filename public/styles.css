@@ -1987,3 +1987,34 @@ a.hive-topic-btn { text-decoration: none; box-sizing: border-box; }
 .hive-details-close { font-size: 18px; line-height: 1; min-width: 24px; min-height: 24px; padding: 2px; }
 .hive-overview-goal { white-space: pre-wrap; }
 .hive-hex.is-dragging + .hive-tile-info, .hive-hex.is-travelling + .hive-tile-info { visibility: hidden; }
+
+/* Reorganising a cluster: the Original / A / B switcher, bottom left. */
+.hive-reorg {
+  position: absolute;
+  left: 12px;
+  bottom: 104px;
+  z-index: 4;
+  width: min(30em, calc(100% - 24px));
+  max-height: calc(100% - 160px);
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-muted, var(--border));
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.18);
+  font-size: 12.5px;
+}
+.hive-reorg p { margin: 0; }
+.hive-reorg-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.hive-reorg-head h3 { margin: 0; font-size: 13px; }
+.hive-reorg-round select { font: inherit; max-width: 16em; }
+.hive-reorg-switch { align-self: flex-start; }
+.hive-reorg-clusters { margin: 0; padding-left: 1.2em; }
+.hive-reorg-feedback { display: flex; gap: 6px; align-items: flex-end; }
+.hive-reorg-feedback textarea { flex: 1; font: inherit; resize: vertical; }
+.hive-reorg .hive-actions { margin: 0; }
+.is-reorg-moved .hive-hex-rim { stroke: var(--accent, #6b8afd); stroke-width: 2.4; stroke-dasharray: 4 2; }
+.is-reorg-new .hive-hex-rim { stroke: var(--accent, #6b8afd); stroke-width: 2.4; }

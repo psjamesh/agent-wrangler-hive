@@ -244,11 +244,12 @@ export function compareProposals(scope, a, b) {
 // What one proposal does to the cluster as it is now, in words.
 export function describeChanges(changes) {
   const out = [];
+  const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
   const moved = changes.reparents.filter((r) => !r.cluster).length;
-  if (changes.creates.length) out.push(`adds ${changes.creates.length}`);
+  if (changes.creates.length) out.push(`adds ${count(changes.creates.length, 'sub-cluster')}`);
   if (changes.renames.length) out.push(`renames ${changes.renames.length}`);
   if (changes.removed.length) out.push(`removes ${changes.removed.length}`);
-  if (moved) out.push(`moves ${moved} cell${moved === 1 ? '' : 's'}`);
+  if (moved) out.push(`moves ${count(moved, 'cell')}`);
   return out.length ? `${out.join(', ')}.` : 'changes nothing.';
 }
 

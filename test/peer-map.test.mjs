@@ -12,6 +12,8 @@ import { mapInputs } from '../public/view-inputs.js';
 import { placedBeads, placedLayout } from '../public/placements.js';
 import { overviewCells } from '../public/model.js';
 import { relationsFor, describeRelations } from '../public/cell-view.js';
+import { switcherState, reorganisedView, reorganisePanel, startReorganise, canReorganise, formKey as reorgKey } from '../public/reorganise-view.js';
+import { isGhost } from '../public/reorganise-plan.js';
 import { toPixel, pixelBounds, key, normalAspect } from '../public/hex-layout.js';
 
 import * as movePlanners from '../public/cell-move.js';
@@ -62,6 +64,7 @@ function mapFixture({contact=false,enclosed=false,hiveHidingStart=true,related=n
   let tileNodes = [];
   const element = { classList: { add() {} }, addEventListener() {}, querySelectorAll: () => tileNodes };
   const sandbox = {
+    switcherState, reorganisedView, reorganisePanel, startReorganise, canReorganise, reorgKey, isGhost,
     mapInputs, placedBeads, placedLayout, overviewCells, hiveViews: new WeakMap(), disposeHivePopover() {}, automaticPlacements: new WeakMap(), globalSearchBox: () => null, cellPanels: () => ({ header: [], related: null }),
     syncChildren: (el, children) => {
       for (const child of el.children || []) if (child && !children.includes(child)) child.parentNode = null;

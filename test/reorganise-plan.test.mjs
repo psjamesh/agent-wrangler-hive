@@ -63,7 +63,7 @@ test('a valid split keeps, renames, creates and removes sub-clusters', () => {
   assert.deepEqual(changes.removes.map((r) => r.id), ['old']);
   assert.ok(changes.reparents.some((r) => r.id === 'deep' && r.to === 'head' && r.cluster));
   for (const r of changes.reparents.filter((x) => !x.cluster)) assert.notEqual(beads[r.id].parentId, r.to);
-  assert.equal(describeChanges(changes), `adds 1, renames 1, removes 1, moves ${changes.reparents.filter((r) => !r.cluster).length} cells.`);
+  assert.equal(describeChanges(changes), `adds 1 sub-cluster, renames 1, removes 1, moves ${changes.reparents.filter((r) => !r.cluster).length} cells.`);
 });
 
 test(`no more than ${MAX_SUBCLUSTERS} sub-clusters`, () => {

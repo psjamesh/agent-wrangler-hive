@@ -29,6 +29,8 @@ import { isRetired, overviewPlaces, outcomeMark } from './retired.js';
 import { globalInbox } from './global-inbox.js';
 import { cellDialog, openCellDialog } from './cell-dialog.js';
 import { canRenameBead, startBeadRename } from './cell-settings.js';
+import { switcherState, reorganisedView, reorganisePanel, startReorganise, canReorganise, formKey as reorgKey } from './reorganise-view.js';
+import { isGhost } from './reorganise-plan.js';
 import {
   beadTile, relationsFor, describeRelations, legend, cellPanels, launchState,
 } from './cell-view.js';
@@ -230,7 +232,7 @@ function menuEntriesFor(ctx, cell, bead) {
   return cellMenuEntries({ graph: ctx.graph, cell, bead, prs });
 }
 
-function workstreamMenu({ title, at, arranging, fitLabel, confirm, entries = [], onEntry, onFit, onConfirm, onRename, onCloseRequest, onArchive, archiveLabel, onClose, onDismiss }) {
+function workstreamMenu({ title, at, arranging, fitLabel, confirm, entries = [], onEntry, onFit, onConfirm, onRename, onReorganise, onCloseRequest, onArchive, archiveLabel, onClose, onDismiss }) {
   const extra = (key, label, fn) => (fn ? h('button', {
     type: 'button',
     role: 'menuitem',
@@ -269,6 +271,7 @@ function workstreamMenu({ title, at, arranging, fitLabel, confirm, entries = [],
       onclick: () => { if (!arranging) onFit(); },
     }, fitLabel) : null,
     extra('rename', 'Rename…', onRename),
+    extra('reorganise', 'Reorganise…', onReorganise),
     extra('close-request', 'Ask queen to close', onCloseRequest),
     extra('archive', archiveLabel, onArchive),
   ].filter(Boolean);
@@ -363,10 +366,15 @@ function cellMap(ctx, cell, related = null, previous = null) {
   const graphBeads = ctx.hive.beads;
   const beads = placedBeads(cell.id, graphBeads, ctx.ui.placements());
   if (beads !== graphBeads) ctx = { ...ctx, hive: { ...ctx.hive, beads } };
+  const reorgState = switcherState(cell, ctx.ui.form(reorgKey(cell.id)));
+  const reorgView = reorganisedView(beads, reorgState);
+  const previewing = Boolean(reorgView?.live?.ok);
+  if (previewing) ctx = { ...ctx, hive: { ...ctx.hive, beads: reorgView.beads } };
   const { hive, ui, send, api } = ctx;
   const archived = archiveHidden({ beads: hive.beads, rootId: cell.rootBeadId, archived: cell.archived || {} });
   const kids = activeKids(hive.beads, archived);
   const saved = placedLayout(cell.id, cell.beadLayout || {}, ui.placements());
+  if (previewing) for (const id of reorgView.changed) delete saved[id];
   const closed = new Set(Object.values(hive.beads).filter(stackable).map((b) => b.id));
   const snapshotComplete = hive.backend?.snapshotComplete ?? !hive.backend?.snapshotError;
   const known = snapshotComplete && Array.isArray(hive.backend?.snapshotBeadIds) ? new Set(hive.backend.snapshotBeadIds) : null;
@@ -387,6 +395,7 @@ function cellMap(ctx, cell, related = null, previous = null) {
     const { x, y } = toPixel(p, BEAD_SIZE);
     const tile = beadTile(ctx, hive.beads[id], { cellId: cell.id, layout, local: p, x, y, ox: 0, oy: 0, hiddenCount: hiddenCounts.get(id) || 0 }, kids);
     if (related?.ids.has(id)) { tile.classes = `${tile.classes || ''} is-conversation-related`; tile.ariaLabel += '; Related to conversation'; }
+    if (previewing && reorgView.changed.has(id)) { tile.classes = `${tile.classes || ''} ${isGhost(id) ? 'is-reorg-new' : 'is-reorg-moved'}`; tile.ariaLabel += isGhost(id) ? '; New in this proposal' : '; Changed by this proposal'; }
     return tile;
   });
   const visible = new Set(items.map(it => it.id));
@@ -446,8 +455,8 @@ function cellMap(ctx, cell, related = null, previous = null) {
     },
     redraw: () => { if (!ui.form('wsMenu')) ui.setForm('wsMenu', null); },
   };
-  const readOnly = Boolean(cell.retired);
-  const writable = cell.enabled && !cell.snapshot;
+  const readOnly = Boolean(cell.retired) || previewing;
+  const writable = cell.enabled && !cell.snapshot && !previewing;
   const homeTile = (id) => {
     const it = items.find((i) => i.id === id);
     const g = it && map.el.querySelector?.(`[data-tile-id="${CSS.escape(id)}"]`);
@@ -478,7 +487,7 @@ function cellMap(ctx, cell, related = null, previous = null) {
       } },
     );
   };
-  const save = (plan, onSaved) => readOnly ? ctx.notice('This hive is retired. Reopen it to rearrange its work.') : ui.sendPlacement(
+  const save = (plan, onSaved) => readOnly ? ctx.notice(previewing ? 'Switch to Original to rearrange the map.' : 'This hive is retired. Reopen it to rearrange its work.') : ui.sendPlacement(
     { type: 'hive-bead-move', cellId: cell.id, positions: plan.positions, base, ...(plan.stack?.length ? { stack: plan.stack } : {}) },
     { kind: 'beads', cellId: cell.id, positions: plan.positions },
     { onSaved },
@@ -538,6 +547,10 @@ function cellMap(ctx, cell, related = null, previous = null) {
     ui.setPane('details', { render: false });
     ui.selectBead(menuHead);
     startBeadRename(ctx, cell, bead);
+  };
+  const reorganiseHead = () => {
+    ui.setForm('wsMenu', null);
+    startReorganise(ctx, cell, menuHead);
   };
   const archiveGroup = () => {
     ui.setForm('wsMenu', null);
@@ -609,7 +622,7 @@ function cellMap(ctx, cell, related = null, previous = null) {
     describe: (id) => describeRelations(hive, rel, id),
     outlines: groupRegions(drawn, BEAD_SIZE, regionStyle),
     ariaLabel: 'Every cell in this hive, as a honeycomb. Each cluster has its own labelled region and outline. Child clusters are separate regions. Position is only your arrangement; neighbouring cells are not linked. Shift+F10 on an item or cluster for its actions.',
-    onClick: (id) => ui.selectBead(id),
+    onClick: (id) => { if (!isGhost(id)) ui.selectBead(id); },
     onActivate: id => {
       const item = items.find(item => item.id === id);
       if (item?.onMark) item.onMark(document.querySelector(`[data-tile-id="${CSS.escape(id)}"]`));
@@ -641,7 +654,7 @@ function cellMap(ctx, cell, related = null, previous = null) {
         save(plan);
       }
     },
-    onContextMenu: openMenu,
+    onContextMenu: previewing ? () => {} : openMenu,
     onMove: (id, pos) => {
       if (readOnly) return;
       const moving = reparentPlan(id, pos);
@@ -685,7 +698,8 @@ function cellMap(ctx, cell, related = null, previous = null) {
       }, 'Key'),
     ],
     overlay: [
-      keyOpen ? h('div', { class: 'hive-key is-open', onwheel: (e) => e.stopPropagation() }, legend(Boolean(cell.snapshot))) : null,
+      keyOpen && !reorgState ? h('div', { class: 'hive-key is-open', onwheel: (e) => e.stopPropagation() }, legend(Boolean(cell.snapshot))) : null,
+      reorganisePanel(ctx, cell, beads, reorgState),
       menuHead ? workstreamMenu({
         title: hive.beads[menuHead]?.title || menuHead,
         at: menuForm.at || { x: 0, y: 0 },
@@ -695,6 +709,7 @@ function cellMap(ctx, cell, related = null, previous = null) {
         entries: menuEntries,
         onEntry: pickEntry,
         onRename: !readOnly && canRenameBead(cell, hive.beads[menuHead]) ? renameHead : null,
+        onReorganise: !readOnly && canReorganise(cell, hive.beads[menuHead]) ? reorganiseHead : null,
         onCloseRequest: canRequestClose ? requestClose : null,
         onArchive: writable && heads.has(menuHead) && menuClosed ? archiveGroup : null,
         archiveLabel: cell.archived?.[menuHead]?.shown ? 'Hide again' : 'Archive cluster',
@@ -710,7 +725,7 @@ function cellMap(ctx, cell, related = null, previous = null) {
       layout.order.length ? null : h('div', { class: 'hive-stage-empty' }, h('p', {}, h('strong', {}, 'Waiting for the queen\'s work map.'), ' Once it is active, the queen maps the task\'s existing work into cells and links its sessions. Existing sessions are not turned into cells automatically.')),
     ],
   });
-  if (hidden.size && Object.keys(layout.automatic).length && snapshotComplete && !cell.snapshot && cell.enabled && !arranging) {
+  if (hidden.size && Object.keys(layout.automatic).length && snapshotComplete && !cell.snapshot && cell.enabled && !arranging && !previewing) {
     const plan = planHide({ layout, kids, saved, hidden });
     const attempt = JSON.stringify([cell.id, base, plan.positions]);
     if (plan.ok && !plan.same && automaticPlacements.get(ui) !== attempt) globalThis.requestAnimationFrame?.(() => {
