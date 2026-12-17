@@ -57,6 +57,21 @@ test('unavailable and invalid storage retain usable defaults', () => {
   assert.equal(f.attrs['aria-valuenow'], '476');
 });
 
+test('double-clicking the separator resets to an even split and saves it', () => {
+  const f = fixture('700');
+  let prevented = false;
+  f.listeners.dblclick({ preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.equal(f.attrs['aria-valuenow'], '578');
+  assert.equal(f.styles['--hive-panel-width'], '578px');
+  assert.deepEqual(f.writes.at(-1), [PANEL_WIDTH_KEY, '578']);
+  f.listeners.pointerdown({ button: 0, pointerId: 1, clientX: 600, preventDefault() {} });
+  f.listeners.pointermove({ pointerId: 1, clientX: 500 });
+  assert.equal(f.attrs['aria-valuenow'], '678');
+  f.root.clientWidth = 600; f.update();
+  f.listeners.dblclick({ preventDefault() {} });
+  assert.equal(f.attrs['aria-valuenow'], '320');
+});
 
 test('starting a drag focuses the separator for immediate keyboard resizing', () => {
   const f = fixture('500');

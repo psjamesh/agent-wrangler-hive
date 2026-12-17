@@ -50,7 +50,7 @@ window.t = {
 };
 </script></body></html>`;
 
-test('splitter is a 12px gap with a line only during interaction; real keyboard and mouse input resize it, and a drag released outside the hit area still ends cleanly', { skip: chrome ? false : 'Set HIVE_TEST_CHROME to a Chrome binary' }, async (t) => {
+test('splitter is a 12px gap with a line only during interaction; real keyboard and mouse input resize it, a drag released outside the hit area still ends cleanly, and a double-click splits it evenly', { skip: chrome ? false : 'Set HIVE_TEST_CHROME to a Chrome binary' }, async (t) => {
   const server = http.createServer(async (req, res) => {
     if (req.url === '/') { res.setHeader('Content-Type', 'text/html'); res.end(page); return; }
     if (!/^\/public\/[\w.-]+$/.test(req.url)) { res.writeHead(404).end(); return; }
@@ -180,5 +180,15 @@ test('splitter is a 12px gap with a line only during interaction; real keyboard 
   assert.equal(overviewDrag.dragging, true);
   assert.equal(overviewDrag.panelWidth, dock.panelWidth + 70);
   await mouse('mouseReleased', dx - 70, dy);
-  assert.equal((await snapshot()).dragging, false);
+  const moved = await snapshot();
+  assert.equal(moved.dragging, false);
+  assert.notEqual(moved.bounds.x - 16, moved.panelWidth);
+  const mx = moved.bounds.x + moved.bounds.width / 2, my = moved.bounds.y + moved.bounds.height / 2;
+  for (const clickCount of [1, 2]) {
+    await mouse('mousePressed', mx, my, { clickCount });
+    await mouse('mouseReleased', mx, my, { clickCount });
+  }
+  const even = await snapshot();
+  assert.equal(even.dragging, false);
+  assert.equal(even.bounds.x - 16, even.panelWidth);
 });
