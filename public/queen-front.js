@@ -66,17 +66,18 @@ export function withQueenDefault(ratings, agents, agentId, { model, effort } = {
   return { model: finalModel, effort: chosenEffort || (finalModel === def.model ? def.effort : '') };
 }
 
-// The catalog value a queen runs: the observed full id mapped through the
-// catalog (the launch value first when it resolves to it), else the launch
-// value.
+// The catalog value a queen runs: the observed full id, with or without a
+// trailing date stamp, mapped through the catalog (the launch value first
+// when it resolves to it), else the launch value.
 function sessionSetting(session, agent) {
   const recorded = typeof session.model === 'string' && session.model.trim() && session.model.trim().toLowerCase() !== 'default' ? session.model.trim() : '';
   const observed = typeof session.currentModel === 'string' ? session.currentModel.trim() : '';
   const models = agent?.models || [];
   let model = recorded;
   if (observed) {
-    const same = models.find((m) => m.value === recorded && m.resolved === observed);
-    model = same ? same.value : models.find((m) => m.resolved === observed || m.value === observed)?.value || '';
+    const ids = [observed, observed.replace(/-\d{8}$/, '')];
+    const same = models.find((m) => m.value === recorded && ids.includes(m.resolved));
+    model = same ? same.value : models.find((m) => ids.includes(m.resolved) || ids.includes(m.value))?.value || '';
   }
   const entry = models.find((m) => m.value === model);
   const effort = (typeof session.effort === 'string' && session.effort.trim()) || entry?.autoEffort || '';

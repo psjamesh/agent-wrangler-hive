@@ -192,6 +192,17 @@ test('an unmeasured setting whose model is rated well below the best is flagged 
   assert.deepEqual([s.state, s.quality, s.atMost, s.marker], ['weak', 42, true, 'rated at most 42 vs 78']);
 });
 
+test('a dated observed id rates as its catalog model and overrides the recorded launch', () => {
+  for (const model of ['sonnet', 'opus', null]) {
+    const s = rate({ model, currentModel: 'claude-sonnet-5-5-20260101', effort: 'high' });
+    assert.deepEqual([s.state, s.quality, s.marker], ['weak', 42, 'rated 42 vs 78']);
+    assert.match(s.text, /runs claude-sonnet-5-5-20260101 at high effort/);
+  }
+  assert.equal(rate({ model: 'opus', currentModel: 'claude-opus-5-5-20260101', effort: 'medium' }).state, 'strong');
+  assert.equal(rate({ currentModel: 'claude-sonnet-5-6-20260101', effort: 'high' }).state, 'unrated');
+  assert.equal(rate({ currentModel: 'claude-sonnet-5-5-2026', effort: 'high' }).state, 'unrated');
+});
+
 test('unmeasured settings show as not rated, not weak', () => {
   for (const session of [{ model: 'opusplan' }, { model: 'fable', effort: 'low' }, { currentModel: 'claude-unknown-9' }]) {
     const s = rate(session);
