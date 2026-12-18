@@ -90,8 +90,8 @@ test('the reorganise overlay is the switcher and an info toggle; its details ope
     await new Promise(r => setTimeout(r, 50));
   }
   await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 820, deviceScaleFactor: 2, mobile: false });
-  const mount = `const root = t.draw(); root.querySelector('.hive-canvas').hiveViewMounted(); await new Promise(r => setTimeout(r, 300));`;
-  const measure = `
+  const mount = `{ const root = t.draw(); root.querySelector('.hive-canvas').hiveViewMounted(); await new Promise(r => setTimeout(r, 300)); }`;
+  const measure = `{
     const root = document.getElementById('root');
     const aside = root.querySelector('.hive-reorg');
     const box = el => { if (!el) return null; const b = el.getBoundingClientRect(); return { top: b.top, bottom: b.bottom, left: b.left, right: b.right, height: b.height, width: b.width }; };
@@ -101,7 +101,8 @@ test('the reorganise overlay is the switcher and an info toggle; its details ope
       buttons: [...aside.querySelector('.hive-reorg-bar').querySelectorAll('button')].map(b => b.textContent),
       expanded: info.getAttribute('aria-expanded'), text: aside.textContent, textareas: aside.querySelectorAll('textarea').length,
       map: box(root.querySelector('.hive-canvas')),
-    };`;
+    };
+  }`;
   const closed = await run(`
     t.ui.openCell('live');
     t.ui.setForm('reorg:live', { headId: 'ws', latestId: 'round1', roundId: 'round1', side: 'A' });
