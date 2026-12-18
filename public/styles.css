@@ -1360,6 +1360,9 @@ span.hive-bead-reference { text-decoration: underline dotted; text-underline-off
 .hive-cellhead .hive-progress-inline,
 .hive-capacity-count .hive-progress-inline { width: 56px; flex: 0 0 56px; }
 .hive-waiting { color: var(--red-fg, var(--fg)); }
+.hive-pickup { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; color: var(--fg-muted, var(--fg)); font-variant-numeric: tabular-nums; }
+.hive-pickup-icon { flex: none; }
+.hive-pickup-icon path { fill: none; stroke: currentColor; stroke-width: 1; stroke-linejoin: round; }
 
 .hive-queen-pill,
 .hive-pill-btn {

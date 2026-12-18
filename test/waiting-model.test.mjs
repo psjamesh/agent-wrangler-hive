@@ -45,7 +45,7 @@ test('native human routing and answer repair follow the existing Needs you predi
     [{ audience: 'route-repair', forwarded: {} }, true], [{ audience: 'route-repair', routeReason: 'no-queen' }, true],
     [{ state: 'answered', delivery: { state: 'delivered' } }, false],
     [{ state: 'answered', delivery: { state: 'failed' } }, true],
-    [{ state: 'answered', delivery: { state: 'pending' } }, true], [{ state: 'resolved' }, false],
+    [{ state: 'answered', delivery: { state: 'pending' } }, false], [{ state: 'answered', delivery: { state: 'uncertain' } }, true], [{ state: 'resolved' }, false],
   ]) {
     f.cell.requests = { native: { id: 'native', cellId: 'c', audience: 'human', state: 'open', title: 'Native request', ...patch } };
     assert.equal(model.cellWaitingItems(f, f.cell).some(x => x.id === 'request:native'), expected, JSON.stringify(patch));

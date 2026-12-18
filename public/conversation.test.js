@@ -2185,7 +2185,7 @@ for (const [name, patch, waiting] of [
   ['private repair', { audience: 'route-repair', routeReason: 'unavailable' }, false],
   ['answered and delivered', { state: 'answered', delivery: { state: 'delivered' } }, false],
   ['answer delivery failed', { state: 'answered', delivery: { state: 'failed' } }, true],
-  ['answer delivery pending', { state: 'answered', delivery: { state: 'pending' } }, true],
+  ['answer delivery pending', { state: 'answered', delivery: { state: 'pending' } }, false],
   ['dismissed answer delivery', { state: 'resolved', answer: { author: 'human', text: 'Saved' }, delivery: { state: 'failed' }, resolution: { reason: 'dismissed', by: 'human', at: 1 } }, false],
   ['withdrawn', { state: 'withdrawn' }, false],
   ['resolved', { state: 'resolved' }, false],
@@ -3334,4 +3334,24 @@ test('a failed answer delivery says so on the card and offers to send it again',
   assert.match(card.textContent, /Answer delivery: failed — Not reachable\./);
   assert.match(card.textContent, /saved but was not delivered/);
   assert.deepEqual(card.querySelector('.hive-request-actions').querySelectorAll('button').map(b => b.textContent), ['Send answer again', 'Dismiss']);
+});
+
+test('topic list shows a crown count while an answer waits for pickup and clears on delivery', t => {
+  const f = nativeFixture(t);
+  const r = f.cell.requests[f.id];
+  const pickup = () => f.draw().list.querySelector('.hive-pickup');
+  assert.equal(pickup(), null);
+  assert.equal(f.draw().list.querySelector('.hive-unread')?.textContent, '1');
+  Object.assign(r, { state: 'answered', answer: { author: 'human', text: 'Yes' }, delivery: { state: 'pending' } });
+  assert.equal(f.draw().list.querySelector('.hive-unread'), null);
+  assert.equal(pickup()?.textContent, '1');
+  assert.equal(pickup().attributes.title, '1 answered: waiting for the session that asked to pick up');
+  assert.equal(f.draw().head.querySelector('.hive-pickup')?.textContent, '1');
+  assert.equal(f.draw().head.querySelector('.hive-needs-count'), null);
+  r.requesterSessionId = f.cell.queenSessionId;
+  assert.equal(pickup().attributes.title, '1 answered: waiting for the queen to pick up');
+  r.delivery.state = 'delivered';
+  assert.equal(pickup(), null);
+  assert.equal(f.draw().head.querySelector('.hive-pickup'), null);
+  assert.equal(f.draw().list.querySelector('.hive-unread'), null);
 });

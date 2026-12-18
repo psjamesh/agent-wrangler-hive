@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import * as conversation from '../server/conversation.js';
-import { needsHuman } from '../server/requests.js';
+import { needsHuman, awaitingPickup, unsettledForHuman } from '../server/requests.js';
 
 const source = fs.readFileSync(new URL('../server/projection.js', import.meta.url), 'utf8');
 const start = source.indexOf('function projectConversation(');
 const end = source.indexOf('\n// What the browser', start);
-const projectConversation = vm.runInNewContext(`${source.slice(start, end)}\nprojectConversation`, { ...conversation, needsHuman, THREAD_WINDOW: 40 });
+const projectConversation = vm.runInNewContext(`${source.slice(start, end)}\nprojectConversation`, { ...conversation, needsHuman, awaitingPickup, unsettledForHuman, THREAD_WINDOW: 40 });
 
 test('projection does not scan or broadcast topic reference indexes', () => {
   const topic = 'thr_000000000001';

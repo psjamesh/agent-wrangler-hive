@@ -324,7 +324,7 @@ export function createRequestNotifications(api, { read = () => null, write = () 
   return hive => {
     if (!hive || hive.metadataError) return;
     const current = new Map();
-    for (const cell of Object.values(hive.cells || {})) for (const r of Object.values(cell.requests || {})) if (needsHuman(r) && (r.state !== 'answered' || ['failed', 'uncertain'].includes(r.delivery?.state))) {
+    for (const cell of Object.values(hive.cells || {})) for (const r of Object.values(cell.requests || {})) if (needsHuman(r)) {
       const episode = `${r.id}:${r.routeRevision}:${r.state === 'answered' ? `repair:${r.delivery?.attempts?.at(-1)?.id || r.revision}` : 'human'}`;
       current.set(episode, r);
     }

@@ -18,7 +18,7 @@ import { withinGrace } from './background-delivery.js';
 import { hiveLink } from '../public/deep-links.js';
 import { noteNewTopic } from './thread-drift.js';
 import { candidateTopics, refuseMissingDestination, newTopicArg, originThreadFor, refuseDuplicateTopic, requireSingleDestination, sessionBeadIds } from './destinations.js';
-export { needsHuman } from '../public/request-state.js';
+export { needsHuman, awaitingPickup, unsettledForHuman } from '../public/request-state.js';
 
 export const OPEN_PER_SESSION = 20;
 const OPEN_TOTAL = 1000;

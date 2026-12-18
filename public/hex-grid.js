@@ -291,6 +291,7 @@ function markShapes(kind) {
 const COUNTER_SHAPES = {
   inbox: 'M-4,-2.8 H4 V2.8 H-4 Z M-4,-2.8 L0,0.5 L4,-2.8',
   queen: 'M-3,-4 H3 M-3,4 H3 M-2.5,-4 C-2.5,-1 2.5,1 2.5,4 M2.5,-4 C2.5,-1 -2.5,1 -2.5,4',
+  pickup: 'M-4,3 V-2.5 L-2,0 L0,-3.5 L2,0 L4,-2.5 V3 Z',
   progress: 'M-2.5,-3.5 L3.5,0 L-2.5,3.5 Z',
 };
 
@@ -313,6 +314,10 @@ function tileCounters(counters, y, maxWidth = Infinity) {
       h('svg:text', { x: '9', y: '3.5', class: 'hive-counter-value' }, c.value));
   }));
   return { el };
+}
+
+export function pickupIcon() {
+  return h('svg:svg', { class: 'hive-pickup-icon', viewBox: '-5 -5 10 10', width: '12', height: '12', 'aria-hidden': 'true', focusable: 'false' }, h('svg:path', { d: COUNTER_SHAPES.pickup }));
 }
 
 export function primaryMark(kind, title, x = 0, y = 0, scale = 1) {
