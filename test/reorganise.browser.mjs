@@ -167,7 +167,7 @@ test('the reorganise overlay is the switcher and an info toggle; its details ope
   `);
   assert.equal(open.expanded, 'true');
   assert.ok(open.details, 'the details open');
-  assert.match(open.text, /A: Group by product area\./);
+  assert.match(open.text, /Minimal change: Group by product area\./);
   assert.match(open.text, /Checkout and payments \(4\)/);
   assert.match(open.text, /Choose by/);
   assert.equal(open.textareas, 1);
