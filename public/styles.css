@@ -2007,6 +2007,7 @@ a.hive-topic-btn { text-decoration: none; box-sizing: border-box; }
 }
 .hive-reorg p { margin: 0; }
 .hive-reorg-bar, .hive-reorg-status, .hive-reorg-details {
+  box-sizing: border-box;
   border: 1px solid var(--border-muted, var(--border));
   border-radius: 10px;
   background: var(--surface);
