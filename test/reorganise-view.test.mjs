@@ -31,9 +31,12 @@ function session(beads, rounds = 1) {
 
 function harness(t) {
   installDom(t);
-  const forms = {}, sent = [];
-  const ui = { form: (k) => forms[k] || null, setForm: (k, v) => { forms[k] = v; }, patchForm: (k, p) => { forms[k] = { ...forms[k], ...p }; } };
-  return { forms, sent, ctx: { ui, busy: () => false, notice() {}, send: (m, o) => sent.push([m, o.onReply]) } };
+  const forms = {}, sent = [], prefs = { open: false };
+  const ui = {
+    form: (k) => forms[k] || null, setForm: (k, v) => { forms[k] = v; }, patchForm: (k, p) => { forms[k] = { ...forms[k], ...p }; },
+    reorgDetailsOpen: () => prefs.open, setReorgDetailsOpen: (on) => { prefs.open = on; },
+  };
+  return { forms, sent, prefs, ctx: { ui, busy: () => false, notice() {}, send: (m, o) => sent.push([m, o.onReply]) } };
 }
 
 test('Original draws the live cells; A and B draw a rebased proposal over them', () => {
@@ -100,7 +103,7 @@ test('the switcher flips the view and Confirm applies the side shown', (t) => {
   let panel = draw();
   assert.equal(button(panel, 'Original').getAttribute('aria-pressed'), 'true');
   assert.ok(button(panel, 'Confirm: Keep original'));
-  assert.match(panel.textContent, /Choose by .* If nothing is chosen, the cluster stays as it is\./);
+  assert.doesNotMatch(panel.textContent, /Choose by/);
   fire(button(panel, 'B'), 'click');
   panel = draw();
   assert.equal(button(panel, 'B').getAttribute('aria-pressed'), 'true');
@@ -110,12 +113,57 @@ test('the switcher flips the view and Confirm applies the side shown', (t) => {
   assert.equal(f.forms[formKey('cell')], null);
 });
 
+test('the overlay is the switcher and an ⓘ toggle; the details stay collapsed until it is opened', (t) => {
+  const f = harness(t);
+  const beads = live();
+  const cell = session(beads);
+  f.ctx.ui.setForm(formKey('cell'), { headId: 'head', latestId: 'r1', roundId: 'r1', side: 'A' });
+  const draw = () => reorganisePanel(f.ctx, cell, beads, switcherState(cell, f.forms[formKey('cell')]));
+  let panel = draw();
+  const info = () => byTag(panel, 'button').find((b) => b.textContent === 'ⓘ');
+  assert.equal(info().getAttribute('aria-expanded'), 'false');
+  assert.equal(byTag(panel, 'textarea').length, 0);
+  assert.equal(byTag(panel, 'ul').length, 0);
+  assert.doesNotMatch(panel.textContent, /By layer|Choose by|Interface \(4\)/);
+  assert.deepEqual(byTag(panel, 'button').map((b) => b.textContent), ['Original', 'A', 'B', 'ⓘ', 'Confirm: Apply A', 'Cancel']);
+
+  fire(info(), 'click');
+  assert.equal(f.prefs.open, true);
+  panel = draw();
+  assert.equal(info().getAttribute('aria-expanded'), 'true');
+  assert.equal(info().getAttribute('aria-controls'), byTag(panel, 'div').find((d) => d.getAttribute('class') === 'hive-reorg-details').getAttribute('id'));
+  assert.match(panel.textContent, /A: By layer/);
+  assert.match(panel.textContent, /Interface \(4\) — Screens/);
+  assert.match(panel.textContent, /Choose by .* If nothing is chosen, the cluster stays as it is\./);
+  assert.equal(byTag(panel, 'textarea').length, 1);
+
+  fire(info(), 'click');
+  assert.equal(f.prefs.open, false);
+  assert.equal(byTag(draw(), 'textarea').length, 0);
+});
+
+test('the details toggle is remembered by the board between loads', async () => {
+  const { default: client, createUi } = await import('../public/client.js');
+  const values = new Map();
+  client.register({ api: { storage: { get: (k) => values.get(k), set: (k, v) => values.set(k, v), remove: (k) => values.delete(k) }, act: () => new Promise(() => {}) }, register() {}, onMessage() {} });
+  assert.equal(createUi().reorgDetailsOpen(), false);
+  createUi().setReorgDetailsOpen(true);
+  assert.equal(createUi().reorgDetailsOpen(), true);
+  createUi().setReorgDetailsOpen(false);
+  assert.equal(createUi().reorgDetailsOpen(), false);
+});
+
 test('a drifted proposal warns and offers Regenerate, and Confirm still applies the rebased version', (t) => {
   const f = harness(t);
   const beads = live();
   const cell = session(beads);
   const drifted = { ...beads, c5: { ...beads.c5, parentId: 'ui' }, c6: { ...beads.c6, parentId: 'ui' }, c9: node('c9', 'head') };
   f.ctx.ui.setForm(formKey('cell'), { headId: 'head', latestId: 'r1', roundId: 'r1', side: 'A' });
+  const closed = reorganisePanel(f.ctx, cell, drifted, switcherState(cell, f.forms[formKey('cell')]));
+  const info = byTag(closed, 'button').find((b) => b.textContent === 'ⓘ');
+  assert.match(info.getAttribute('class'), /is-attention/);
+  assert.match(info.getAttribute('aria-label'), /needs attention/);
+  f.prefs.open = true;
   const panel = reorganisePanel(f.ctx, cell, drifted, switcherState(cell, f.forms[formKey('cell')]));
   assert.match(panel.textContent, /The cluster changed since this proposal: Confirm applies the rebased version, or Regenerate/);
   const regenerate = byTag(panel, 'button').find((b) => b.textContent === 'Regenerate');

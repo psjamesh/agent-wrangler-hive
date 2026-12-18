@@ -45,6 +45,6 @@ export function mapInputs(ctx, cell) {
     ctx.graph?.tasks, cell ? ui.selectedBeadId() : ui.highlightedCell?.(), ui.placements(),
     cell ? ui.hideDoneForHive(cell.id) : null, cell ? [...ui.detachedRegions(cell.id)] : null,
     ui.showRetired?.(), ui.form('mapSearchReveal'), ui.form('wsMenu'), ui.form('key'), ctx.busy('hive-bead-move'),
-    cell ? [cell.reorganise, reorgViewKey(cell, ui.form(reorgKey(cell.id))), ['hive-reorg-apply', 'hive-reorg-revise', 'hive-reorg-cancel', 'hive-reorg-start'].map(ctx.busy)] : null,
+    cell ? [cell.reorganise, reorgViewKey(cell, ui.form(reorgKey(cell.id))), ui.reorgDetailsOpen?.() === true,['hive-reorg-apply', 'hive-reorg-revise', 'hive-reorg-cancel', 'hive-reorg-start'].map(ctx.busy)] : null,
   ], { skipKey: key => key === 'stateCheckedAt' });
 }

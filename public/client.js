@@ -268,6 +268,8 @@ export function createUi() {
     },
     showRetired: () => load('showRetired', false) === true,
     setShowRetired(on) { save('showRetired', Boolean(on)); bump(); },
+    reorgDetailsOpen: () => load('reorgDetailsOpen', false) === true,
+    setReorgDetailsOpen(on) { save('reorgDetailsOpen', Boolean(on)); bump(); },
     detachedRegions: (cellId) => new Set(load(`detachedRegions:${cellId}`, [])),
     setDetachedRegions: (cellId, ids) => save(`detachedRegions:${cellId}`, [...ids]),
     globalInboxOpen: () => load('globalInboxOpen', false) === true,

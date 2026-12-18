@@ -269,7 +269,7 @@ A proposal that breaks a rule goes back to the agent once, with the errors. A ro
 
 ### Comparing on the map
 
-The map shows an **Original / A / B** switcher with **Confirm** at the bottom left. A and B are drawn over the live cells. `public/reorganise-view.js` holds the whole mapping, so claims, statuses and new cells still update while the human compares. The grid is not locked. The Original view keeps every normal edit. In the A and B views, dragging and the context menu are off because proposed sub-clusters do not exist yet.
+The map shows an **Original / A / B** switcher with **Confirm** and a small **ⓘ** toggle at the bottom left, and nothing else, so the overlay does not cover the cluster being compared. The ⓘ opens a height-limited panel upwards from the switcher with each proposal's summary and sub-clusters, the deadline, the round picker and the feedback box. It is closed by default, and the board remembers whether it is open (`reorgDetailsOpen` in the extension's board storage). The ⓘ is marked when the shown proposal is stale or no longer fits. The full rationale stays in the request card. A and B are drawn over the live cells. `public/reorganise-view.js` holds the whole mapping, so claims, statuses and new cells still update while the human compares. The grid is not locked. The Original view keeps every normal edit. In the A and B views, dragging and the context menu are off because proposed sub-clusters do not exist yet.
 
 Each proposal is stored with the base it was drafted against. Every draw and every Confirm rebases the proposal on the live cells:
 
@@ -284,7 +284,7 @@ A proposal is stale after a quarter of its cells drift, or after any sub-cluster
 
 Each ready round raises a Hive-issued request to the human, **Choose a reorganisation for <cluster>**, with the options Keep the original, Apply A and Apply B. The request has no requesting session, is marked `system: {kind: 'reorganise'}` and expires after 30 minutes (`COMPARISON_MS`). When it expires, the cluster stays as it is. Nothing is applied automatically. Text alone, typed in the request card or the panel, asks for a revised pair: the open request is settled, a new round starts, and the switcher resets to Original. Rounds keep their history.
 
-The request and the map's Confirm settle the same round. Whichever comes first wins, and the other is refused. A map action claims the round and answers its request in one metadata write. It is refused if the request was already answered, closed or is past its deadline, even before Hive has acted on that answer. The request card has no countdown yet. The panel shows the deadline.
+The request and the map's Confirm settle the same round. Whichever comes first wins, and the other is refused. A map action claims the round and answers its request in one metadata write. It is refused if the request was already answered, closed or is past its deadline, even before Hive has acted on that answer. The request card has no countdown yet. The ⓘ panel shows the deadline.
 
 ### Applying
 
