@@ -1,5 +1,6 @@
 import { h } from './dom.js';
 import { layoutStyle } from './hub-layout.js';
+import { drawnFor } from './drawn-layout.js';
 
 const choices = [
   ['compact', 'Compact', 'Packs each cluster’s cells closely together.'],
@@ -22,7 +23,8 @@ export function layoutStyleForm({ ui, send }, cell) {
       if (ui.form(key)?.saving) return;
       const value = ui.form(key).value;
       ui.patchForm(key, { saving: true, error: '', saved: false });
-      send({ type: 'hive-layout-style', cellId: cell.id, value }, {
+      const drawn = drawnFor(ui, cell.id);
+      send({ type: 'hive-layout-style', cellId: cell.id, value, ...(drawn ? { positions: drawn.positions, base: drawn.base } : {}) }, {
         onReply: reply => ui.patchForm(key, { saving: false, error: reply.ok ? '' : reply.error || 'Layout could not be saved.', saved: Boolean(reply.ok) }),
       });
     },

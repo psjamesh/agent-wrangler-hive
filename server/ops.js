@@ -212,7 +212,7 @@ function freePosition(cells) {
   return { q: cells.length, r: 0 };
 }
 
-function axial(value) {
+export function axial(value) {
   if (!value || typeof value !== 'object') throw new HiveError('position must be {q, r}.');
   const { q, r } = value;
   if (!inRange({ q, r })) throw new HiveError(`position q and r must be whole numbers from -${MAX_COORD} to ${MAX_COORD}.`);

@@ -7,6 +7,7 @@ import { neighbour } from '../public/hex-layout.js';
 import { reorgScope, baseOf, validatePlan, previewBeads, placedByPreview, isGhost, ghostId } from '../public/reorganise-plan.js';
 import { setLayoutStyle } from '../server/layout-style.js';
 import { applyReorganisation } from '../server/reorganise-apply.js';
+import { previewSaved } from '../public/reorganise-view.js';
 import { pickupFixture } from './helpers/pickup.mjs';
 import { fakeRestructure } from './helpers/reorganise.mjs';
 
@@ -208,3 +209,89 @@ for (const style of ['hub', 'compact']) {
     assert.deepEqual(f.doc().beadLayout.cell.other, { q: 10, r: 0 });
   });
 }
+
+test('hub: six sub-clusters, the most a Reorganise can make, all sit round the hub apart from each other', () => {
+  const layout = layoutCell({ kids: kidsOf(hubFixture([4, 3, 5, 2, 4, 3])), rootId: 'root', style: 'hub' });
+  for (let i = 0; i < 6; i += 1) assert.ok(touching(layout.positions[`Y${i}`], layout.positions.X), `Y${i} sits next to X`);
+  assertHub(layout);
+});
+
+function hideDoneFixture() {
+  const f = settingFixture();
+  const raw = (id, parentId, status = 'open') => ({ id, title: id, status, updated_at: 'r1', metadata: { hive_kind: 'work' }, dependencies: [{ issue_id: id, depends_on_id: parentId, type: 'parent-child' }] });
+  for (let i = 0; i < 3; i += 1) f.live[`s0-done${i}`] = raw(`s0-done${i}`, 's0', 'closed');
+  for (let i = 3; i < 6; i += 1) f.live[`s0-${i}`] = raw(`s0-${i}`, 's0');
+  return f;
+}
+
+async function mapView(f, hideDone) {
+  await f.rt.snapshots.refresh();
+  const beads = f.rt.snapshots.graph.beads;
+  const d = f.doc();
+  const saved = d.beadLayout.cell || {};
+  const closed = new Set(Object.values(beads).filter((b) => b.status === 'closed').map((b) => b.id));
+  const hidden = hideDone ? closed : new Set();
+  const style = d.cells.cell.layoutStyle;
+  const layout = layoutCell({ kids: activeKids(beads), rootId: 'root', saved, style, yieldIds: closed, hidden });
+  const base = layoutBase({ beads, rootId: 'root', saved, aspect: null, style, hidden: [] });
+  const visible = Object.fromEntries(layout.order.filter((id) => !hidden.has(id)).map((id) => [id, layout.positions[id]]));
+  const unsaved = Object.fromEntries(Object.entries(visible).filter(([id]) => !saved[id]));
+  return { visible, unsaved, base };
+}
+
+test('with Hide done on, switching layout keeps every visible cell where the map drew it', async () => {
+  const f = hideDoneFixture();
+  const before = await mapView(f, true);
+  const full = await mapView(f, false);
+  assert.notDeepEqual(before.unsaved, Object.fromEntries(Object.keys(before.unsaved).map((id) => [id, full.visible[id]])), 'the fixture draws differently with Hide done on');
+  setLayoutStyle(f.rt, { cellId: 'cell', value: 'hub', positions: before.unsaved, base: before.base });
+  assert.deepEqual((await mapView(f, true)).visible, before.visible);
+});
+
+test('a layout switch drawn on an out-of-date map is refused and changes nothing', async () => {
+  const f = hideDoneFixture();
+  const before = await mapView(f, true);
+  const doc = structuredClone(f.doc());
+  assert.throws(() => setLayoutStyle(f.rt, { cellId: 'cell', value: 'hub', positions: before.unsaved, base: 'old' }), (err) => err.code === 'stale');
+  assert.deepEqual(f.doc().beadLayout, doc.beadLayout);
+  assert.equal(f.doc().cells.cell.layoutStyle, undefined);
+});
+
+test('hub: with Hide done on, the A/B preview draws moved cells where Apply saves them', async () => {
+  const f = reorgFixture('hub');
+  const raw = (id, parentId, status) => ({ id, title: id, status, updated_at: 'r1', metadata: { hive_kind: 'work' }, dependencies: [{ issue_id: id, depends_on_id: parentId, type: 'parent-child' }] });
+  f.live.gone = raw('gone', 'ws', 'closed');
+  await f.rt.snapshots.refresh();
+  const beads = f.rt.snapshots.graph.beads;
+  const scope = reorgScope(beads, 'ws');
+  const checked = validatePlan(scope, plan);
+  assert.ok(checked.ok, checked.errors.join(' '));
+  const shown = previewBeads(beads, scope, checked.plan);
+  const view = { placed: placedByPreview(shown.beads, shown.changes) };
+  const saved = Object.fromEntries(Object.entries(f.doc().beadLayout.cell).filter(([id]) => !view.placed.has(id)));
+  const closed = new Set(Object.values(shown.beads).filter((b) => b.status === 'closed').map((b) => b.id));
+  const first = layoutCell({ kids: activeKids(shown.beads), rootId: 'root', saved, style: 'hub', yieldIds: closed }).positions;
+  const drawn = layoutCell({ kids: activeKids(shown.beads), rootId: 'root', saved: previewSaved(saved, view, first), style: 'hub', yieldIds: closed, hidden: closed }).positions;
+  const out = await applyReorganisation(f.rt, f.host, { cell: f.doc().cells.cell, headId: 'ws', plan: checked.plan, base: baseOf(scope), label: 'A' });
+  const real = (id) => (isGhost(id) ? out.created[id.slice(ghostId('').length)] : id);
+  for (const id of view.placed) assert.deepEqual(f.doc().beadLayout.cell[real(id)], drawn[id], `${real(id)} is saved where the preview drew it`);
+});
+
+test('hub: a Reorganise into six sub-clusters keeps groups apart in the preview', async () => {
+  const f = reorgFixture('hub');
+  const raw = (id, parentId) => ({ id, title: id, status: 'open', updated_at: 'r1', metadata: { hive_kind: 'work' }, dependencies: [{ issue_id: id, depends_on_id: parentId, type: 'parent-child' }] });
+  for (let i = 9; i <= 14; i += 1) f.live[`c${i}`] = raw(`c${i}`, 'ws');
+  await f.rt.snapshots.refresh();
+  const beads = f.rt.snapshots.graph.beads;
+  const scope = reorgScope(beads, 'ws');
+  const ids = scope.cells.map((c) => c.id);
+  const six = { summary: 'Six', ungrouped: [], clusters: Array.from({ length: 6 }, (_, i) => ({ title: `Group ${i}`, rationale: 'Related work.', cells: ids.filter((_, j) => j % 6 === i) })) };
+  const checked = validatePlan(scope, six);
+  assert.ok(checked.ok, checked.errors.join(' '));
+  const shown = previewBeads(beads, scope, checked.plan);
+  const placing = placedByPreview(shown.beads, shown.changes);
+  const saved = Object.fromEntries(Object.entries(f.doc().beadLayout.cell).filter(([id]) => !placing.has(id)));
+  const layout = layoutCell({ kids: activeKids(shown.beads), rootId: 'root', saved, style: 'hub' });
+  assertHub(layout);
+  for (const id of Object.keys(shown.beads).filter(isGhost)) assert.ok(touching(layout.positions[id], layout.positions.ws), `${id} sits next to the reorganised cluster`);
+});

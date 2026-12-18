@@ -174,7 +174,7 @@ const watchdogSettings = humanHandler('hive-watchdog-settings', ({ msg, rt }) =>
 
 const codexApprovalsH = humanHandler('hive-codex-approvals', ({ msg, rt }) => setCodexApprovals(rt, { cellId: str(msg.cellId, 80), value: msg.value }));
 
-const layoutStyleH = humanHandler('hive-layout-style', ({ msg, rt }) => setLayoutStyle(rt, { cellId: str(msg.cellId, 80), value: msg.value }));
+const layoutStyleH = humanHandler('hive-layout-style', ({ msg, rt }) => setLayoutStyle(rt, { cellId: str(msg.cellId, 80), value: msg.value, positions: msg.positions, base: msg.base }));
 
 const reviewPolicyH = humanHandler('hive-review-policy', ({ msg, rt, host }) => setReviewPolicy(rt, { cellId: str(msg.cellId, 80), policy: msg.policy }, host));
 

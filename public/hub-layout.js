@@ -98,24 +98,32 @@ export function placeHubFamily({ family, parents, group, positions, occ, skip, a
     put(g, g, spot);
   }
 
+  const growers = [];
   for (const members of family) {
     const g = members[0];
     const h = positions[g];
     if (!h) continue;
+    const todo = members.slice(1).filter((id) => !positions[id] && !skip.has(id));
+    if (!todo.length) continue;
     const subHeads = family.map((m) => m[0]).filter((id) => parents[id] === g && positions[id]).map((id) => positions[id]);
     const away = parents[g] && positions[parents[g]] ? positions[parents[g]]
       : subHeads.length ? { q: subHeads.reduce((s, p) => s + p.q, 0) / subHeads.length, r: subHeads.reduce((s, p) => s + p.r, 0) / subHeads.length } : null;
     const ray = away ? (() => { const a = pixel(away), b = pixel(h); const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1; return { b, dx: dx / len, dy: dy / len }; })() : null;
     const offRay = (p) => { if (!ray) return 0; const c = pixel(p); return Math.abs((c.x - ray.b.x) * ray.dy - (c.y - ray.b.y) * ray.dx); };
     const spread = (p) => 3 * ((p.q - h.q + (p.r - h.r) / 2) / aspect) ** 2 + 2.25 * (p.r - h.r) ** 2;
-    const hubAt = parents[g] ? positions[parents[g]] : null;
-    const reserved = (p) => Boolean(hubAt) && ring(p).some((n) => dist(n, hubAt) === 1 && !owner.has(key(n)));
     const rank = (a, b) => dist(a, h) - dist(b, h)
       || (away ? dist(b, away) - dist(a, away) : 0)
       || (away ? offRay(a) - offRay(b) : spread(a) - spread(b))
       || a.r - b.r || a.q - b.q;
-    for (const id of members.slice(1)) {
-      if (positions[id] || skip.has(id)) continue;
+    const hubAt = parents[g] ? positions[parents[g]] : null;
+    const reserved = (p) => Boolean(hubAt) && ring(p).some((n) => dist(n, hubAt) === 1 && !owner.has(key(n)));
+    growers.push({ g, h, members, todo, rank, reserved });
+  }
+  // One cell per group in turn, so every spoke starts before any grows wide.
+  while (growers.some((w) => w.todo.length)) {
+    for (const { g, h, members, todo, rank, reserved } of growers) {
+      const id = todo.shift();
+      if (!id) continue;
       const own = new Set(members.filter((m) => positions[m]).map((m) => key(positions[m])));
       const frontier = new Map();
       for (const k of own) for (const p of ring(parse(k))) if (inRange(p) && !owner.has(key(p))) frontier.set(key(p), p);

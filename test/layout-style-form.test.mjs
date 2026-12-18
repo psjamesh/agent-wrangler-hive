@@ -8,7 +8,8 @@ const h = (tag, attrs, ...children) => ({ tag, attrs, children: children.flat(In
 const walk = el => el && typeof el === 'object' ? [el, ...el.children.flatMap(walk)] : [];
 const text = el => typeof el === 'string' ? el : el.children.map(text).join('');
 const source = fs.readFileSync(new URL('../public/layout-style-setting.js', import.meta.url), 'utf8').replace(/^import .*;\n/gm, '').replace(/export /g, '');
-const draw = vm.runInNewContext(source + '\nlayoutStyleForm', { h, layoutStyle });
+const drawn = { cellId: 'one', base: 'b1', positions: { c1: { q: 2, r: 0 } } };
+const draw = vm.runInNewContext(source + '\nlayoutStyleForm', { h, layoutStyle, drawnFor: (ui, id) => (id === drawn.cellId ? drawn : null) });
 
 test('Layout setting shows both styles, defaults to Compact and saves the choice', () => {
   const forms = new Map(), sent = [];
@@ -26,7 +27,7 @@ test('Layout setting shows both styles, defaults to Compact and saves the choice
   tree.attrs.onsubmit({ preventDefault() {} });
   tree.attrs.onsubmit({ preventDefault() {} });
   assert.equal(sent.length, 1);
-  assert.deepEqual(JSON.parse(JSON.stringify(sent[0].msg)), { type: 'hive-layout-style', cellId: 'one', value: 'hub' });
+  assert.deepEqual(JSON.parse(JSON.stringify(sent[0].msg)), { type: 'hive-layout-style', cellId: 'one', value: 'hub', positions: { c1: { q: 2, r: 0 } }, base: 'b1' });
   sent[0].options.onReply({ ok: false, error: 'Save failed' });
   assert.ok(walk(draw(ctx, cell)).some(el => el.children.includes('Save failed')));
   draw(ctx, cell).attrs.onsubmit({ preventDefault() {} });
