@@ -232,6 +232,20 @@ test('a cell added under a renamed or removed sub-cluster while comparing is pla
   assert.deepEqual(removed.plan.clusters.find((c) => c.title === 'Unsorted').cells.sort(), ['c2', 'c3', 'c4', 'c9']);
 });
 
+test('a renamed sub-cluster keeps its cell even when the cell\'s planned destination was removed', () => {
+  const beads = fixture();
+  const scope = reorgScope(beads, 'head');
+  const { plan } = validatePlan(scope, { summary: 's', clusters: [{ id: 'ui', title: 'UI', rationale: 'r', cells: ['c1', 'c2', 'c3', 'c4'] }, { title: 'New', rationale: 'r', cells: ['c5', 'c6', 'c7', 'c8'] }] });
+  const edited = { ...beads, old: { ...beads.old, title: 'Legacy' }, c1: { ...beads.c1, parentId: 'head' }, c5: { ...beads.c5, parentId: 'head' }, deep: { ...beads.deep, parentId: 'head' } };
+  delete edited.ui;
+  const out = livePlan(edited, baseOf(scope), plan);
+  assert.equal(out.ok, true, out.errors?.join(' '));
+  const all = [...out.plan.clusters.flatMap((c) => c.cells), ...out.plan.ungrouped];
+  assert.equal(all.filter((id) => id === 'c3').length, 1);
+  assert.deepEqual(out.plan.clusters.find((c) => c.id === 'old').cells.sort(), ['c3', 'c7']);
+  assert.equal(new Set(all).size, all.length);
+});
+
 test('moving an existing sub-cluster while comparing marks the proposal stale', () => {
   const beads = fixture();
   const scope = reorgScope(beads, 'head');

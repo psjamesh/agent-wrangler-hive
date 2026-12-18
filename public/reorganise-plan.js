@@ -337,6 +337,7 @@ export function rebasePlan(base, plan, beads) {
     const mine = new Set(own);
     for (const c of clusters) c.cells = c.cells.filter((x) => !mine.has(x));
     for (let i = ungrouped.length - 1; i >= 0; i -= 1) if (mine.has(ungrouped[i])) ungrouped.splice(i, 1);
+    for (let i = orphans.length - 1; i >= 0; i -= 1) if (mine.has(orphans[i])) orphans.splice(i, 1);
     entry(id).cells.push(...own);
   }
   for (const id of moved) {
