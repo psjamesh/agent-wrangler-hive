@@ -39,19 +39,21 @@ const BEAD_SIZE = 60;
 const TITLE_PX = 9.5;
 // One primary mark per item, by priority: an attached agent waiting for
 // someone's input, then a recorded closure, then an agent busy on open work
-// (or calmly running a background job after its turn ended), then review activity, untracked started work, proposed ideas, waiting on prerequisites, then deferred. Anything
+// (or calmly running a background job after its turn ended), then review activity, untracked started work, a pending CI wait, proposed ideas, waiting on prerequisites, then deferred. Anything
 // else (open or started, idle or unassigned) is deliberately quiet. Agent
 // states come only from live AW sessions; captured sessions pass none, so a
 // snapshot never shows current activity or a request for input.
-export function primaryKind(bead, waits, agentDots, humanWaits = 0, ownerDot = null, mergeWaits = 0) {
+export function primaryKind(bead, waits, agentDots, humanWaits = 0, ownerDot = null, mergeWaits = 0, ci = null) {
   if (humanWaits || agentDots.includes('needs')) return 'person';
   if (mergeWaits && bead.status !== 'closed') return 'merge';
   if (bead.status === 'closed') return bead.outcome === 'done' ? 'done' : 'closed';
+  if (ci === 'ci-failed') return 'ci-failed';
   if (['requested', 'in_review'].includes(bead.reviewState)) return bead.reviewWorking ? 'review-working' : 'review-pending';
   if (['open', 'in_progress'].includes(bead.status) && bead.reviewState === 'stale') return 'review-stale';
   if (bead.untracked) return 'untracked';
   if (agentDots.includes('working')) return 'busy';
   if (agentDots.includes('job')) return 'job';
+  if (ci === 'ci-running') return 'ci-running';
   if (['open', 'in_progress'].includes(bead.status) && bead.reviewState === 'approved') return 'approved';
   if (bead.status === 'proposed') return 'proposed';
   if (waits.length) return 'waiting';
@@ -62,8 +64,34 @@ export function primaryKind(bead, waits, agentDots, humanWaits = 0, ownerDot = n
   return null;
 }
 
+// A CI wait shows while it runs, and stays red after a failure until its
+// worker acknowledges the outcome; a pass falls back to the item's own mark.
+const CI_FAILED = new Set(['failure', 'failed']);
+export function ciKind(wait) {
+  if (!wait || wait.acknowledgedAt) return null;
+  if (wait.state === 'pending') return 'ci-running';
+  return wait.state === 'resolved' && CI_FAILED.has(wait.outcome) ? 'ci-failed' : null;
+}
+
+export function ciWaitFor(cell, beadId) {
+  return (cell?.waits || []).find(wait => wait.beadId === beadId) || null;
+}
+
+function ciWords(kind, wait, now) {
+  const number = String(wait.url || '').match(/\/pull\/(\d+)/)?.[1];
+  const pr = number ? `PR #${number}` : wait.url || 'its PR';
+  const head = wait.headSha ? `, head ${wait.headSha.slice(0, 7)}` : '';
+  const ago = relativeTime(wait.createdAt, now);
+  const since = ago ? `, started ${ago}` : '';
+  return kind === 'ci-failed'
+    ? `CI failed: ${pr}${head}${since}; the worker has not acknowledged it yet`
+    : `CI running: ${pr}${head}${since}`;
+}
+
 const MARK_WORDS = {
   person: 'An agent is waiting for input',
+  'ci-running': 'CI running: a pending CI wait on its PR',
+  'ci-failed': 'CI failed: the worker has not acknowledged it yet',
   pr: 'PR needs review or merge',
   pickup: 'Ready for pickup; awaiting automatic worker start',
   'review-working': 'In review: reviewer working',
@@ -81,7 +109,8 @@ const MARK_WORDS = {
   external: 'External prerequisite',
 };
 
-export function markWords(kind, bead) {
+export function markWords(kind, bead, ciWait = null, now = Date.now()) {
+  if (ciWait && kind === ciKind(ciWait)) return ciWords(kind, ciWait, now);
   if (kind === 'closed') return `Closed (${bead.outcome || 'no outcome recorded'})`;
   if (kind === 'waiting') return 'Waiting on a prerequisite';
   if (kind === 'review-stale' && bead?.reviewStale?.text) return `Approval stale: ${bead.reviewStale.text}`;
@@ -150,7 +179,10 @@ export function beadTile(ctx, bead, tile, kids) {
   const prWaiting = waiting.filter(isPrReviewWait);
   const mergeWaiting = mergeApproved(bead) ? waiting.filter(isMergeWait) : [];
   const inputWaiting = waiting.filter(item => !isPrReviewWait(item) && !mergeWaiting.includes(item));
-  const primary = primaryKind(bead, waits, agents?.dots || [], inputWaiting.length, !snap && owner ? statusDot(graph, owner) : null, mergeWaiting.length);
+  const ciWait = snap || bead.status === 'closed' ? null : ciWaitFor(cell, bead.id);
+  const ci = ciKind(ciWait);
+  const words = k => markWords(k, bead, ciWait);
+  const primary = primaryKind(bead, waits, agents?.dots || [], inputWaiting.length, !snap && owner ? statusDot(graph, owner) : null, mergeWaiting.length, ci);
   const kind = ['person', 'merge'].includes(primary) ? primary : prWaiting.length ? 'pr' : primary;
   const markItems = kind === 'pr' ? prWaiting : kind === 'merge' ? mergeWaiting : inputWaiting;
   const mergeWords = items => `${MARK_WORDS.merge}: ${items.map(item => item.title).join('; ')}`;
@@ -158,11 +190,12 @@ export function beadTile(ctx, bead, tile, kids) {
   const prIds = isHead ? cellBeadIds({ beads: hive.beads }, { rootBeadId: bead.id }) : new Set([bead.id]);
   const prs = prSummary((cell?.pullRequests || []).filter(pr => pr.beadIds.some(id => prIds.has(id))));
   const marks = [];
-  if (kind) marks.push({ kind, focus: kind === 'waiting' && Boolean(waitReason), count: markItems.length, onMark: markItems.length ? anchor => openWaitingMenu(ctx, markItems, anchor, { cellId: cell.id, beadId: bead.id, actionsOnly: true, waitKind: ['pr', 'merge'].includes(kind) ? kind : 'input' }) : null, title: [attention || (kind === 'waiting' && designWait ? 'Waiting on design' : markWords(kind, bead)), kind === 'waiting' && waitReason ? `Waiting for: ${waitReason}` : ''].filter(Boolean).join('. ') });
+  if (kind) marks.push({ kind, focus: kind === 'waiting' && Boolean(waitReason), count: markItems.length, onMark: markItems.length ? anchor => openWaitingMenu(ctx, markItems, anchor, { cellId: cell.id, beadId: bead.id, actionsOnly: true, waitKind: ['pr', 'merge'].includes(kind) ? kind : 'input' }) : null, title: [attention || (kind === 'waiting' && designWait ? 'Waiting on design' : words(kind)), kind === 'waiting' && waitReason ? `Waiting for: ${waitReason}` : ''].filter(Boolean).join('. ') });
   if (mergeWaiting.length && kind !== 'merge') marks.push({ kind: 'merge', count: mergeWaiting.length, title: mergeWords(mergeWaiting), onMark: anchor => openWaitingMenu(ctx, mergeWaiting, anchor, { cellId: cell.id, beadId: bead.id, actionsOnly: true, waitKind: 'merge' }) });
   if (prWaiting.length && kind !== 'pr') marks.push({ kind: 'pr', count: prWaiting.length, title: `PR needs review or merge: ${prWaiting.map(item => item.title).join('; ')}`, onMark: anchor => openWaitingMenu(ctx, prWaiting, anchor, { cellId: cell.id, beadId: bead.id, actionsOnly: true, waitKind: 'pr' }) });
   if (status === 'in_review' && !kind?.startsWith('review-')) marks.push({ kind: bead.reviewWorking ? 'review-working' : 'review-pending', title: markWords(bead.reviewWorking ? 'review-working' : 'review-pending', bead) });
   if (stale && kind !== 'review-stale') marks.push({ kind: 'review-stale', title: stale });
+  if (ci && kind !== ci) marks.push({ kind: ci, title: words(ci) });
   if (waitReason && kind !== 'waiting') marks.push({ kind: 'recorded-wait', title: `Waiting for: ${waitReason}` });
   const detail = `${externalWait ? 'Waiting on something outside this hive. ' : ''}${waitReason ? `Waiting for: ${waitReason}. ` : ''}${attachmentText ? `${attachmentText} ` : ''}Work: ${isHead ? `${countText}; ` : ''}${own}. ${agentText}.${waitReasons.length ? ` Waiting: ${waitReasons.join('; ')}.` : ''}`;
   const closedReach = bead.status === 'closed' && (sessions.some(id => !['archived', 'gone'].includes(statusDot(graph, id))) || (cell?.pullRequests || []).some(pr => pr.beadIds?.includes(bead.id)));
@@ -183,14 +216,14 @@ export function beadTile(ctx, bead, tile, kids) {
     badge,
     progress,
     lineHeight: 11,
-    mark: kind ? { kind, count: markItems.length, title: `${attention || (kind === 'waiting' && designWait ? 'Waiting on design' : markWords(kind, bead))}. ${detail}` } : null,
+    mark: kind ? { kind, count: markItems.length, title: `${attention || (kind === 'waiting' && designWait ? 'Waiting on design' : words(kind))}. ${detail}` } : null,
     marks,
     pattern,
     patternClass: pattern != null ? colour : null,
     onMark: waiting.length ? anchor => openWaitingMenu(ctx, waiting, anchor, { cellId: cell.id, beadId: bead.id, actionsOnly: true }) : null,
     menu,
     classes: `hive-bead hive-status-${displayStatus(bead)}${isDone(bead) ? ' hive-done' : ''}${isHead ? ' is-head' : ''}${isHead && colour != null ? ` has-ws ${colour}${bead.parentId === layout.rootId ? ' is-top' : ''}` : ''}${!isHead && pattern != null ? ` in-sub ${colour}` : ''} hive-kind-${bead.kind}`,
-    ariaLabel: `${isHead ? 'Cluster ' : bead.kind === 'external' ? 'External prerequisite ' : ''}${bead.title}. ${groupName ? `In ${groupName}. ` : ''}${kind ? `${attention || (kind === 'waiting' && designWait ? 'Waiting on design' : markWords(kind, bead))}. ` : ''}${mergeWaiting.length && kind !== 'merge' ? `${MARK_WORDS.merge}. ` : ''}${prWaiting.length && kind !== 'pr' ? 'PR needs review or merge. ' : ''}${detail}${prs ? ` ${prs}.` : ''}${owner ? ` Claimed by ${sessionLabel(graph, owner)}.` : ''} Enter ${waiting.length ? 'opens the waiting-for-you dialog' : 'shows its details'}; Shift and an arrow key moves ${isHead ? 'this cluster and its descendants' : 'it'}.${menu ? ' Shift+F10 shows its actions.' : ''}`,
+    ariaLabel: `${isHead ? 'Cluster ' : bead.kind === 'external' ? 'External prerequisite ' : ''}${bead.title}. ${groupName ? `In ${groupName}. ` : ''}${kind ? `${attention || (kind === 'waiting' && designWait ? 'Waiting on design' : words(kind))}. ` : ''}${mergeWaiting.length && kind !== 'merge' ? `${MARK_WORDS.merge}. ` : ''}${prWaiting.length && kind !== 'pr' ? 'PR needs review or merge. ' : ''}${ci && kind !== ci ? `${words(ci)}. ` : ''}${detail}${prs ? ` ${prs}.` : ''}${owner ? ` Claimed by ${sessionLabel(graph, owner)}.` : ''} Enter ${waiting.length ? 'opens the waiting-for-you dialog' : 'shows its details'}; Shift and an arrow key moves ${isHead ? 'this cluster and its descendants' : 'it'}.${menu ? ' Shift+F10 shows its actions.' : ''}`,
     title: `${bead.title}${externalWait ? '\nWaiting on something outside this hive' : ''}${groupName ? `\nIn ${groupName}` : ''}${marks.length ? `\n${marks.map(m => m.title).join('\n')}` : ''}\n${isHead ? `Cluster: ${countText}; ${own}` : `${bead.kind === 'external' ? 'External prerequisite' : kindLabel(bead.kind)}, ${own}`}\n${agentText}${prs ? `\n${prs}` : ''}${waitReasons.length ? `\nWaiting: ${waitReasons.join('; ')}` : ''}\n${bead.id}`,
   };
 }
@@ -253,12 +286,18 @@ export function legend(snapshot = false) {
         : h('svg:path', { d: hexPath(9, 0.18), class: 'hive-legend-shape' })),
     label);
   return h('div', { class: 'hive-legend', 'aria-label': 'Key' },
+    h('span', { class: 'hive-legend-item hive-legend-note hive-legend-scheme' }, 'Green: running · Blue: queued · Red: blocked · Grey: nothing happening'),
     h('span', {
       class: 'hive-legend-item hive-legend-marks',
       title: snapshot
-        ? 'One mark per item, from its recorded work status. Captured sessions describe the capture, not now, so this hive never shows an agent working or waiting for input; their states are in each tooltip.'
-        : 'A person icon marks agent input, a Hive decision or action request or a PR needing general help. A red pull-request badge marks a PR explicitly ready for your review or merge. A red rocket means the review approved the work and the queen is waiting for your merge decision: click it to answer Merge or hold in place. A plain outlined rocket means approved and delivery is in progress, with nothing waiting on you. Both marks appear when both kinds of wait exist. Unread messages stay in Topics and Inbox. Several waits get a count badge. Worker-handled failing checks stay quiet. The most urgent mark comes first. Waiting for input means an attached agent is asking someone something; the cross means the work itself waits on a prerequisite. Plain magnifier badges show review: green while the reviewer works, blue while pending. The prerequisite cross is grey; amber marks work with no active owner. A green outlined triangle means ready for automatic pickup. A chain-link glyph marks an external prerequisite. A dotted outline and a filled lightbulb mark a proposed idea that nobody plans to start yet; it is never picked up automatically, while the pause bars of deferred work mean a structured wait. Review marks remain visible alongside them. A recorded wait uses an hourglass unless the primary mark is a waiting cross; then its reason is included in the cross tooltip. A green terminal marks an agent whose turn has ended while a background job still runs. The outlined progress arc means in-progress work with an idle live owner. Items with no mark have no activity or recorded wait. Each tooltip names every agent and its state.',
-    }, [...(snapshot ? [] : [['person', 'waiting for you (count when several)'], ['merge', 'approved: waiting for your merge decision (click to answer)'], ['pr', 'PR needs review or merge'], ['busy', 'agent working'], ['job', 'running a background job'], ['review-working', 'in review: reviewer working'], ['review-pending', 'in review: review pending'], ['review-stale', 'approval stale: PR head moved, re-review needed'], ['in-progress', 'in progress; agent idle']]), ['approved', MARK_WORDS.approved], ['pickup', 'ready for automatic pickup'], ['external', 'external: outside this hive (teammate PR, release, vendor)'], ['recorded-wait', 'recorded wait (cross carries reason when waiting)'], ['untracked', 'No active owner'], ['waiting', 'waiting on prerequisites'], ['waiting', 'Waiting on design (decision or investigation needed first)'], ['deferred', 'deferred'], ['proposed', 'proposed: idea, not planned or picked up'], ['done', 'done'], ['closed', 'closed otherwise']].map(([k, label]) => h('span', { class: 'hive-legend-st' },
+        ? 'One mark per item, from its recorded work status. Green means running, blue queued, red blocked and grey nothing happening. Captured sessions describe the capture, not now, so this hive never shows an agent working, a CI run or a request for input; their states are in each tooltip.'
+        : 'Green means something is running, blue means something is queued, red means something is blocked and grey means nothing is happening. Shapes stay the same in every colour. A person icon marks agent input, a Hive decision or action request or a PR needing general help. A red pull-request badge marks a PR explicitly ready for your review or merge. A red rocket means the review approved the work and the queen is waiting for your merge decision: click it to answer Merge or hold in place. A plain grey rocket means approved and delivery is in progress, with nothing waiting on you. Both marks appear when both kinds of wait exist. Green refresh arrows mean CI is running on the PR; they replace the grey rocket while the wait is pending. Struck-through red arrows mean CI failed and the worker has not yet acknowledged it; a pass falls back to the usual mark. The CI tooltip names the PR, its head and when the wait started. Unread messages stay in Topics and Inbox. Several waits get a count badge. The most urgent mark comes first. Waiting for input means an attached agent is asking someone something; the blue cross means the work itself waits on a prerequisite. Magnifier badges show review: green while the reviewer works, blue while queued, red when the approval is stale. A red warning triangle marks started work with no active owner. A blue outlined triangle means ready for automatic pickup. A chain-link glyph marks an external prerequisite. A dotted outline and a filled lightbulb mark a proposed idea that nobody plans to start yet; it is never picked up automatically, while the pause bars of deferred work mean a structured wait. Review and CI marks remain visible alongside them. A recorded wait uses a blue hourglass unless the primary mark is a waiting cross; then its reason is included in the cross tooltip. A green terminal marks an agent whose turn has ended while a background job still runs. The grey progress arc means in-progress work with an idle live owner. Items with no mark have no activity or recorded wait. Each tooltip names every agent and its state.',
+    }, [
+      ['person', 'waiting for you (count when several)', true], ['merge', 'approved: waiting for your merge decision (click to answer)', true], ['pr', 'PR needs review or merge', true], ['review-stale', 'approval stale: PR head moved, re-review needed', true], ['ci-failed', 'CI failed: worker has not acknowledged it', true], ['untracked', 'No active owner'],
+      ['busy', 'agent working', true], ['job', 'running a background job', true], ['review-working', 'in review: reviewer working', true], ['ci-running', 'CI running on the PR', true],
+      ['review-pending', 'in review: review pending', true], ['pickup', 'ready for automatic pickup'], ['waiting', 'waiting on prerequisites'], ['waiting', 'Waiting on design (decision or investigation needed first)'], ['recorded-wait', 'recorded wait (cross carries reason when waiting)'],
+      ['in-progress', 'in progress; agent idle', true], ['approved', MARK_WORDS.approved], ['external', 'external: outside this hive (teammate PR, release, vendor)'], ['deferred', 'deferred'], ['proposed', 'proposed: idea, not planned or picked up'], ['done', 'done'], ['closed', 'closed otherwise'],
+    ].filter(([, , live]) => !snapshot || !live).map(([k, label]) => h('span', { class: 'hive-legend-st' },
       h('svg:svg', { viewBox: '-8 -8 16 16', width: '14', height: '14', 'aria-hidden': 'true' }, primaryMark(k, label)), label))),
     h('span', { class: 'hive-legend-item hive-legend-note' }, 'No mark: no activity or recorded wait'),
     swatch('is-done', 'Closed work'),

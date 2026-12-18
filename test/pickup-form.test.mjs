@@ -49,9 +49,11 @@ test('pickup uses an outline play glyph and the Key explains pickup and external
     assert.match(words, /ready for automatic pickup/);
     if (!snapshot) {
       const explanation = walk(key).find(n => n.attrs.class === 'hive-legend-item hive-legend-marks').attrs.title;
-      assert.match(explanation, /Plain magnifier badges.*green.*blue/);
-      assert.match(explanation, /prerequisite cross is grey; amber marks work with no active owner/);
-      assert.match(explanation, /green outlined triangle/);
+      assert.match(explanation, /Magnifier badges show review: green.*blue.*red/);
+      assert.match(explanation, /blue cross means the work itself waits on a prerequisite/);
+      assert.match(explanation, /red warning triangle marks started work with no active owner/);
+      assert.doesNotMatch(explanation, /amber/);
+      assert.match(explanation, /blue outlined triangle/);
       assert.match(explanation, /chain-link glyph/);
       assert.doesNotMatch(explanation, /cross beside a chain-link/);
     }
@@ -72,15 +74,19 @@ test('external mark draws two chain ends and a connecting link at badge scale', 
   assert.equal(glyphs[2].attrs.d, 'M-1.8,1.8 L1.8,-1.8');
 });
 
-test('status styles use theme colours for quiet waits, blue review and green pickup', () => {
+test('status styles use four theme colours: green running, blue queued, red blocked, grey idle', () => {
   const css = fs.readFileSync(new URL('../public/styles.css', import.meta.url), 'utf8');
-  assert.match(css, /--hive-pm-waiting: var\(--fg-muted, var\(--fg\)\)/);
-  assert.match(css, /--hive-pm-review: var\(--blue, #[0-9a-f]+\)/);
-  assert.match(css, /\.hive-pm-review-pending \.hive-pm-bg \{ fill: var\(--hive-pm-review\); stroke: var\(--hive-pm-review\)/);
-  assert.match(css, /\.hive-pm-pickup \.hive-pm-line \{ stroke: var\(--hive-pm-busy\)/);
+  assert.match(css, /--hive-pm-queued: var\(--blue, #[0-9a-f]+\)/);
+  assert.match(css, /--hive-pm-quiet: var\(--fg-muted, var\(--fg\)\)/);
+  assert.match(css, /\.hive-pm-waiting \.hive-pm-line,\n\.hive-pm-recorded-wait \.hive-pm-line,\n\.hive-pm-pickup \.hive-pm-line \{ stroke: var\(--hive-pm-queued\)/);
+  assert.match(css, /\.hive-pm-review-pending \.hive-pm-bg \{ fill: var\(--hive-pm-queued\); stroke: var\(--hive-pm-queued\)/);
+  assert.match(css, /\.hive-pm-untracked \.hive-pm-line \{ stroke: var\(--hive-pm-person\)/);
+  assert.match(css, /\.hive-pm-review-stale \.hive-pm-bg,[^{]*\{ fill: var\(--hive-pm-person\)/);
+  assert.match(css, /\.hive-pm-ci-failed \.hive-pm-bg,[^{]*\{ fill: var\(--hive-pm-person\)/);
+  assert.match(css, /\.hive-pm-ci-running \.hive-pm-bg,[^{]*\{ fill: var\(--hive-pm-busy\)/);
   assert.match(css, /\.hive-pm-line \{ fill: none;/);
-  assert.match(css, /\.hive-pm-untracked \.hive-pm-line \{ stroke: var\(--warn-fg/);
-  assert.doesNotMatch(css, /\.hive-pm-(?:waiting|review-pending|pickup)[^{]*\{[^}]*var\(--warn-fg/);
+  assert.doesNotMatch(css, /\.hive-pm-[^{]*\{[^}]*var\(--warn-fg/);
+  assert.doesNotMatch(css, /--hive-pm-review:/);
 });
 
 for (const kind of ['external', 'recorded-wait', 'untracked', 'pickup', 'in-progress', 'deferred', 'done', 'closed', 'waiting']) test(`${kind} is a bare glyph using the normal mark stroke`, () => {
@@ -92,7 +98,7 @@ for (const kind of ['external', 'recorded-wait', 'untracked', 'pickup', 'in-prog
   const css = fs.readFileSync(new URL('../public/styles.css', import.meta.url), 'utf8');
   assert.match(css, /\.hive-pm-line \{[^}]*stroke-width: 1\.5;/);
   assert.doesNotMatch(css, /\.hive-pm-(?:pickup|in-progress|deferred|done|closed|waiting) \.hive-pm-line \{[^}]*stroke-width:/);
-  assert.doesNotMatch(css, /\.hive-pm-(?:external|recorded-wait) \.hive-pm-line/);
+  assert.doesNotMatch(css, /\.hive-pm-external \.hive-pm-line/);
 });
 
 for (const kind of ['person', 'busy', 'review-working', 'review-pending']) test(`${kind} keeps its filled background`, () => {

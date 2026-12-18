@@ -218,8 +218,9 @@ const REL_Y = 0.8;
 const REL_HALF = 7.5;
 export const MARK_R = 7.5;
 export const MARK_STROKE = 1.2;
-// The robot, person and review use Lucide's `bot`, `user` and `search`
-// glyphs (ISC licence; see the README).
+// The robot, person, review and CI marks use Lucide's `bot`, `user`,
+// `search` and `refresh-cw` glyphs (ISC licence; see the README); a failed
+// CI run strikes the refresh arrows through.
 // They are drawn at their own 24-unit proportions, scaled uniformly so
 // the whole stroke stays inside the disc with room to spare.
 const LUCIDE_SCALE = 0.48;
@@ -232,7 +233,15 @@ const ROCKET = [
   ['path', { d: 'm12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22 22 0 0 1-4 2Z' }],
   ['path', { d: 'M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5' }],
 ];
+const REFRESH = [
+  ['path', { d: 'M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8' }],
+  ['path', { d: 'M21 3v5h-5' }],
+  ['path', { d: 'M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16' }],
+  ['path', { d: 'M8 16H3v5' }],
+];
 const LUCIDE = {
+  'ci-running': REFRESH,
+  'ci-failed': [...REFRESH, ['path', { d: 'M3 3 21 21' }]],
   approved: ROCKET,
   merge: ROCKET,
   'review-working': SEARCH,
@@ -581,7 +590,7 @@ export function renderHexMap({
     const slots = marks.length + (it.onInfo ? 1 : 0);
     const markAt = form.markY(markScale) - (slots > 1 ? Math.max(6, (slots - 1) * 10 / SQRT3) * markScale : 0);
     const slotX = (i) => (i - (slots - 1) / 2) * 20 * markScale;
-    const focusWords = marks.filter(m => m.focus || m.kind.startsWith('review-') || m.kind === 'pr' || m.kind === 'recorded-wait' || m.kind === 'in-progress' || m.kind === 'approved' || m.kind === 'merge').map(m => m.title).join('\n');
+    const focusWords = marks.filter(m => m.focus || m.kind.startsWith('review-') || m.kind.startsWith('ci-') || m.kind === 'pr' || m.kind === 'recorded-wait' || m.kind === 'in-progress' || m.kind === 'approved' || m.kind === 'merge').map(m => m.title).join('\n');
     const tx = it.x.toFixed(1);
     const ty = it.y.toFixed(1);
     const pattern = tilePattern(form, patternFill(it.pattern, it.patternClass), tx, ty, shape);
