@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { layoutCell, groupRegions } from '../public/cell-layout.js';
-import { archiveHidden, activeKids } from '../public/archive-layout.js';
+import { archiveHidden, activeKids, reorganisedPlaces } from '../public/archive-layout.js';
 import { membersOf, previewMove, planMove, planReveal, createDragPlanner, planHide } from '../public/cell-move.js';
 import { layoutBase, stackable } from '../public/layout-base.js';
 import { hiddenWork } from '../public/region-visibility.js';
@@ -12,7 +12,7 @@ import { mapInputs } from '../public/view-inputs.js';
 import { placedBeads, placedLayout } from '../public/placements.js';
 import { overviewCells } from '../public/model.js';
 import { relationsFor, describeRelations } from '../public/cell-view.js';
-import { switcherState, reorganisedView, previewSaved, reorganisePanel, startReorganise, canReorganise, formKey as reorgKey } from '../public/reorganise-view.js';
+import { switcherState, reorganisedView, reorganisePanel, startReorganise, canReorganise, formKey as reorgKey } from '../public/reorganise-view.js';
 import { rememberDrawn } from '../public/drawn-layout.js';
 import { isGhost } from '../public/reorganise-plan.js';
 import { toPixel, pixelBounds, key, normalAspect } from '../public/hex-layout.js';
@@ -65,7 +65,7 @@ function mapFixture({contact=false,enclosed=false,hiveHidingStart=true,related=n
   let tileNodes = [];
   const element = { classList: { add() {} }, addEventListener() {}, querySelectorAll: () => tileNodes };
   const sandbox = {
-    switcherState, reorganisedView, previewSaved, rememberDrawn, reorganisePanel, startReorganise, canReorganise, reorgKey, isGhost,
+    switcherState, reorganisedView, rememberDrawn, reorganisePanel, startReorganise, canReorganise, reorgKey, isGhost,
     mapInputs, placedBeads, placedLayout, overviewCells, hiveViews: new WeakMap(), disposeHivePopover() {}, automaticPlacements: new WeakMap(), globalSearchBox: () => null, cellPanels: () => ({ header: [], related: null }),
     syncChildren: (el, children) => {
       for (const child of el.children || []) if (child && !children.includes(child)) child.parentNode = null;
@@ -75,7 +75,7 @@ function mapFixture({contact=false,enclosed=false,hiveHidingStart=true,related=n
     },
     bindMapSearch() {}, searchReveals: () => false,
     ctx, cell, related, BEAD_SIZE: 60, layoutCell, groupRegions,
-    archiveHidden, activeKids, membersOf, subtreeMembers, previewMove, planMove, planReveal, createDragPlanner, planHide, planHiveReveal, planReparent: movePlanners.planReparent,
+    archiveHidden, activeKids, reorganisedPlaces, membersOf, subtreeMembers, previewMove, planMove, planReveal, createDragPlanner, planHide, planHiveReveal, planReparent: movePlanners.planReparent,
     layoutBase, stackable, hiddenWork, toPixel, pixelBounds, key, normalAspect,
     beadTile: (ctx, bead, tile) => ({ id: bead.id, ...tile }), relationsFor, describeRelations,
     h: (...args) => Object.assign(args, { querySelector: () => element }), renderHexMap: (o) => {

@@ -110,7 +110,7 @@ test('the reorganise overlay is the switcher and an info toggle; its details ope
     ${mount}
     ${measure}
   `);
-  assert.deepEqual(closed.buttons, ['Original', 'A', 'B', 'i', 'Apply']);
+  assert.deepEqual(closed.buttons, ['Original', 'Minimal', 'Regroup', 'i', 'Apply']);
   assert.equal(closed.expanded, 'false');
   assert.equal(closed.details, null);
   assert.equal(closed.textareas, 0);
@@ -154,7 +154,7 @@ test('the reorganise overlay is the switcher and an info toggle; its details ope
     ${mount}
     return out;
   `);
-  assert.deepEqual(original.buttons, ['Original', 'A', 'B', 'i', 'Cancel'], 'on Original the action is Cancel');
+  assert.deepEqual(original.buttons, ['Original', 'Minimal', 'Regroup', 'i', 'Cancel'], 'on Original the action is Cancel');
   assert.equal(original.bg, 'rgba(0, 0, 0, 0)', 'Cancel is not filled');
   assert.equal(original.border, '0px', 'Cancel has no border of its own');
   assert.ok(closed.aside.width <= 480, `the collapsed overlay is compact (${closed.aside.width}px)`);
@@ -167,7 +167,7 @@ test('the reorganise overlay is the switcher and an info toggle; its details ope
   `);
   assert.equal(open.expanded, 'true');
   assert.ok(open.details, 'the details open');
-  assert.match(open.text, /A: Group by product area\./);
+  assert.match(open.text, /Minimal change: Group by product area\./);
   assert.match(open.text, /Checkout and payments \(4\)/);
   assert.match(open.text, /Choose by/);
   assert.equal(open.textareas, 1);

@@ -1,6 +1,7 @@
 import { key, haloOf } from './hex-layout.js';
 import { layoutCell } from './cell-layout.js';
 import { stackable } from './layout-base.js';
+import { hiddenWork } from './region-visibility.js';
 import { inRange, nearestFree, span } from './hex-search.js';
 
 // Shared by the map and the server. Closed workstreams that have been
@@ -162,6 +163,22 @@ export function planReturn({ beads, rootId, saved = {}, aspect, style, hiddenBef
 // Where each bead is drawn now, with the archived groups hidden.
 export function drawnNow({ beads, rootId, saved = {}, aspect, style, archived }) {
   return layoutCell({ kids: activeKids(beads, archiveHidden({ beads, rootId, archived })), rootId, saved, aspect, style, yieldIds: closedIds(beads) }).positions;
+}
+
+// Where a Reorganise places `ids`, the cells it moves and the clusters it
+// creates (`beads` is the store as the proposal leaves it, `saved` the
+// saved hexes without theirs). They are placed with done work hidden: with
+// it shown, a cluster's open work can be drawn away from its saved hexes to
+// make room for closed work, and a hex chosen there is far from that open
+// work once Hide done puts the cluster back. Saved, these hexes keep the
+// cells beside their cluster's open work with Hide done on or off.
+export function reorganisedPlaces({ beads, rootId, saved = {}, aspect, style, archived, ids }) {
+  const kids = activeKids(beads, archiveHidden({ beads, rootId, archived }));
+  const yieldIds = closedIds(beads);
+  const full = layoutCell({ kids, rootId, saved, aspect, style, yieldIds });
+  const { hidden } = hiddenWork({ beads }, full, kids, [rootId, ...full.groupHeads]);
+  const { positions } = hidden.size ? layoutCell({ kids, rootId, saved, aspect, style, yieldIds, hidden }) : full;
+  return Object.fromEntries([...ids].filter((id) => positions[id] && !hidden.has(id)).map((id) => [id, { q: positions[id].q, r: positions[id].r }]));
 }
 
 // Of the reopening `heads` (`beads` is the store before the reopen), the

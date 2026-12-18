@@ -1,7 +1,7 @@
 import { HiveError, beadIdArg, ensureWritable, refuseSnapshot, text, CATCHING_UP } from './ops.js';
 import { newId } from './metadata-store.js';
 import { createSystemRequest, settleSystemInDoc } from './requests.js';
-import { reorgScope, baseOf, planChanges, describeChanges, compareProposals, splitAllowed, MIN_CELLS_TO_SPLIT } from '../public/reorganise-plan.js';
+import { reorgScope, baseOf, planChanges, describeChanges, compareProposals, splitAllowed, MIN_CELLS_TO_SPLIT, SIDE_NAMES } from '../public/reorganise-plan.js';
 import { pickProposalModel, generateProposals } from './reorganise-model.js';
 import { applyReorganisation } from './reorganise-apply.js';
 
@@ -83,10 +83,10 @@ function requestBody(beads, scope, proposals, expiresAt) {
   const side = (s) => {
     const p = proposals[s];
     const names = p.clusters.length ? p.clusters.map((c) => `${c.title} (${c.cells.length})`).join(', ') : 'no sub-clusters';
-    return `**${s}:** ${p.summary} It ${describeChanges(planChanges(beads, scope, p))} Sub-clusters: ${names}.`;
+    return `**${s}, ${SIDE_NAMES[s].toLowerCase()}:** ${p.summary} It ${describeChanges(planChanges(beads, scope, p))} Sub-clusters: ${names}.`;
   };
   return [
-    `Hive drafted two ways to reorganise "${scope.title}" (${scope.cells.length} open cells). Compare them on the map with the Original / A / B switcher, or choose here.`,
+    `Hive drafted two ways to reorganise "${scope.title}" (${scope.cells.length} open cells): A changes as little as it can and B regroups the work afresh. Compare them on the map with the Original / Minimal / Regroup switcher, or choose here.`,
     side('A'), side('B'),
     `How they differ: ${compareProposals(scope, proposals.A, proposals.B).join(' ')}`,
     `Write a comment without choosing to get a revised pair. If nothing is chosen by ${new Date(expiresAt).toISOString().slice(11, 16)} UTC, the cluster stays as it is.`,
@@ -107,8 +107,8 @@ function askHuman(rt, cellId, headId, roundId) {
     body: requestBody(beads, scope, round.proposals, expiresAt),
     options: [
       { id: 'original', label: 'Keep the original', description: 'Change nothing.' },
-      { id: 'a', label: 'Apply A', description: round.proposals.A.summary.slice(0, 300) },
-      { id: 'b', label: 'Apply B', description: round.proposals.B.summary.slice(0, 300) },
+      { id: 'a', label: `Apply A: ${SIDE_NAMES.A.toLowerCase()}`, description: round.proposals.A.summary.slice(0, 300) },
+      { id: 'b', label: `Apply B: ${SIDE_NAMES.B.toLowerCase()}`, description: round.proposals.B.summary.slice(0, 300) },
     ],
     expiresAt, system: { kind: REQUEST_KIND, headId, roundId },
   });
@@ -159,7 +159,7 @@ function startRound(rt, host, { cell, id, beads }, { feedback = '', side = null,
   const job = (async () => {
     try {
       const choice = await pickProposalModel(host);
-      const out = await generateProposals(host, { beads, scope, choice, previous, feedback, side });
+      const out = await generateProposals(host, { beads, edges: rt.snapshots.graph.edges || [], scope, choice, previous, feedback, side });
       finishRound(rt, cell.id, id, round.id, { state: 'ready', proposals: out.proposals, model: { agent: choice.agent, model: choice.model, ...(choice.effort ? { effort: choice.effort } : {}) }, attempts: out.attempts });
     } catch (err) {
       finishRound(rt, cell.id, id, round.id, { state: 'failed', error: String(err?.message || err).slice(0, 1000) });

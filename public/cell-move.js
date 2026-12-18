@@ -546,11 +546,15 @@ export function planDrag(args) {
   return createDragPlanner(args, { budgetMs: Infinity })(args.target);
 }
 
-export function planHide({ layout, kids, saved = {}, hidden }) {
+// With `keepSaved`, as when Hide done is switched on, a cell with a saved hex
+// keeps it unless a detached chain is pulled in: done work shown can draw
+// open work away from its saved hexes, and that place is not saved.
+export function planHide({ layout, kids, saved = {}, hidden, keepSaved = false }) {
   layout = { ...layout, detachedPinned: new Set(layout.detachedPinned) };
   const moves = pullDetachedChains(layout, kids, hidden);
   const positions = {};
   for (const id of layout.order) {
+    if (keepSaved && valid(saved[id]) && !moves[id]) continue;
     const p = hidden.has(id) ? saved[id] || layout.carried?.[id] || layout.positions[id] : moves[id] || layout.positions[id];
     if (!valid(saved[id]) || key(p) !== key(saved[id])) positions[id] = p;
   }

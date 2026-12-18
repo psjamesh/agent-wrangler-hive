@@ -267,11 +267,18 @@ test('feedback after the cluster shrank below the split threshold is refused and
 });
 
 test('a reply that breaks the rules is retried once with the problems listed', async () => {
-  const f = fixture({ replies: [JSON.stringify({ A, B: A }), JSON.stringify({ A, B })] });
+  const f = fixture({ replies: [JSON.stringify({ A, B: { ...B, ungrouped: ['c4'], clusters: [B.clusters[0], { ...B.clusters[1], cells: ['c2', 'c3', 'c4'] }] } }), JSON.stringify({ A, B })] });
   const s = await ready(f);
   assert.equal(s.rounds[0].state, 'ready');
   assert.equal(s.rounds[0].attempts, 2);
-  assert.match(f.headless[1].prompt, /A and B are the same/);
+  assert.match(f.headless[1].prompt, /c4 is placed twice/);
+});
+
+test('A and B may be the same proposal', async () => {
+  const f = fixture({ replies: [JSON.stringify({ A, B: A })] });
+  const s = await ready(f);
+  assert.equal(s.rounds[0].state, 'ready');
+  assert.equal(s.rounds[0].attempts, 1);
 });
 
 test('two broken replies fail the round without asking the human', async () => {

@@ -1,6 +1,6 @@
 import { h } from './dom.js';
 import { countdown } from './countdown.js';
-import { livePlan, previewBeads, compareProposals, describeChanges, isGhost, reorgScope, splitAllowed, placedByPreview } from './reorganise-plan.js';
+import { livePlan, previewBeads, compareProposals, describeChanges, isGhost, reorgScope, splitAllowed, placedByPreview, SIDE_NAMES, SIDE_TABS } from './reorganise-plan.js';
 
 // Owns the whole mapping from live cells to the Original / A / B view: A and
 // B are rebased on the live cells each draw, and nothing is written until Apply.
@@ -38,13 +38,7 @@ export function reorganisedView(beads, state) {
     ...Object.keys(shown.beads).filter(isGhost),
     ...shown.changes.renames.map((r) => r.id),
   ]);
-  return { beads: shown.beads, live, changes: shown.changes, changed, placed: placedByPreview(shown.beads, shown.changes) };
-}
-
-// The saved hexes a hidden-work pass of the preview starts from: the cells the
-// proposal places keep the hex the full preview gave them, as Apply saves.
-export function previewSaved(saved, view, positions) {
-  return { ...saved, ...Object.fromEntries([...view.placed].filter((id) => positions[id]).map((id) => [id, positions[id]])) };
+  return { beads: shown.beads, live, changes: shown.changes, changed, placed: placedByPreview(shown.beads, shown.changes, live.scope.headId) };
 }
 
 export function viewKey(cell, form) {
@@ -99,14 +93,15 @@ export function reorganisePanel(ctx, cell, beads, state) {
   const switcher = state.round ? h('div', { class: 'hive-segmented hive-reorg-switch', role: 'group', 'aria-label': 'Show the cluster as' },
     SIDES.map((side) => h('button', {
       type: 'button', 'aria-pressed': String(state.side === side), 'data-focus-key': `reorg-side:${side}`,
+      title: side === 'original' ? 'The cluster as it is now' : `Proposal ${side}, ${SIDE_NAMES[side].toLowerCase()}: ${side === 'A' ? 'changes as little as it can' : 'regroups the work afresh'}`,
       onclick: () => set({ side }),
-    }, side === 'original' ? 'Original' : side))) : null;
+    }, side === 'original' ? 'Original' : SIDE_TABS[side]))) : null;
   const rounds = state.ready.length > 1 ? h('label', { class: 'hive-reorg-round' }, 'Round ',
     h('select', { 'data-focus-key': 'reorg-round', onchange: (e) => set({ roundId: e.target.value }) },
       state.ready.map((r) => h('option', { value: r.id, selected: r.id === state.round?.id }, `${state.session.rounds.indexOf(r) + 1}${r.feedback ? `: “${r.feedback.slice(0, 40)}${r.feedback.length > 40 ? '…' : ''}”` : ''}`)))) : null;
   const plan = shown ? plans[state.side] : null;
   const about = shown
-    ? [h('p', { class: 'hive-reorg-summary' }, h('strong', {}, `${state.side}: `), plan.summary, ' ', h('span', { class: 'hive-muted' }, shown.live.ok ? `It ${describeChanges(shown.live.changes)}` : '')),
+    ? [h('p', { class: 'hive-reorg-summary' }, h('strong', {}, `${SIDE_NAMES[state.side]}: `), plan.summary, ' ', h('span', { class: 'hive-muted' }, shown.live.ok ? `It ${describeChanges(shown.live.changes)}` : '')),
       shown.live.ok ? h('ul', { class: 'hive-reorg-clusters' }, shown.live.plan.clusters.map((c) => h('li', {}, h('strong', {}, c.title), ` (${c.cells.length}) — ${c.rationale}`))) : h('p', { class: 'hive-warning' }, `This proposal no longer fits: ${shown.live.errors.join(' ')}`),
       shown.live.stale ? h('p', { class: 'hive-warning' }, 'The cluster changed since this proposal: applying it uses the rebased version, or ', h('button', { type: 'button', class: 'hive-link-btn', onclick: regenerate, disabled: busy || generating }, 'Regenerate'), '.') : null]
     : plans && scopeLive?.scope ? h('p', { class: 'hive-muted' }, compareProposals(scopeLive.scope, plans.A, plans.B).join(' ')) : null;
@@ -143,7 +138,7 @@ export function reorganisePanel(ctx, cell, beads, state) {
       info,
       sep(),
       state.round && state.side !== 'original'
-        ? h('button', { type: 'button', class: 'hive-btn hive-btn-primary', onclick: confirm, disabled: busy || unfit, 'aria-label': `Apply ${state.side}`, title: unfit ? 'This proposal no longer fits the cluster. Open the details (i) for why.' : `Apply proposal ${state.side}`, 'data-focus-key': 'reorg-action' }, 'Apply')
+        ? h('button', { type: 'button', class: 'hive-btn hive-btn-primary', onclick: confirm, disabled: busy || unfit, 'aria-label': `Apply ${SIDE_NAMES[state.side].toLowerCase()}`, title: unfit ? 'This proposal no longer fits the cluster. Open the details (i) for why.' : `Apply proposal ${state.side}: ${SIDE_NAMES[state.side].toLowerCase()}`, 'data-focus-key': 'reorg-action' }, 'Apply')
         : h('button', { type: 'button', class: 'hive-btn', onclick: cancel, disabled: busy, title: state.round ? 'Leave the cluster as it is' : undefined, 'data-focus-key': 'reorg-action' }, state.round ? 'Cancel' : 'Stop')));
 }
 

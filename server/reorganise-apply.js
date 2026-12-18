@@ -7,7 +7,7 @@ import { withinGrace } from './background-delivery.js';
 import { inheritedWorkerProfile, pickupConsumed } from './pickup.js';
 import { RESERVED_LAUNCH_STATES } from './admission.js';
 import { reorgScope, scopeFingerprint, previewBeads, livePlan, ghostId, isGhost, placedByPreview } from '../public/reorganise-plan.js';
-import { drawnNow, archiveHidden } from '../public/archive-layout.js';
+import { reorganisedPlaces, archiveHidden } from '../public/archive-layout.js';
 import { layoutBase, stackable } from '../public/layout-base.js';
 
 export const STALE_PLAN = 'The work under this cluster changed while it was being reorganised. Nothing was changed; try again.';
@@ -81,16 +81,14 @@ function holdersOf(doc, cell, beads, ids) {
 // Applies one proposal. Cells and kept clusters move, clusters are renamed
 // and emptied clusters close in one Beads transaction; new sub-clusters are
 // created first, and deleted again if that transaction does not happen.
-// Where the A/B preview drew the cells a proposal moves and the clusters it
-// creates (ghost ids), worked out exactly as the map does, so Apply can save
-// them there instead of letting them be placed afresh in a different order.
-function previewPlaces(rt, cell, after, changes) {
+// Where the A/B preview drew the work it re-lays (`placing`, with ghost ids
+// for the clusters it creates), worked out exactly as the map does, so Apply
+// saves it there.
+function previewPlaces(rt, cell, after, placing) {
   try {
     const doc = rt.metadata.read();
-    const placing = placedByPreview(after, changes);
     const saved = Object.fromEntries(Object.entries(doc.beadLayout?.[cell.id] || {}).filter(([id]) => !placing.has(id)));
-    const drawn = drawnNow({ beads: after, rootId: cell.rootBeadId, saved, aspect: doc.arrangeAspect?.[cell.id] ?? null, style: doc.cells?.[cell.id]?.layoutStyle ?? cell.layoutStyle, archived: doc.archived || {} });
-    return Object.fromEntries([...placing].filter((id) => drawn[id]).map((id) => [id, drawn[id]]));
+    return reorganisedPlaces({ beads: after, rootId: cell.rootBeadId, saved, aspect: doc.arrangeAspect?.[cell.id] ?? null, style: doc.cells?.[cell.id]?.layoutStyle ?? cell.layoutStyle, archived: doc.archived || {}, ids: placing });
   } catch (err) {
     rt.log?.(`hive: working out the previewed places for ${cell.id} failed: ${err.message}`);
     return {};
@@ -126,7 +124,8 @@ export async function applyReorganisation(rt, host, { cell, headId, base, plan, 
   const touched = new Set([headId, ...scope.clusters.map((c) => c.id), ...scope.cells.map((c) => c.id)]);
   requireNotStarting(rt.metadata.read(), beads, after, movedCells);
   requireSettled(rt, cell, touched);
-  const shown = previewPlaces(rt, cell, after, changes);
+  const placing = placedByPreview(after, changes, headId);
+  const shown = previewPlaces(rt, cell, after, placing);
   if (!changes.creates.length && !changes.renames.length && !changes.reparents.length && !changes.removes.length) {
     return { applied: false, message: 'This proposal leaves the cluster as it is. Nothing was changed.' };
   }
@@ -188,11 +187,11 @@ export async function applyReorganisation(rt, host, { cell, headId, base, plan, 
     return { journal: { created, warnings }, warnings };
   }));
   await rt.snapshots.refresh?.();
-  const clear = [...movedCells, ...changes.reparents.filter((r) => r.cluster).map((r) => r.id), ...Object.values(created)];
+  const realId = (id) => (isGhost(id) ? created[id.slice(ghostId('').length)] : id);
+  const clear = [...placing].map(realId).filter(Boolean);
   const placed = Object.fromEntries(clear.map((id) => [id, null]));
   for (const [id, p] of Object.entries(shown)) {
-    const realId = isGhost(id) ? created[id.slice(ghostId('').length)] : id;
-    if (realId && realId in placed) placed[realId] = p;
+    if (realId(id) && realId(id) in placed) placed[realId(id)] = p;
   }
   let pinned = false;
   if (Object.values(placed).some(Boolean)) {

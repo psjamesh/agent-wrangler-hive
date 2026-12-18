@@ -20,6 +20,8 @@ export const TITLE_MAX = 120;
 export const RATIONALE_MAX = 300;
 export const SUMMARY_MAX = 300;
 export const GHOST_PREFIX = '~reorg:';
+export const SIDE_NAMES = { A: 'Minimal change', B: 'Fresh regroup' };
+export const SIDE_TABS = { A: 'Minimal', B: 'Regroup' };
 
 const CONTROL = /[\u0000-\u001f\u007f\u2028\u2029]/;
 
@@ -211,11 +213,24 @@ export function previewBeads(beads, scope, plan) {
   return { beads: out, changes };
 }
 
-// The cells and clusters whose saved hex the preview drops so they are placed
-// afresh: everything the proposal moves and every cluster it creates. A
-// renamed cluster that stays put keeps its hex.
-export function placedByPreview(beads, changes) {
-  return new Set([...changes.reparents.map((r) => r.id), ...Object.keys(beads).filter(isGhost)]);
+// The cells and clusters whose saved hex the preview drops so they are laid
+// out afresh in the hive's layout style: all the open work under the
+// reorganised cluster, including the clusters it creates. The cluster itself
+// and its closed work keep their hexes. A proposal that changes nothing
+// re-lays nothing.
+export function placedByPreview(beads, changes, headId) {
+  const out = new Set();
+  if (!changes.creates.length && !changes.renames.length && !changes.reparents.length && !changes.removes.length) return out;
+  const kids = childrenOf(beads);
+  const walk = (id) => {
+    for (const b of kids.get(id) || []) {
+      if (b.status === 'closed' || out.has(b.id)) continue;
+      out.add(b.id);
+      walk(b.id);
+    }
+  };
+  walk(headId);
+  return out;
 }
 
 function destinationName(plan, scope, dest) {
