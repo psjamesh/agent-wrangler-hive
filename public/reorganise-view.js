@@ -115,7 +115,7 @@ export function reorganisePanel(ctx, cell, beads, state) {
     'aria-label': `${open ? 'Hide' : 'Show'} what the proposals change${attention ? ' (needs attention)' : ''}`,
     title: open ? 'Hide the details' : 'Show what the proposals change, and give feedback',
     'data-focus-key': 'reorg-info', onclick: () => ui.setReorgDetailsOpen?.(!open),
-  }, 'i');
+  }, h('span', { class: 'hive-reorg-info-glyph', 'aria-hidden': 'true' }, 'i'));
   const details = open ? h('div', { class: 'hive-reorg-details', id: detailsId },
     h('div', { class: 'hive-reorg-head' },
       h('h3', {}, `Reorganise ${title}`),

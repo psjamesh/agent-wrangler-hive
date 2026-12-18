@@ -120,8 +120,28 @@ test('the reorganise overlay is the switcher and an info toggle; its details ope
   assert.ok(Math.abs(closed.bar.height - closed.search.height) <= 1, `the bar is as tall as Search (${closed.bar.height} vs ${closed.search.height})`);
   assert.ok(Math.abs((closed.bar.left - closed.map.left) - (closed.map.right - closed.zoom.right)) <= 1, `the bar's left inset mirrors the controls' right inset (${closed.bar.left - closed.map.left} vs ${closed.map.right - closed.zoom.right})`);
   assert.ok(closed.bar.right < closed.zoom.left, 'the bar does not reach the bottom-right controls');
-  const icon = await run(`const b = document.querySelector('.hive-reorg-info').getBoundingClientRect(); const s = getComputedStyle(document.querySelector('.hive-reorg-info')); return { width: b.width, height: b.height, border: s.borderTopWidth, style: s.borderTopStyle };`);
-  assert.ok(icon.width >= 18 && icon.height >= 18 && icon.style === 'solid' && parseFloat(icon.border) >= 1, `the info toggle is drawn as a visible circle (${JSON.stringify(icon)})`);
+  const look = await run(`
+    const bar = document.querySelector('.hive-reorg-bar');
+    const css = getComputedStyle(bar);
+    const glyph = document.querySelector('.hive-reorg-info-glyph');
+    const g = glyph.getBoundingClientRect(), gs = getComputedStyle(glyph);
+    const kids = [...bar.children].map(el => { const b = el.getBoundingClientRect(), s = getComputedStyle(el); return { height: b.height, left: b.left, right: b.right, border: s.borderTopWidth, bg: s.backgroundColor }; });
+    const tools = [...document.querySelectorAll('.hive-map-menu-launcher > *')].filter(el => getComputedStyle(el).display !== 'none').map(el => { const b = el.getBoundingClientRect(); return { left: b.left, right: b.right }; });
+    return { border: css.borderTopWidth, bg: css.backgroundColor, padding: css.paddingLeft, shadow: css.boxShadow, kids, tools, glyph: { width: g.width, height: g.height, border: gs.borderTopWidth, style: gs.borderTopStyle } };
+  `);
+  assert.equal(look.border, '0px', 'the bar has no outer border');
+  assert.equal(look.bg, 'rgba(0, 0, 0, 0)', 'the bar has no outer background');
+  assert.equal(look.padding, '0px', 'the bar has no outer padding');
+  assert.equal(look.shadow, 'none', 'the bar has no outer shadow');
+  for (const k of look.kids) {
+    assert.ok(Math.abs(k.height - closed.search.height) <= 1, `each control is as tall as Search (${k.height} vs ${closed.search.height})`);
+    assert.notEqual(k.border, '0px', 'each control has its own border');
+    assert.notEqual(k.bg, 'rgba(0, 0, 0, 0)', 'each control has its own background, so it reads over busy tiles');
+  }
+  const gaps = list => list.slice(1).map((k, i) => Math.round(k.left - list[i].right));
+  assert.ok(look.tools.length >= 2, 'the right-hand controls are measured');
+  assert.deepEqual([...new Set(gaps(look.kids))], [...new Set(gaps(look.tools))], 'the gaps between controls match the right-hand controls');
+  assert.ok(look.glyph.width >= 16 && look.glyph.height >= 16 && look.glyph.style === 'solid' && parseFloat(look.glyph.border) >= 1, `the info toggle draws a visible circle (${JSON.stringify(look.glyph)})`);
   assert.ok(closed.aside.width <= 480, `the collapsed overlay is compact (${closed.aside.width}px)`);
   await shot('reorganise-collapsed');
 
