@@ -110,7 +110,7 @@ test('the reorganise overlay is the switcher and an info toggle; its details ope
     ${mount}
     ${measure}
   `);
-  assert.deepEqual(closed.buttons, ['Original', 'A', 'B', 'i', 'Apply A', 'Cancel']);
+  assert.deepEqual(closed.buttons, ['Original', 'A', 'B', 'i', 'Apply']);
   assert.equal(closed.expanded, 'false');
   assert.equal(closed.details, null);
   assert.equal(closed.textareas, 0);
@@ -128,7 +128,7 @@ test('the reorganise overlay is the switcher and an info toggle; its details ope
     const glyph = document.querySelector('.hive-reorg-info-glyph');
     const g = glyph.getBoundingClientRect(), gs = getComputedStyle(glyph);
     const flat = el => { const s = getComputedStyle(el); return { name: el.className || el.textContent, border: s.borderTopStyle === 'none' || s.borderTopColor === 'rgba(0, 0, 0, 0)' ? '0px' : s.borderTopWidth, bg: s.backgroundColor }; };
-    const inner = [bar.querySelector('.hive-reorg-switch'), bar.querySelector('.hive-reorg-info'), [...bar.querySelectorAll('.hive-btn')].find(b => b.textContent === 'Cancel'), ...bar.querySelectorAll('.hive-reorg-switch button[aria-pressed="false"]')].map(flat);
+    const inner = [bar.querySelector('.hive-reorg-switch'), bar.querySelector('.hive-reorg-info'), ...bar.querySelectorAll('.hive-reorg-switch button[aria-pressed="false"]')].map(flat);
     const primary = getComputedStyle(bar.querySelector('.hive-btn-primary'));
     return { border: css.borderTopWidth, style: css.borderTopStyle, radius: css.borderTopLeftRadius, bg: css.backgroundColor, shadow: css.boxShadow, search: { border: sc.borderTopWidth, radius: sc.borderTopLeftRadius, bg: sc.backgroundColor }, inner, primaryBg: primary.backgroundColor, seps: bar.querySelectorAll('.hive-reorg-sep').length, glyph: { width: g.width, height: g.height, border: gs.borderTopWidth, style: gs.borderTopStyle } };
   `);
@@ -144,6 +144,19 @@ test('the reorganise overlay is the switcher and an info toggle; its details ope
   assert.notEqual(look.primaryBg, 'rgba(0, 0, 0, 0)', 'Apply is the filled action');
   assert.equal(look.seps, 2, 'thin dividers separate the tabs, the info toggle and the actions');
   assert.ok(look.glyph.width >= 16 && look.glyph.height >= 16 && look.glyph.style === 'solid' && parseFloat(look.glyph.border) >= 1, `the info toggle draws a visible circle (${JSON.stringify(look.glyph)})`);
+  const original = await run(`
+    t.ui.setForm('reorg:live', { headId: 'ws', latestId: 'round1', roundId: 'round1', side: 'original' });
+    ${mount}
+    const buttons = [...document.querySelectorAll('.hive-reorg-bar button')];
+    const s = getComputedStyle(buttons.at(-1));
+    const out = { buttons: buttons.map(b => b.textContent), bg: s.backgroundColor, border: s.borderTopStyle === 'none' || s.borderTopColor === 'rgba(0, 0, 0, 0)' ? '0px' : s.borderTopWidth };
+    t.ui.setForm('reorg:live', { headId: 'ws', latestId: 'round1', roundId: 'round1', side: 'A' });
+    ${mount}
+    return out;
+  `);
+  assert.deepEqual(original.buttons, ['Original', 'A', 'B', 'i', 'Cancel'], 'on Original the action is Cancel');
+  assert.equal(original.bg, 'rgba(0, 0, 0, 0)', 'Cancel is not filled');
+  assert.equal(original.border, '0px', 'Cancel has no border of its own');
   assert.ok(closed.aside.width <= 480, `the collapsed overlay is compact (${closed.aside.width}px)`);
   await shot('reorganise-collapsed');
 

@@ -94,7 +94,7 @@ test('a new round resets the switcher to Original, and the view key follows the 
   assert.equal(switcherState(two, { ...form, latestId: 'r2', roundId: 'r1', side: 'A' }).round.id, 'r1');
 });
 
-test('the switcher flips the view and Apply applies the side shown', (t) => {
+test('the switcher flips the view: Apply applies the side shown, and on Original the action is Cancel', (t) => {
   const f = harness(t);
   const beads = live();
   const cell = session(beads);
@@ -102,15 +102,41 @@ test('the switcher flips the view and Apply applies the side shown', (t) => {
   const button = (panel, text) => byTag(panel, 'button').find((b) => b.textContent === text);
   let panel = draw();
   assert.equal(button(panel, 'Original').getAttribute('aria-pressed'), 'true');
-  assert.ok(button(panel, 'Keep original'));
+  assert.deepEqual(byTag(panel, 'button').map((b) => b.textContent), ['Original', 'A', 'B', 'i', 'Cancel']);
+  assert.equal(button(panel, 'Apply'), undefined);
   assert.doesNotMatch(panel.textContent, /Choose by/);
   fire(button(panel, 'B'), 'click');
   panel = draw();
   assert.equal(button(panel, 'B').getAttribute('aria-pressed'), 'true');
-  fire(button(panel, 'Apply B'), 'click');
+  assert.deepEqual(byTag(panel, 'button').map((b) => b.textContent), ['Original', 'A', 'B', 'i', 'Apply']);
+  const apply = button(panel, 'Apply');
+  assert.equal(apply.getAttribute('aria-label'), 'Apply B');
+  assert.match(apply.getAttribute('class'), /hive-btn-primary/);
+  fire(apply, 'click');
   assert.deepEqual(f.sent.at(-1)[0], { cellId: 'cell', headId: 'head', type: 'hive-reorg-apply', roundId: 'r1', side: 'B' });
   f.sent.at(-1)[1]({ ok: true });
   assert.equal(f.forms[formKey('cell')], null);
+});
+
+test('Cancel on Original ends the comparison, and Stop stays while the first pair is drafted', (t) => {
+  const f = harness(t);
+  const beads = live();
+  const cell = session(beads);
+  f.ctx.ui.setForm(formKey('cell'), { headId: 'head', latestId: 'r1', roundId: 'r1', side: 'original' });
+  const panel = reorganisePanel(f.ctx, cell, beads, switcherState(cell, f.forms[formKey('cell')]));
+  const cancel = byTag(panel, 'button').find((b) => b.textContent === 'Cancel');
+  assert.doesNotMatch(cancel.getAttribute('class'), /hive-btn-primary/);
+  fire(cancel, 'click');
+  assert.deepEqual(f.sent.at(-1)[0], { cellId: 'cell', headId: 'head', type: 'hive-reorg-cancel' });
+  f.sent.at(-1)[1]({ ok: true });
+  assert.equal(f.forms[formKey('cell')], null);
+
+  const drafting = { ...cell, reorganise: { head: { headId: 'head', rounds: [{ id: 'r1', state: 'generating' }] } } };
+  f.ctx.ui.setForm(formKey('cell'), { headId: 'head', side: 'original' });
+  const waiting = reorganisePanel(f.ctx, drafting, beads, switcherState(drafting, f.forms[formKey('cell')]));
+  assert.deepEqual(byTag(waiting, 'button').map((b) => b.textContent), ['i', 'Stop']);
+  fire(byTag(waiting, 'button').find((b) => b.textContent === 'Stop'), 'click');
+  assert.equal(f.sent.at(-1)[0].type, 'hive-reorg-cancel');
 });
 
 test('the overlay is the switcher and an info toggle; the details stay collapsed until it is opened', (t) => {
@@ -125,7 +151,7 @@ test('the overlay is the switcher and an info toggle; the details stay collapsed
   assert.equal(byTag(panel, 'textarea').length, 0);
   assert.equal(byTag(panel, 'ul').length, 0);
   assert.doesNotMatch(panel.textContent, /By layer|Choose by|Interface \(4\)/);
-  assert.deepEqual(byTag(panel, 'button').map((b) => b.textContent), ['Original', 'A', 'B', 'i', 'Apply A', 'Cancel']);
+  assert.deepEqual(byTag(panel, 'button').map((b) => b.textContent), ['Original', 'A', 'B', 'i', 'Apply']);
 
   fire(info(), 'click');
   assert.equal(f.prefs.open, true);
@@ -169,8 +195,20 @@ test('a drifted proposal warns and offers Regenerate, and Apply still uses the r
   const regenerate = byTag(panel, 'button').find((b) => b.textContent === 'Regenerate');
   fire(regenerate, 'click');
   assert.equal(f.sent.at(-1)[0].type, 'hive-reorg-revise');
-  const confirm = byTag(panel, 'button').find((b) => b.textContent === 'Apply A');
+  const confirm = byTag(panel, 'button').find((b) => b.textContent === 'Apply');
   assert.equal(confirm.getAttribute('disabled'), null);
+});
+
+test('Apply is disabled while the shown proposal no longer fits', (t) => {
+  const f = harness(t);
+  const beads = live();
+  const cell = session(beads);
+  const gone = { ...beads, head: { ...beads.head, status: 'closed' } };
+  f.ctx.ui.setForm(formKey('cell'), { headId: 'head', latestId: 'r1', roundId: 'r1', side: 'A' });
+  const panel = reorganisePanel(f.ctx, cell, gone, switcherState(cell, f.forms[formKey('cell')]));
+  const apply = byTag(panel, 'button').find((b) => b.textContent === 'Apply');
+  assert.notEqual(apply.getAttribute('disabled'), null);
+  assert.match(apply.getAttribute('title'), /no longer fits/);
 });
 
 test('Reorganise is offered only for a cluster with enough open work, or one already being reorganised', () => {

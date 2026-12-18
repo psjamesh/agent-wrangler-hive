@@ -82,6 +82,7 @@ export function reorganisePanel(ctx, cell, beads, state) {
     if (!text) { ctx.notice('Say what to change about these proposals.'); return; }
     send2({ type: 'hive-reorg-revise', feedback: text, side: state.side === 'original' ? null : state.side, roundId: state.round?.id || null }, () => set({ feedback: '', side: 'original' }));
   };
+  const cancel = () => send2({ type: 'hive-reorg-cancel' }, () => ui.setForm(k, null));
   const retry = () => send2({ type: 'hive-reorg-revise', roundId: state.latest.id });
   const regenerate = () => send2({ type: 'hive-reorg-revise', feedback: 'The work changed while comparing. Make a fresh pair for the cluster as it is now.', roundId: state.round?.id || null }, () => set({ side: 'original' }));
   const status = generating
@@ -106,7 +107,6 @@ export function reorganisePanel(ctx, cell, beads, state) {
   const deadline = req?.state === 'open' && req.expiresAt
     ? h('p', { class: 'hive-muted hive-reorg-deadline' }, `Choose by ${clock(req.expiresAt)} (about ${minutesLeft(req.expiresAt)} min). If nothing is chosen, the cluster stays as it is.`)
     : null;
-  const label = state.side === 'original' ? 'Keep original' : `Apply ${state.side}`;
   const open = ui.reorgDetailsOpen?.() === true;
   const attention = Boolean(shown && (!shown.live.ok || shown.live.stale));
   const detailsId = `hive-reorg-details-${cell.id}`;
@@ -136,8 +136,9 @@ export function reorganisePanel(ctx, cell, beads, state) {
       switcher ? sep() : null,
       info,
       sep(),
-      state.round ? h('button', { type: 'button', class: 'hive-btn hive-btn-primary', onclick: confirm, disabled: busy || unfit, title: unfit ? 'This proposal no longer fits the cluster. Open the details (i) for why.' : undefined, 'data-focus-key': 'reorg-confirm' }, label) : null,
-      h('button', { type: 'button', class: 'hive-btn', onclick: () => send2({ type: 'hive-reorg-cancel' }, () => ui.setForm(k, null)), disabled: busy }, state.round ? 'Cancel' : 'Stop')));
+      state.round && state.side !== 'original'
+        ? h('button', { type: 'button', class: 'hive-btn hive-btn-primary', onclick: confirm, disabled: busy || unfit, 'aria-label': `Apply ${state.side}`, title: unfit ? 'This proposal no longer fits the cluster. Open the details (i) for why.' : `Apply proposal ${state.side}`, 'data-focus-key': 'reorg-action' }, 'Apply')
+        : h('button', { type: 'button', class: 'hive-btn', onclick: cancel, disabled: busy, title: state.round ? 'Leave the cluster as it is' : undefined, 'data-focus-key': 'reorg-action' }, state.round ? 'Cancel' : 'Stop')));
 }
 
 export function startReorganise(ctx, cell, headId) {
