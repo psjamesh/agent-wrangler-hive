@@ -131,6 +131,13 @@ for (const sizes of [[2, 2, 4, 2], [2, 2, 2], [3, 3, 3]]) {
   });
 }
 
+test('hub: when neighbouring heads block a triangle, a small spoke bends rather than running straight where it can', () => {
+  const layout = layoutCell({ kids: kidsOf(hubFixture([3, 4, 2, 3, 2])), rootId: 'root', style: 'hub' });
+  assertHub(layout);
+  const straight = spokes(layout, 'X').filter((spoke) => spoke.length >= 3 && inLine(spoke));
+  assert.ok(straight.length <= 1, `straight spokes: ${JSON.stringify(straight)}`);
+});
+
 test('hub: a crowded hub still places new work, attached, without moving anything', () => {
   const beads = hubFixture([3, 4, 2, 5, 3, 4]);
   const saved = layoutCell({ kids: kidsOf(beads), rootId: 'root', style: 'hub' }).positions;

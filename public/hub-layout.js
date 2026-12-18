@@ -116,8 +116,13 @@ export function placeHubFamily({ family, parents, group, positions, occ, skip, a
     const reserved = (p) => (hubAt && ring(p).some((n) => dist(n, hubAt) === 1 && !owner.has(key(n))) ? 1 : 0);
     const mine = (p) => ring(p).filter((n) => owner.get(key(n)) === g).length;
     const near = (p) => DISC.filter((o) => span(o) === 2).filter((o) => { const x = owner.get(key({ q: p.q + o.q, r: p.r + o.r })); return x !== undefined && x !== g; }).length;
+    const line = (p) => {
+      const pts = [...members.filter((m) => positions[m]).map((m) => positions[m]), p];
+      return pts.length >= 3 && ['q', 'r', 's'].some((axis) => new Set(pts.map((x) => (axis === 's' ? -x.q - x.r : x[axis]))).size === 1) ? 1 : 0;
+    };
     const rank = (a, b) => dist(a, h) - dist(b, h)
       || mine(b) - mine(a)
+      || line(a) - line(b)
       || (away ? dist(b, away) - dist(a, away) : 0)
       || near(a) - near(b)
       || reserved(a) - reserved(b)
