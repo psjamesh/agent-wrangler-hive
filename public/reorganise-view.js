@@ -1,4 +1,5 @@
 import { h } from './dom.js';
+import { countdown } from './countdown.js';
 import { livePlan, previewBeads, compareProposals, describeChanges, isGhost, reorgScope, splitAllowed } from './reorganise-plan.js';
 
 // Owns the whole mapping from live cells to the Original / A / B view: A and
@@ -46,7 +47,6 @@ export function viewKey(cell, form) {
   return [state.headId, state.round?.id || null, state.side, state.latest.id, state.latest.state];
 }
 
-const minutesLeft = (at) => Math.max(0, Math.round((at - Date.now()) / 60000));
 const clock = (at) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
 export function reorganisePanel(ctx, cell, beads, state) {
@@ -105,7 +105,7 @@ export function reorganisePanel(ctx, cell, beads, state) {
       shown.live.stale ? h('p', { class: 'hive-warning' }, 'The cluster changed since this proposal: applying it uses the rebased version, or ', h('button', { type: 'button', class: 'hive-link-btn', onclick: regenerate, disabled: busy || generating }, 'Regenerate'), '.') : null]
     : plans && scopeLive?.scope ? h('p', { class: 'hive-muted' }, compareProposals(scopeLive.scope, plans.A, plans.B).join(' ')) : null;
   const deadline = req?.state === 'open' && req.expiresAt
-    ? h('p', { class: 'hive-muted hive-reorg-deadline' }, `Choose by ${clock(req.expiresAt)} (about ${minutesLeft(req.expiresAt)} min). If nothing is chosen, the cluster stays as it is.`)
+    ? h('p', { class: 'hive-muted hive-reorg-deadline' }, `Choose by ${clock(req.expiresAt)} (`, countdown(req.expiresAt), '). If nothing is chosen, the cluster stays as it is.')
     : null;
   const open = ui.reorgDetailsOpen?.() === true;
   const attention = Boolean(shown && (!shown.live.ok || shown.live.stale));

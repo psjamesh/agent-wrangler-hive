@@ -1637,6 +1637,20 @@ for (const action of ['answer', 'dismiss']) for (const list of [false, true]) te
   assert.equal(after.attributes.tabindex, '-1');
 });
 
+test('a timed request card shows a countdown and an untimed one does not', t => {
+  const f = fixture(t), r = { id: 'hreq_timed0000000', title: 'Pick A or B', body: 'Choose', state: 'open', audience: 'human', revision: 1, routeRevision: 1, contentRevision: 1 };
+  const draw = request => requestCard(request, { cell: f.cell, graph: {}, api: {}, ui: f.ui, ctx: { busy: () => false, send() {}, notice() {} } });
+  const timer = card => card.querySelector('.hive-countdown');
+  assert.equal(timer(draw(r)), null);
+  const card = draw({ ...r, expiresAt: Date.now() + 12 * 60000 - 500 });
+  assert.equal(timer(card).textContent, '12 min left');
+  assert.equal(timer(card).attributes.role, 'timer');
+  assert.match(card.textContent, /Needs you · 12 min left/);
+  assert.equal(timer(draw({ ...r, expiresAt: Date.now() + 30500 })).textContent, '31 seconds left');
+  assert.equal(timer(draw({ ...r, expiresAt: Date.now() - 1 })).textContent, 'Expired');
+  assert.equal(timer(draw({ ...r, state: 'resolved', expiresAt: Date.now() + 60000 })), null);
+});
+
 test('request option buttons answer once with optional note and preserve drafts on stale rejection', t => {
   const f = fixture(t), r = { id: 'hreq_123456789abc', title: 'API?', body: 'Choose', state: 'open', audience: 'human', revision: 1, routeRevision: 1, contentRevision: 1, options: [{ id: 'keep', label: 'Keep (Recommended)', description: 'Compatibility' }, { id: 'replace', label: 'Replace' }] };
   const draw = request => requestCard(request, { cell: f.cell, graph: {}, api: {}, ui: f.ui, ctx: { busy: () => false, send: (frame, opts) => { f.sent.push(frame); f.replies.push(opts); }, notice() {} } });

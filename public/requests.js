@@ -3,6 +3,7 @@ import { h, markdown, relativeTime, sessionReference, linkBeads } from './dom.js
 import { beadLinkOptions } from './bead-links.js';
 import { messageImages, imageComposer, imageDraft } from './attachments.js';
 import { hiveLink, openHiveLink } from './deep-links.js';
+import { countdown } from './countdown.js';
 export { needsHuman, withHiveName } from './request-state.js';
 
 const forms = new WeakMap();
@@ -245,7 +246,7 @@ export function requestCard(r, { cell, graph, api, ui, ctx, links = null }) {
   const focusFallback = { focusFallback: `request-card:${r.id}`, focusFinal: `request-list:${cell.id}` };
   const out = h('article', { class: 'hive-request', tabindex: -1, 'data-focus-key': `request-card:${r.id}`, dataset: { requestId: r.id, focusFinal: `request-list:${cell.id}` }, 'aria-label': `Request: ${display.title}` },
     linked(h('h4', {}, display.title)),
-    h('p', { class: 'hive-muted' }, `${author} · ${relativeTime(r.createdAt)} · ${r.state === 'open' ? r.audience === 'queen' ? 'Worker request · Waiting for queen' : 'Needs you' : r.state}${display.questions ? ` · ${questionCount(r)}` : ''}`),
+    h('p', { class: 'hive-muted' }, `${author} · ${relativeTime(r.createdAt)} · ${r.state === 'open' ? r.audience === 'queen' ? 'Worker request · Waiting for queen' : 'Needs you' : r.state}${display.questions ? ` · ${questionCount(r)}` : ''}`, r.state === 'open' && r.expiresAt ? [' · ', countdown(r.expiresAt)] : null),
     r.warning ? h('p', { class: 'hive-warning' }, r.warning) : null,
     r.subjectPin ? h('p', { class: r.subjectObservation?.revision && r.subjectObservation.revision !== r.subjectPin.revision ? 'hive-warning' : 'hive-muted' }, r.subjectPin.url ? h('a', { href: r.subjectPin.url, target: '_blank', rel: 'noopener noreferrer' }, requestSubjectText(r)) : `${r.subjectPin.path} · ${requestSubjectText(r)}`) : null,
     md(display.body),
