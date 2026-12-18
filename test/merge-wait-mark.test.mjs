@@ -83,7 +83,7 @@ test('the merge mark is a filled red rocket and both rockets are in the legend',
   const key = legend(false).textContent;
   assert.match(key, /waiting for your merge decision \(click to answer\)/);
   assert.match(key, /delivery in progress, not waiting on you/);
-  assert.match(legend(false).querySelector('span').attributes.title, /red rocket/);
+  assert.match(legend(false).childNodes.find(n => n.attributes?.class === 'hive-legend-item hive-legend-marks').attributes.title, /red rocket/);
 });
 
 test('clicking the merge mark answers the pending approval in place', t => {

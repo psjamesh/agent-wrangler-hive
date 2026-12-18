@@ -756,20 +756,18 @@ body.light .hive-root { --hive-unread-bg: #edf3fc; }
 .hive-hex-badge { fill: var(--fg-muted, var(--fg)); font-size: 8.5px; }
 
 /* The primary mark: one per item, centred at the bottom, in Agent
-   Wrangler's own status colours and never a workstream hue. Solid red person
-   (an agent waiting for input) and solid green robot (an agent working),
-   each with the theme's paired bar ink; a bare grey cross (waiting
-   on a prerequisite); an outlined grey tick (done), so it never
-   reads as the green of work in progress; grey minus (closed otherwise) and
-   grey pause (deferred). Words are in its title and the tile's name. */
+   Wrangler's own status colours and never a workstream hue. Four colours:
+   green means something is running, blue means something is queued, red
+   means something is blocked and grey means nothing is happening. Filled
+   discs carry the theme's paired bar ink. Words are in its title and the
+   tile's name. */
 .hive-root {
   --hive-pm-person: var(--red, var(--fg));
   --hive-pm-person-ink: var(--bar-on, var(--surface));
   --hive-pm-busy: var(--green, var(--fg));
   --hive-pm-busy-ink: var(--green-bar-on, var(--bar-on, var(--surface)));
-  --hive-pm-waiting: var(--fg-muted, var(--fg));
-  --hive-pm-review: var(--blue, #3467bd);
-  --hive-pm-review-ink: var(--blue-bar-on, var(--bar-on, var(--surface)));
+  --hive-pm-queued: var(--blue, #3467bd);
+  --hive-pm-queued-ink: var(--blue-bar-on, var(--bar-on, var(--surface)));
   --hive-pm-done: var(--fg-muted, var(--fg));
   --hive-pm-quiet: var(--fg-muted, var(--fg));
 }
@@ -780,19 +778,30 @@ body.light .hive-root { --hive-unread-bg: #edf3fc; }
 .hive-pm-approved .hive-pm-glyph { stroke: var(--hive-pm-quiet); }
 .hive-pm-glyph { fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .hive-pm-pr .hive-pm-bg,
+.hive-pm-ci-failed .hive-pm-bg,
+.hive-pm-review-stale .hive-pm-bg,
 .hive-pm-merge .hive-pm-bg,
 .hive-pm-person .hive-pm-bg { fill: var(--hive-pm-person); stroke: var(--hive-pm-person); }
 .hive-pm-pr .hive-pr-glyph { fill: var(--hive-pm-person-ink); stroke: none; }
+.hive-pm-ci-failed .hive-pm-glyph,
+.hive-pm-review-stale .hive-pm-glyph,
 .hive-pm-merge .hive-pm-glyph,
 .hive-pm-person .hive-pm-glyph { stroke: var(--hive-pm-person-ink); }
+.hive-pm-untracked .hive-pm-line { stroke: var(--hive-pm-person); }
 .hive-merge-request > .hive-muted { margin: 0 0 6px; }
+.hive-pm-ci-running .hive-pm-bg,
 .hive-pm-review-working .hive-pm-bg,
 .hive-pm-job .hive-pm-bg,
 .hive-pm-busy .hive-pm-bg { fill: var(--hive-pm-busy); stroke: var(--hive-pm-busy); }
+.hive-pm-ci-running .hive-pm-glyph,
 .hive-pm-review-working .hive-pm-glyph,
 .hive-pm-job .hive-pm-glyph,
 .hive-pm-busy .hive-pm-glyph { stroke: var(--hive-pm-busy-ink); }
-.hive-pm-waiting .hive-pm-line { stroke: var(--hive-pm-waiting); }
+.hive-pm-waiting .hive-pm-line,
+.hive-pm-recorded-wait .hive-pm-line,
+.hive-pm-pickup .hive-pm-line { stroke: var(--hive-pm-queued); }
+.hive-pm-review-pending .hive-pm-bg { fill: var(--hive-pm-queued); stroke: var(--hive-pm-queued); }
+.hive-pm-review-pending .hive-pm-glyph { stroke: var(--hive-pm-queued-ink); }
 .hive-pm-done .hive-pm-line { stroke: var(--hive-pm-done); }
 .hive-pm-glint { fill: none; stroke: var(--surface); stroke-width: 1.1; stroke-linecap: round; }
 
@@ -1737,14 +1746,6 @@ span.hive-bead-reference { text-decoration: underline dotted; text-underline-off
 .hive-file-chip { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; max-width: 100%; padding: 4px 8px; border: 1px solid var(--border, #8886); border-radius: 8px; background: var(--surface-2, #8881); font-size: 12px; }
 .hive-file-name { font-weight: 600; overflow-wrap: anywhere; }
 .hive-file-text { margin: 0; max-height: 78vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; }
-
-.hive-pm-untracked .hive-pm-line { stroke: var(--warn-fg, #b45309); }
-
-.hive-pm-review-pending .hive-pm-bg { fill: var(--hive-pm-review); stroke: var(--hive-pm-review); }
-.hive-pm-review-pending .hive-pm-glyph { stroke: var(--hive-pm-review-ink); }
-.hive-pm-review-stale .hive-pm-bg { fill: var(--warn-fg, #b45309); stroke: var(--warn-fg, #b45309); }
-.hive-pm-review-stale .hive-pm-glyph { stroke: var(--hive-pm-person-ink); }
-.hive-pm-pickup .hive-pm-line { stroke: var(--hive-pm-busy); }
 
 .hive-conversation-ring { fill: none; stroke: none; pointer-events: none; }
 .hive-hex.is-conversation-related .hive-conversation-ring { stroke: #70c7d4; stroke-width: 2.5; stroke-dasharray: 5 4; }
