@@ -316,8 +316,12 @@ function tileCounters(counters, y, maxWidth = Infinity) {
   return { el };
 }
 
-export function pickupIcon() {
+function pickupIcon() {
   return h('svg:svg', { class: 'hive-pickup-icon', viewBox: '-5 -5 10 10', width: '12', height: '12', 'aria-hidden': 'true', focusable: 'false' }, h('svg:path', { d: COUNTER_SHAPES.pickup }));
+}
+
+export function pickupBadge(count, title) {
+  return h('span', { class: 'hive-pickup', role: 'img', title, 'aria-label': title }, pickupIcon(), String(count));
 }
 
 export function primaryMark(kind, title, x = 0, y = 0, scale = 1) {

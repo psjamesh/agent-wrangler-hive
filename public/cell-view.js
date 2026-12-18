@@ -17,8 +17,7 @@ import { waitingItems, waitingSection, openWaitingMenu } from './waiting-view.js
 import { isPrReviewWait, isMergeWait, mergeApproved } from './waiting-model.js';
 import { prSummary, pullRequestsSection } from './pr-view.js';
 import { h, syncChildren, markdown, safeHref, relativeTime } from './dom.js';
-import { hexPath, primaryMark, fitLines } from './hex-grid.js';
-import { pickupBadge } from './global-inbox.js';
+import { hexPath, primaryMark, fitLines, pickupBadge } from './hex-grid.js';
 import {
   sessionLabel, statusDot, STATUS_TEXT, childrenMap, agentSummary, capturedAgentSummary, cellBeadIds, waitingOn, workCounts, countsSentence, closedLabel, isDone, displayStatus, recordedWait, STATUS_LABEL, shortBeadId,
 } from './model.js';

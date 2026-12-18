@@ -1,5 +1,5 @@
 import { schedulesView } from './routine-view.js';
-import { inboxRows, needsRows, mergeRows, inboxRow, previewReferences, inboxFilters, inboxTotals, pickupBadge, searchedInbox, searchStatus, marked, orderInboxTopics } from './global-inbox.js';
+import { inboxRows, needsRows, mergeRows, inboxRow, previewReferences, inboxFilters, inboxTotals, searchedInbox, searchStatus, marked, orderInboxTopics } from './global-inbox.js';
 import { searchTerms, topicMatches } from './inbox-search.js';
 import { beadReferences } from './bead-references.js';
 import { requestCard, needsHuman, appendRequestAnswer } from './requests.js';
@@ -11,6 +11,7 @@ import { imageDraft, imageComposer, messageImages } from './attachments.js';
 import { composerResizeHandle } from './composer-resize.js';
 import { conversationInputs } from './view-inputs.js';
 import { h, syncChildren, markdown, relativeTime, sessionReference, linkBeads } from './dom.js';
+import { pickupBadge } from './hex-grid.js';
 import { hiveLink, openHiveLink } from './deep-links.js';
 import { reactionGlyph } from './reaction-glyphs.js';
 

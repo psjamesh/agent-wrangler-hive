@@ -1,5 +1,5 @@
 import { requestDisplay, questionCount, awaitingPickup, pickupTooltip } from './request-state.js';
-import { pickupIcon } from './hex-grid.js';
+import { pickupBadge } from './hex-grid.js';
 import { compareTopics } from './topic-order.js';
 import { h, relativeTime, linkBeads } from './dom.js';
 import { beadLinkOptions } from './bead-links.js';
@@ -208,10 +208,6 @@ export function globalInbox(ctx, cells) {
       h('div', { class: 'hive-inbox-toolbar' }, searchStatus(query, rows, found), filters), list));
 }
 
-
-export function pickupBadge(count, title) {
-  return h('span', { class: 'hive-pickup', role: 'img', title, 'aria-label': title }, pickupIcon(), String(count));
-}
 
 export function inboxTotals(counts) {
   return [counts.needs ? [needsBadge(counts.needs), ' needs you · '] : null, counts.pickup ? [pickupBadge(counts.pickup, counts.pickupTitle), ' · '] : null, messageCount(counts.human)].filter(Boolean);
