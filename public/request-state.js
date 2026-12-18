@@ -26,3 +26,31 @@ export function requestDisplay(r) {
   });
   return out;
 }
+
+export function notificationExcerpt(value, limit) {
+  const text = String(value || '')
+    .replace(/^\s*(`{3,}|~{3,}).*$/gm, '')
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/^\s{0,3}(?:(?:#{1,6}\s+|>\s*|[-+*]\s+|\d+[.)]\s+)\s*)+/gm, '')
+    .replace(/(`+|\*\*|__|~~)(.*?)\1/g, '$2')
+    .replace(/(^|[\s(])([*_])(.+?)\2(?=$|[\s.,!?;)])/g, '$1$3')
+    .replace(/\s+/g, ' ').trim();
+  const characters = Array.from(text);
+  if (characters.length <= limit) return text;
+  const words = text.split(' '), excerpt = [];
+  let length = 0;
+  for (const word of words) {
+    const next = length + (excerpt.length ? 1 : 0) + Array.from(word).length;
+    if (next > limit - 1) break;
+    excerpt.push(word);
+    length = next;
+  }
+  return `${excerpt.length ? excerpt.join(' ') : characters.slice(0, limit - 1).join('')}…`;
+}
+
+export function requestSubtitle({ hive = null, topic = null, title = null } = {}) {
+  const name = notificationExcerpt(hive, 40);
+  const plainTopic = notificationExcerpt(topic, 200);
+  const where = plainTopic && plainTopic !== notificationExcerpt(title, 200) ? notificationExcerpt(plainTopic, 60) : '';
+  return [name, where].filter(Boolean).join(' · ');
+}

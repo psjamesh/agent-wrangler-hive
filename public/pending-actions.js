@@ -1,6 +1,6 @@
 import { hiveLink, openHiveLink } from './deep-links.js';
 import { requestHiveTitle } from './model.js';
-import { requestSubtitle } from './requests.js';
+import { requestSubtitle } from './request-state.js';
 
 export const TIMEOUT_TEXT = 'No reply from the server yet. The action may still complete; check before repeating it.';
 
