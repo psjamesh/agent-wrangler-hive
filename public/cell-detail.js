@@ -29,11 +29,11 @@ function currentRequests(cell, held) {
 
 export function overlayDetail(cell, got) {
   if (!got) return { ...cell, detailLoading: true };
-  if (got.key === cell.detailKey) return { ...cell, messages: got.messages, requests: got.requests };
+  if (got.key === cell.detailKey) return { ...cell, messages: got.messages, requests: got.requests, detailShown: got.key };
   const fresh = byId(cell.messages || []);
   const known = new Set(got.messages.map((m) => m.id));
   const messages = [...got.messages.map((m) => fresh.get(m.id) || m), ...(cell.messages || []).filter((m) => !known.has(m.id))];
-  return { ...cell, messages, requests: currentRequests(cell, got.requests) };
+  return { ...cell, messages, requests: currentRequests(cell, got.requests), detailShown: got.key };
 }
 
 export function createCellDetails({ send, onChange, now = () => Date.now(), later = (fn, ms) => setTimeout(fn, ms), cancel = (t) => clearTimeout(t) }) {

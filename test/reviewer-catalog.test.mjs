@@ -143,13 +143,20 @@ for (const tier of [{ minQuality: -1 }, { minQuality: 101 }, { minQuality: '70' 
 test('graph projects a refreshed front for the settings preview and caches concurrent reads', async () => {
   const f = fixture(), manifest = createManifest({ dir: '.' });
   const front = { read: '2026-11-01', front: [{ agent: 'claude', model: 'opus', effort: 'high', usd: 2, quality: 85 }] };
-  let calls = 0;
-  f.host.agents.front = async () => { calls++; return front; };
+  const calls = [];
+  f.host.agents.front = async (options) => { calls.push(options); return front; };
   manifest.graph({ host: f.host });
   manifest.graph({ host: f.host });
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(manifest.graph({ host: f.host }).hive.reviewerFront, front);
-  assert.equal(calls, 1);
+  const graph = manifest.graph({ host: f.host }).hive;
+  assert.deepEqual(graph.reviewerFront, front);
+  assert.equal(calls.filter(o => o === undefined).length, 1);
+  const queenReads = calls.filter(o => o?.agents?.length === 1).length;
+  assert(queenReads > 0);
+  assert.deepEqual(graph.queenRatings.agents.claude, front.front);
+  manifest.graph({ host: f.host });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.filter(o => o?.agents?.length === 1).length, queenReads);
 });
 
 test('modern graph refresh computes eligible fronts from its fresh catalogue', async () => {

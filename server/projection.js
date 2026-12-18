@@ -226,6 +226,7 @@ export function projectForGraph({ runtime, snapshot }) {
 }
 
 const DETAIL_FIELDS = ['messages', 'requests'];
+const CONVERSATION_FIELDS = ['threads', 'threadsAfter', 'threadsTruncated', 'inbox', 'requestCounts', 'topicRelations'];
 const requestMark = (r) => ({
   id: r.id, cellId: r.cellId, threadId: r.threadId, messageId: r.messageId, state: r.state,
   ...(r.answer ? { answer: { author: r.answer.author } } : {}),
@@ -239,10 +240,13 @@ const requestMark = (r) => ({
 // request that needs the human; every other request keeps the state a
 // pending action card settles on. detailKey names the full messages and
 // requests, which the open hive reads through hive-cell-detail.
+// conversationKey names the rest of what the conversation view reads, so
+// the browser can tell when to redraw without serialising the conversation.
 export function compactCell(cell) {
   if (!Array.isArray(cell.messages)) return { cell, detail: null };
   const detail = Object.fromEntries(DETAIL_FIELDS.map((k) => [k, cell[k]]));
   const key = createHash('sha256').update(JSON.stringify(detail)).digest('hex').slice(0, 24);
+  const conversationKey = createHash('sha256').update(JSON.stringify(CONVERSATION_FIELDS.map((k) => cell[k] ?? null))).digest('hex').slice(0, 24);
   const topics = new Map((cell.threads || []).map((t) => [t.id, t]));
   const { pinned } = pinnedMessages(cell.messages, [...(cell.inbox?.human?.ids || []), ...(cell.inbox?.queen?.ids || [])], cell.requests || {}, (id, k) => topics.get(id)?.awaiting?.[k]?.newest.id);
   const messages = cell.messages.filter(pinned);
@@ -252,7 +256,7 @@ export function compactCell(cell) {
   const requests = Object.fromEntries(all.filter(kept));
   const requestMarks = Object.fromEntries(all.filter((e) => !kept(e)).map(([id, r]) => [id, requestMark(r)]));
   return {
-    cell: { ...cell, messages, requests, requestMarks, requestTotal: all.length, detailKey: key },
+    cell: { ...cell, messages, requests, requestMarks, requestTotal: all.length, detailKey: key, conversationKey },
     detail: { key, ...detail },
   };
 }
