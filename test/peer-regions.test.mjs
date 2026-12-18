@@ -34,13 +34,10 @@ test('a new nested item grows on its own boundary even beside an earlier ancesto
   for (const [id, pos] of Object.entries(f.saved)) assert.deepEqual(f.layout.positions[id], pos);
 });
 
-test('a new child region attaches beside its parent, not at the map origin, with its cells clear of the parent’s', () => {
+test('a new child region uses a nearest free hex to its parent, not the map origin', () => {
   const f = fixture({ parent: p(100), a: p(101) });
-  const pos = f.layout.positions;
-  const apart = (x, y) => Math.max(Math.abs(x.q - y.q), Math.abs(x.r - y.r), Math.abs(x.q + x.r - y.q - y.r));
-  assert.ok(apart(pos.child, pos.parent) <= 2);
-  assert.ok(apart(pos.child, pos.parent) === 1 || apart(pos.child, pos.a) === 1, 'the child heading touches its parent’s region');
-  assert.ok(apart(pos.b, pos.a) > 1 && apart(pos.b, pos.parent) > 1, 'the child’s own cell does not touch the parent’s');
+  const at = f.layout.positions.child;
+  assert.equal(Math.max(Math.abs(at.q - 100), Math.abs(at.r), Math.abs(at.q + at.r - 100)), 1);
 });
 
 test('dragging a heading carries its subtree while outside regions stay in place', () => {

@@ -1,6 +1,23 @@
-import { key, neighbour, landscapeOffsets, blockedPoints, restPoints, occupiedIn } from './hex-layout.js';
+import { key, neighbour, blockedPoints, restPoints, occupiedIn } from './hex-layout.js';
 import { freeShifts, inRange, span, nearestFree } from './hex-search.js';
 import { attachmentTopology, attachmentState, subtreeMembers, regionBoundary, attachedCandidates, nearestTarget, preservesAttachments } from './region-attachments.js';
+
+const turn = (p) => ({ q: -p.r, r: p.q + p.r });
+
+// The six turns of a round block of `count` hexes, filling each ring around
+// its first hex in order before the next.
+function roundShapes(count) {
+  const radius = Math.ceil(Math.sqrt(count));
+  const all = [];
+  for (let q = -radius; q <= radius; q += 1) for (let r = -radius; r <= radius; r += 1) {
+    const ring = span({ q, r });
+    if (ring <= radius) all.push({ q, r, ring, a: Math.atan2(1.5 * r, Math.sqrt(3) * (q + r / 2)) });
+  }
+  let shape = all.sort((m, n) => m.ring - n.ring || m.a - n.a).slice(0, count).map(({ q, r }) => ({ q, r }));
+  const out = [];
+  for (let i = 0; i < 6; i += 1) { out.push(shape); shape = shape.map(turn); }
+  return out;
+}
 
 export function growAttachedRegion({ members, todo, layout, kids, taken, aspect, carried, automatic, hidden }) {
   const head = members[0], parent = layout.regionParents[head];
@@ -42,37 +59,19 @@ export function growAttachedRegion({ members, todo, layout, kids, taken, aspect,
     }
     return true;
   };
-  const heads = new Set(layout.groupHeads);
-  const owners = () => new Map(Object.entries(positions).filter(([id]) => !hidden.has(id)).map(([id, p]) => [key(p), id]));
-  // In Compact, how many cells of other groups a cell at p would touch. A
-  // head may touch its parent's region and other heads.
-  const foreign = (id, p, at, own = null) => {
-    if (!layout.apart) return 0;
-    let n = 0;
-    for (let d = 0; d < 6; d += 1) {
-      const k = key(neighbour(p, d));
-      const o = own?.has(k) ? null : at.get(k);
-      if (!o || o === id || o === head || layout.parentHead[o] === head || layout.regionParents[o] === head) continue;
-      if (id === head && (o === parent || layout.parentHead[o] === parent || heads.has(o))) continue;
-      n += 1;
-    }
-    return n;
-  };
-  const attachedPlacement = (shape, busy, anchor) => {
+  const attachedPlacement = (shapes, busy, anchor) => {
     const state = attachmentState(layout,kids,positions,hidden,topology);
     const border = state.familyBounds.get(head);
-    const at = layout.apart ? owners() : null;
     let best = null;
-    for (const candidate of attachedCandidates(shape,border,anchor)) {
+    for (const shape of shapes) for (const candidate of attachedCandidates(shape,border,anchor)) {
       const dq=candidate.q-anchor.q,dr=candidate.r-anchor.r;
       const points=shape.map((p)=>({q:p.q+dq,r:p.r+dr}));
       if (!points.every((p)=>inRange(p)&&!busy.has(key(p))&&border.outside(p))) continue;
-      const own=new Set(points.map(key));
-      const touches=todo.reduce((n,id,i)=>n+foreign(id,points[i],at,own),0);
-      if (best && (touches-best.touches || nearestTarget(candidate,best.candidate,anchor))>=0) continue;
+      const spread=points.reduce((n,p)=>n+span({q:p.q-anchor.q,r:p.r-anchor.r}),0);
+      if (best && (spread-best.spread || nearestTarget(candidate,best.candidate,anchor))>=0) continue;
       const extra=Object.fromEntries(todo.map((id,i)=>[id,points[i]]));
       if (!preservesAttachments(layout,kids,{...positions,...extra},hidden,null,hidden,state)) continue;
-      best={candidate,extra,touches};
+      best={candidate,extra,spread};
     }
     return best;
   };
@@ -80,13 +79,13 @@ export function growAttachedRegion({ members, todo, layout, kids, taken, aspect,
   if (!placed.length) {
     if (!parent) return false;
     const anchor=positions[parent];
-    const shape=landscapeOffsets(todo.length,aspect).map((p)=>({q:p.q+anchor.q,r:p.r+anchor.r}));
-    let spot=attachedPlacement(shape,taken,anchor)||attachedPlacement(shape,{has:(k)=>occupiedIn(taken,k)},anchor);
+    const shapes=roundShapes(todo.length).map((s)=>s.map((p)=>({q:p.q+anchor.q,r:p.r+anchor.r})));
+    let spot=attachedPlacement(shapes,taken,anchor)||attachedPlacement(shapes,{has:(k)=>occupiedIn(taken,k)},anchor);
     if (spot) {
       for (const [id,p] of Object.entries(spot.extra)) { positions[id]=p;taken.add(key(p)); }
     } else {
       const own=new Set([...family].filter((id)=>positions[id]).map((id)=>key(positions[id])));
-      spot=attachedPlacement(shape,own,anchor);
+      spot=attachedPlacement(shapes,own,anchor);
       if (!spot || !shifted(spot.extra)) detached(todo, anchor);
     }
     return true;
@@ -97,9 +96,8 @@ export function growAttachedRegion({ members, todo, layout, kids, taken, aspect,
     const border=regionBoundary([...group].filter((id)=>positions[id]&&!hidden.has(id)).map((id)=>positions[id]));
     const baseline=attachmentState(layout,kids,positions,hidden,topology);
     const valid=(p)=>preservesAttachments(layout,kids,{...positions,[id]:p},hidden,null,hidden,baseline);
-    const at=layout.apart?owners():null;
     const ranked=[...border.frontier.values()].filter((p)=>!occupiedIn(taken,key(p)))
-      .sort((a,b)=>Number(taken.has(key(a)))-Number(taken.has(key(b)))||foreign(id,a,at)-foreign(id,b,at)||rank(a,b,anchor));
+      .sort((a,b)=>Number(taken.has(key(a)))-Number(taken.has(key(b)))||rank(a,b,anchor));
     const spot=ranked.find(valid);
     if (spot) {
       positions[id]=spot;taken.add(key(spot));

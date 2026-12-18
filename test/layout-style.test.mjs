@@ -477,17 +477,31 @@ test('a proposal that changes nothing re-lays nothing', async () => {
   assert.equal(placedByPreview(shown.beads, shown.changes, 'ws').size, 0);
 });
 
-test('compact: a re-laid cluster keeps its sub-clusters apart where it can, each in one piece', () => {
-  const beads = hubFixture([3, 4, 2, 5, 3]).concat(cells('X', 3));
-  const layout = layoutCell({ kids: kidsOf(beads), rootId: 'root', style: 'compact' });
-  const touches = contacts(layout).filter(([a, b]) => a !== 'X' && b !== 'X');
-  assert.ok(touches.length <= 6, `cells of different groups touch ${touches.length} times: ${JSON.stringify(touches)}`);
-  for (const head of layout.groupHeads) {
-    const members = layout.order.filter((id) => id === head || layout.parentHead[id] === head);
-    assert.equal(pieces(members.map((id) => layout.positions[id])), 1, `${head} is one piece`);
-  }
-  for (const [head, state] of Object.entries(layout.attachments)) assert.notEqual(state.status, 'detached', `${head} stays attached`);
-});
+const ring = (a, b) => (Math.abs(a.q - b.q) + Math.abs(a.r - b.r) + Math.abs(a.q - b.q + a.r - b.r)) / 2;
+
+// The mean ring of `n` hexes packed ring by ring around a centre.
+function packedMean(n) {
+  let sum = 0, left = n;
+  for (let k = 0; left > 0; k += 1) { const c = Math.min(left, k ? 6 * k : 1); sum += c * k; left -= c; }
+  return sum / n;
+}
+
+for (const [sizes, loose] of [[[3, 4, 2, 5, 3], 3], [[3, 4, 2, 5, 3], 0], [[4, 3, 5, 2, 4, 3], 3], [[3, 4, 2], 0], [[2, 2, 2], 0], [[5, 5], 0]]) {
+  test(`compact: a cluster with sub-clusters of ${sizes.join('/')} and ${loose} loose cells packs tightly around its head`, () => {
+    const beads = hubFixture(sizes).concat(cells('X', loose));
+    const layout = layoutCell({ kids: kidsOf(beads), rootId: 'root', style: 'compact' });
+    const p = layout.positions;
+    const family = layout.order.filter((id) => id === 'X' || layout.parentHead[id] === 'X' || layout.regionParents[layout.parentHead[id]] === 'X');
+    const mean = family.reduce((n, id) => n + ring(p[id], p.X), 0) / family.length;
+    assert.ok(mean <= packedMean(family.length) + 0.15, `mean ring ${mean.toFixed(2)} against ${packedMean(family.length).toFixed(2)} packed`);
+    for (const head of layout.groupHeads.filter((id) => layout.regionParents[id] === 'X')) {
+      const members = layout.order.filter((id) => layout.parentHead[id] === head && id !== head);
+      for (const id of members) assert.equal(ring(p[id], p[head]), 1, `${id} sits beside its head`);
+      assert.equal(pieces([head, ...members].map((id) => p[id])), 1, `${head} is one piece`);
+    }
+    for (const [head, state] of Object.entries(layout.attachments)) assert.notEqual(state.status, 'detached', `${head} stays attached`);
+  });
+}
 
 test('switching Hide done on keeps saved hexes even where done work shown draws the cluster elsewhere', async () => {
   const f = crowdedFixture();

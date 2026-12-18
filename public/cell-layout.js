@@ -118,7 +118,7 @@ export function layoutCell({ kids, rootId, saved = {}, aspect, yieldIds = new Se
       for (const id of todo) { positions[id] = free(anchor, id); claim(id, positions[id]); }
       continue;
     }
-    const skeleton = {order:all,positions,parentHead:group,groupHeads,regionParents:parents,rootId,apart:!hub};
+    const skeleton = {order:all,positions,parentHead:group,groupHeads,regionParents:parents,rootId};
     if (growAttachedRegion({ members, todo, layout:skeleton, kids, taken: occ.taken(members[0]), aspect:ratio, carried, automatic, hidden })) continue;
     if (growPatch({ members, todo, positions, taken: occ.taken(members[0]), aspect: ratio, carried, automatic })) continue;
     const shape = landscapeOffsets(todo.length, ratio);
