@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { cellMetrics } from '../public/cell-metrics.js';
-import { statusDot, STATUS_TEXT, workCounts, childrenMap } from '../public/model.js';
+import { statusDot, STATUS_TEXT, workCounts, childrenMap, sessionNode } from '../public/model.js';
+import { queenRating } from '../public/queen-front.js';
+import { queenAgents, queenRatingsFor } from './helpers/agents.mjs';
 
 const source = fs.readFileSync(new URL('../public/cell-view.js', import.meta.url), 'utf8');
 const h = (tag, attrs, ...children) => ({ tag, attrs, style: {}, children: children.flat(Infinity).filter(n => n != null) });
@@ -12,7 +14,8 @@ const text = node => typeof node === 'string' ? node : node.children.map(text).j
 const load = (name, deps = {}) => vm.runInNewContext(`(${source.match(new RegExp(`function ${name}\\([\\s\\S]*?\\n}\\n`))[0]})`, { h, ...deps });
 const bar = () => h('span', { class: 'hive-progress-inline' });
 const progress = load('headProgress', { countsSentence: () => 'Full progress tooltip', progressBar: bar });
-const queen = load('queenPill', { statusDot, STATUS_TEXT, sessionLabel: () => 'Coordinator', launchState: () => null, relativeTime: () => 'earlier' });
+const weakQueen = load('weakQueen', { queenRating, sessionNode });
+const queen = load('queenPill', { statusDot, STATUS_TEXT, sessionLabel: () => 'Coordinator', launchState: () => null, relativeTime: () => 'earlier', weakQueen });
 
 test('header orders identity, capacity, progress, needs, queen and settings', () => {
   const header = load('cellHeader', {
@@ -37,7 +40,7 @@ test('progress keeps its tooltip and empty state with shorter labels', () => {
 for (const [status, expected] of [['working', 'Queen'], ['idle', 'Queen'], ['needs-you', 'Queen waiting for input'], ['exited', 'Queen stopped'], ['archived', 'Queen archived'], ['missing', 'Queen not on the board']]) {
   test(`queen pill represents ${status}`, () => {
     const cell = { id: 'c', enabled: true, queenSessionId: 'q' };
-    const graph = { sessions: status === 'missing' ? [] : [{ sessionId: 'q', status, archived: status === 'archived' }] };
+    const graph = { sessions: status === 'missing' ? [] : [{ sessionId: 'q', status, archived: status === 'archived', currentModel: 'claude-opus-5-5' }] };
     const pill = queen({ graph, hive: {} }, cell, () => {});
     assert.equal(text(pill), expected);
     assert.match(pill.attrs.title, new RegExp(STATUS_TEXT[statusDot(graph, 'q')]));
@@ -47,13 +50,59 @@ for (const [status, expected] of [['working', 'Queen'], ['idle', 'Queen'], ['nee
 
 test('queen brief and missing-queen warnings remain visible', () => {
   const cell = { id: 'c', enabled: true, queenSessionId: 'q' };
-  const ctx = { graph: { sessions: [{ sessionId: 'q', status: 'working' }] }, hive: {} };
+  const ctx = { graph: { sessions: [{ sessionId: 'q', status: 'working', currentModel: 'claude-opus-5-5' }] }, hive: {} };
   for (const [state, label] of [['failed', 'brief not delivered'], ['uncertain', 'brief unconfirmed']]) {
     cell.activation = { sessionId: 'q', state };
     assert.equal(text(queen(ctx, cell, () => {})), `Queen · ${label}`);
   }
   cell.queenSessionId = null;
   assert.match(text(queen(ctx, cell, () => {})), /no queen/);
+});
+
+const catalog = queenAgents();
+const queenRatings = queenRatingsFor();
+const flag = pill => all(pill).find(n => n.attrs?.class?.startsWith('hive-queen-model-flag'));
+const pillFor = session => queen({ graph: { sessions: [{ sessionId: 'q', status: 'working', agent: 'claude', ...session }] }, hive: { queenRatings }, api: { agents: () => catalog } }, { id: 'c', enabled: true, queenSessionId: 'q' }, () => {});
+
+for (const [name, session, shown] of [
+  ['observed Sonnet over a recorded Fable', { model: 'fable', effort: 'high', currentModel: 'claude-sonnet-5-5' }, 'rated 42 vs 78'],
+  ['Opus at low effort', { model: 'opus', effort: 'low' }, 'rated 37 vs 78'],
+  ['unset model', { model: null }, 'model unknown'],
+  ['Default', { model: 'default' }, 'model unknown'],
+  ['a rated setting under the floor', { agent: 'codex', model: 'gpt-6-luna', effort: 'high' }, 'rated 15 < 55'],
+]) test(`queen pill flags ${name}`, () => {
+  const pill = pillFor(session);
+  assert.equal(text(flag(pill)), `⚠ ${shown}`);
+  assert.match(pill.attrs.class, /is-warn/);
+  assert.match(pill.attrs.title, /Queens should run on a strong setting: (Claude|Codex)'s best measured is \d+ \(Wrangler-bench\)/);
+});
+
+for (const [name, session] of [
+  ['the best setting', { model: 'fable', effort: 'xhigh' }],
+  ['a setting within the margin', { currentModel: 'claude-opus-5-5', effort: 'medium' }],
+  ['an agent the host does not measure', { agent: 'gemini', model: null }],
+]) test(`queen pill does not flag ${name}`, () => {
+  const pill = pillFor(session);
+  assert.equal(flag(pill), undefined);
+  assert.equal(text(pill), 'Queen');
+  assert.doesNotMatch(pill.attrs.class, /is-warn/);
+});
+
+test('an unmeasured queen setting shows not rated without a warning', () => {
+  const pill = pillFor({ model: 'opusplan' });
+  assert.equal(text(flag(pill)), 'not rated');
+  assert.match(flag(pill).attrs.class, /is-unrated/);
+  assert.doesNotMatch(pill.attrs.class, /is-warn/);
+  assert.match(pill.attrs.title, /has not rated/);
+});
+
+test('without the host front no queen is flagged', () => {
+  const ctx = { graph: { sessions: [{ sessionId: 'q', agent: 'claude', model: null }] }, hive: {}, api: { agents: () => catalog } };
+  assert.equal(weakQueen(ctx, { queenSessionId: 'q' }), null);
+});
+
+test('captured snapshots are never flagged', () => {
+  assert.equal(weakQueen({ graph: { sessions: [{ sessionId: 'q', agent: 'claude', model: 'sonnet' }] }, hive: { queenRatings }, api: { agents: () => catalog } }, { queenSessionId: 'q', snapshot: { sessions: {} } }), null);
 });
 
 test('history lives beside Show done with a Details fallback when the map is absent', () => {

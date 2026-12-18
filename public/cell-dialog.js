@@ -1,6 +1,6 @@
 import { h } from './dom.js';
 import { handoverFields, handoverError } from './handover-fields.js';
-import { launchDraft, launchFields, launchSummary, instructionsField } from './widgets.js';
+import { launchDraft, launchFields, launchSummary, instructionsField, queenLaunch } from './widgets.js';
 import { disposeExtLaunch, extLaunchFields, readExtLaunch, validateExtLaunch } from './ext-launch-fields.js';
 
 const FORM = 'cell-dialog';
@@ -77,7 +77,7 @@ export function cellDialog(ctx) {
     if (sourceError) return fail(sourceError);
     const extError = validateExtLaunch(FORM);
     if (extError) return fail(extError);
-    const queen = { handoverSourceSessionId: cur.handoverSourceSessionId || '', archiveSourceAfterHandover: cur.archiveSourceAfterHandover !== false, agent: cur.agent || launchDraft(api, cur).agent, model: cur.model, effort: cur.effort, autoCompactTokens: cur.autoCompactTokens, cwd: cur.cwd, ext: readExtLaunch(FORM) };
+    const queen = { handoverSourceSessionId: cur.handoverSourceSessionId || '', archiveSourceAfterHandover: cur.archiveSourceAfterHandover !== false, agent: cur.agent || launchDraft(api, cur).agent, model: queenLaunch(api, cur, hive.queenRatings).model || undefined, effort: queenLaunch(api, cur, hive.queenRatings).effort || undefined, autoCompactTokens: cur.autoCompactTokens, cwd: cur.cwd, ext: readExtLaunch(FORM) };
     let msg;
     if (mode === 'new') {
       if (!cur.name?.trim()) return fail('Give the hive a name.');
@@ -133,13 +133,13 @@ export function cellDialog(ctx) {
   const queenRow = launching
     ? h('div', { class: 'hive-queen-summary' },
       h('span', { class: 'hive-fact-label' }, 'Queen'),
-      h('span', {}, `Launches a new session: ${launchSummary(api, v)}`),
+      h('span', {}, `Launches a new session: ${launchSummary(api, v, hive.queenRatings)}`),
       h('button', { type: 'button', class: 'hive-link-btn', 'aria-expanded': v.queenOpen ? 'true' : 'false', 'aria-controls': queenId, onclick: toggleQueen, 'data-focus-key': 'dialog-queen-change' }, v.queenOpen ? 'Hide' : 'Change'))
     : null;
   const queenSettings = launching && v.queenOpen
-    ? h('div', { class: 'hive-dialog-grid', id: queenId, role: 'group', 'aria-label': 'Queen launch settings' }, launchFields(api, v, (next) => set(next), (p) => patch(p)))
+    ? h('div', { class: 'hive-dialog-grid', id: queenId, role: 'group', 'aria-label': 'Queen launch settings' }, launchFields(api, v, (next) => set(next), (p) => patch(p), hive.queenRatings))
     : null;
-  const extFields = launching ? extLaunchFields(api, FORM, { draft: launchDraft(api, v), graph: ctx.boardGraph }) : null;
+  const extFields = launching ? extLaunchFields(api, FORM, { draft: launchDraft(api, v, hive.queenRatings), graph: ctx.boardGraph }) : null;
 
   const how = disclosure({
     id: 'hive-dialog-how',
