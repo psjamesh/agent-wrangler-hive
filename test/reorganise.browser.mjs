@@ -101,6 +101,7 @@ test('the reorganise overlay is the switcher and an info toggle; its details ope
       buttons: [...aside.querySelector('.hive-reorg-bar').querySelectorAll('button')].map(b => b.textContent),
       expanded: info.getAttribute('aria-expanded'), text: aside.textContent, textareas: aside.querySelectorAll('textarea').length,
       map: box(root.querySelector('.hive-canvas')),
+      zoom: box(root.querySelector('.hive-zoom')), search: box([...root.querySelectorAll('.hive-zoom button')].find(b => /Search/.test(b.textContent))),
     };
   }`;
   const closed = await run(`
@@ -114,7 +115,11 @@ test('the reorganise overlay is the switcher and an info toggle; its details ope
   assert.equal(closed.details, null);
   assert.equal(closed.textareas, 0);
   assert.doesNotMatch(closed.text, /Group by product area|Choose by/);
-  assert.ok(closed.aside.height <= 56, `the collapsed overlay is one row (${closed.aside.height}px)`);
+  assert.ok(closed.search, 'the map has its Search control');
+  assert.ok(Math.abs(closed.bar.bottom - closed.search.bottom) <= 1, `the bar sits on the same bottom line as Search (${closed.bar.bottom} vs ${closed.search.bottom})`);
+  assert.ok(Math.abs(closed.bar.height - closed.search.height) <= 1, `the bar is as tall as Search (${closed.bar.height} vs ${closed.search.height})`);
+  assert.ok(Math.abs((closed.bar.left - closed.map.left) - (closed.map.right - closed.zoom.right)) <= 1, `the bar's left inset mirrors the controls' right inset (${closed.bar.left - closed.map.left} vs ${closed.map.right - closed.zoom.right})`);
+  assert.ok(closed.bar.right < closed.zoom.left, 'the bar does not reach the bottom-right controls');
   const icon = await run(`const b = document.querySelector('.hive-reorg-info').getBoundingClientRect(); const s = getComputedStyle(document.querySelector('.hive-reorg-info')); return { width: b.width, height: b.height, border: s.borderTopWidth, style: s.borderTopStyle };`);
   assert.ok(icon.width >= 18 && icon.height >= 18 && icon.style === 'solid' && parseFloat(icon.border) >= 1, `the info toggle is drawn as a visible circle (${JSON.stringify(icon)})`);
   assert.ok(closed.aside.width <= 480, `the collapsed overlay is compact (${closed.aside.width}px)`);
