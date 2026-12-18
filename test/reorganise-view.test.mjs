@@ -160,7 +160,7 @@ test('the overlay is the switcher and an info toggle; the details stay collapsed
   assert.equal(info().getAttribute('aria-controls'), byTag(panel, 'div').find((d) => d.getAttribute('class') === 'hive-reorg-details').getAttribute('id'));
   assert.match(panel.textContent, /A: By layer/);
   assert.match(panel.textContent, /Interface \(4\) — Screens/);
-  assert.match(panel.textContent, /Choose by .* If nothing is chosen, the cluster stays as it is\./);
+  assert.match(panel.textContent, /Choose by .* \(\d+ min left\)\. If nothing is chosen, the cluster stays as it is\./);
   assert.equal(byTag(panel, 'textarea').length, 1);
 
   fire(info(), 'click');
