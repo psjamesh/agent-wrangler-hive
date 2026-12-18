@@ -3383,6 +3383,8 @@ test('Show all overrides the filter while the cell stays selected and resets whe
   assert.equal(f.titles().length, 4, 'reselecting the same cell keeps Show all');
   f.ui.selectBead('hive-cluster');
   assert.deepEqual(f.titles(), ['About child']);
+  f.ui.selectBead('hive-one');
+  assert.deepEqual(f.titles(), ['About one', 'Mentions one'], 'returning to the cell does not revive its old Show all');
   f.button('Show all').fire('click');
   f.ui.selectBead(null);
   f.ui.selectBead('hive-one');

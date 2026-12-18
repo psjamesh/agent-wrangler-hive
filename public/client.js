@@ -251,7 +251,7 @@ export function createUi() {
       return { bead: cur.bead || null, loading: cur.loading, error: cur.error };
     },
     retryBeadDetail(id) { const cur = mem.detail.get(id); if (cur) mem.detail.set(id, { bead: cur.bead, stamp: null, loading: false, error: null }); bump(); },
-    selectBead(id) { cancelDeepLink(); save(`bead:${load('cell', '')}`, id); navigate(); },
+    selectBead(id) { cancelDeepLink(); const cellId = load('cell', ''); if (id !== load(`bead:${cellId}`, null)) mem.all[cellId] = null; save(`bead:${cellId}`, id); navigate(); },
     hideDoneForHive(cellId) {
       if (!cleanedVisibility.has(cellId)) {
         try {
