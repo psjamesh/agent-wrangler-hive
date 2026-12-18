@@ -210,6 +210,31 @@ for (const style of ['hub', 'compact']) {
   });
 }
 
+for (const style of ['hub', 'compact']) {
+  test(`${style}: a saved cell that Reorganise moves to another cluster is re-placed beside it, as the preview shows`, async () => {
+    const f = reorgFixture(style);
+    f.rt.metadata.mutate((d) => { d.beadLayout.cell.a = { q: 30, r: 30 }; });
+    await f.rt.snapshots.refresh();
+    const beads = f.rt.snapshots.graph.beads;
+    const scope = reorgScope(beads, 'ws');
+    const checked = validatePlan(scope, plan);
+    const shown = previewBeads(beads, scope, checked.plan);
+    const placing = placedByPreview(shown.beads, shown.changes);
+    assert.ok(placing.has('a'));
+    const saved = Object.fromEntries(Object.entries(f.doc().beadLayout.cell).filter(([id]) => !placing.has(id)));
+    const preview = layoutCell({ kids: activeKids(shown.beads), rootId: 'root', saved, style }).positions;
+    assert.notDeepEqual(preview.a, { q: 30, r: 30 });
+
+    const out = await applyReorganisation(f.rt, f.host, { cell: f.doc().cells.cell, headId: 'ws', plan: checked.plan, base: baseOf(scope), label: 'A' });
+    assert.equal(out.applied, true);
+    const head = out.created[[...placing].find((id) => isGhost(id) && shown.beads[id]?.title === 'Interface').slice(ghostId('').length)];
+    const final = layoutCell({ kids: activeKids(f.rt.snapshots.graph.beads), rootId: 'root', saved: f.doc().beadLayout.cell, style });
+    assert.deepEqual(f.doc().beadLayout.cell.a, preview.a);
+    assert.equal(final.parentHead.a, head);
+    for (const id of ['ws', 'other', 'o1']) assert.deepEqual(final.positions[id], f.doc().beadLayout.cell[id]);
+  });
+}
+
 test('hub: six sub-clusters, the most a Reorganise can make, all sit round the hub apart from each other', () => {
   const layout = layoutCell({ kids: kidsOf(hubFixture([4, 3, 5, 2, 4, 3])), rootId: 'root', style: 'hub' });
   for (let i = 0; i < 6; i += 1) assert.ok(touching(layout.positions[`Y${i}`], layout.positions.X), `Y${i} sits next to X`);
