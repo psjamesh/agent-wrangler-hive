@@ -162,6 +162,24 @@ test('the reorganise overlay is the switcher and an info toggle; its details ope
   assert.equal(open.bar.left, closed.bar.left);
   await shot('reorganise-open');
 
+  await call('Emulation.setDeviceMetricsOverride', { width: 560, height: 820, deviceScaleFactor: 2, mobile: false });
+  const narrow = await run(`
+    document.getElementById('root').style.width = '560px';
+    ${mount}
+    const box = el => { const b = el.getBoundingClientRect(); return { top: b.top, bottom: b.bottom, left: b.left, right: b.right }; };
+    const bar = box(document.querySelector('.hive-reorg-bar'));
+    const tools = [...document.querySelectorAll('.hive-zoom > *, .hive-map-menu-launcher > *')].filter(el => getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden').map(box);
+    const zoom = box(document.querySelector('.hive-zoom'));
+    return { bar, tools, zoom };
+  `);
+  const overlaps = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+  assert.ok(narrow.tools.length >= 2, 'the narrow map has its controls');
+  for (const tool of narrow.tools) assert.equal(overlaps(narrow.bar, tool), false, `on a narrow map the reorganise controls clear the map controls (${JSON.stringify(narrow.bar)} vs ${JSON.stringify(tool)})`);
+  assert.ok(narrow.bar.bottom <= narrow.zoom.top, `on a narrow map the reorganise controls sit above the map controls' row (${narrow.bar.bottom} vs ${narrow.zoom.top})`);
+  await shot('reorganise-narrow');
+  await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 820, deviceScaleFactor: 2, mobile: false });
+  await run(`document.getElementById('root').style.width = '1280px'; ${mount}`);
+
   const remembered = await run(`t.reload(); ${mount} ${measure}`);
   assert.equal(remembered.expanded, 'true', 'a fresh UI keeps the details open');
   const shut = await run(`document.querySelector('.hive-reorg-info').click(); t.reload(); ${mount} ${measure}`);

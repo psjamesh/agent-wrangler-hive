@@ -2020,6 +2020,9 @@ a.hive-topic-btn { text-decoration: none; box-sizing: border-box; }
 .hive-reorg-bar .hive-segmented button[aria-pressed="true"] { background: var(--surface-2); }
 .hive-reorg-bar .hive-btn { padding: 0 12px; border-radius: 6px; }
 .hive-reorg-bar .hive-btn:not(.hive-btn-primary) { border-color: var(--border-muted, var(--border)); background: var(--surface); }
+@media (max-width: 600px) {
+  .hive-reorg { bottom: 54px; }
+}
 .hive-reorg-status { padding: 6px 10px; max-width: 26em; }
 .hive-reorg-details {
   width: min(26em, calc(100vw - 48px));
