@@ -186,6 +186,31 @@ test('the map claims the round and answers its request in one write, and a secon
   assert.equal(Object.values(f.graph().beads).some((b) => b.title === 'Later'), false);
 });
 
+test('feedback, retry and cancel are refused while an apply is running, and the apply only clears its own session', async () => {
+  const f = fixture();
+  const s = await ready(f);
+  const applying = applyReorganiseRound(f.rt, f.host, { cellId: 'cell', headId: 'ws', roundId: s.rounds[0].id, side: 'A' });
+  assert.throws(() => reviseReorganise(f.rt, f.host, { cellId: 'cell', headId: 'ws', feedback: 'Fewer groups' }), (err) => err.code === 'busy');
+  assert.throws(() => reviseReorganise(f.rt, f.host, { cellId: 'cell', headId: 'ws', roundId: s.rounds[0].id }), (err) => err.code === 'busy');
+  assert.throws(() => cancelReorganise(f.rt, { cellId: 'cell', headId: 'ws' }), (err) => err.code === 'busy');
+  assert.equal(f.doc().reorganise.cell.ws.rounds.length, 1);
+  f.rt.metadata.mutate((d) => { d.reorganise.cell.ws.rounds.push({ id: 'later', state: 'ready', proposals: {}, base: s.rounds[0].base }); });
+  await applying;
+  assert.equal(f.doc().reorganise.cell.ws.rounds.at(-1).id, 'later');
+  assert.equal(f.headless.length, 1);
+});
+
+test('an earlier round cannot be applied while a revised pair is being made', async () => {
+  const f = fixture();
+  const s = await ready(f);
+  const before = structuredClone(f.live);
+  const req = requestOf(f, s);
+  f.rt.metadata.mutate((d) => { d.reorganise.cell.ws.rounds.push({ id: 'drafting', state: 'generating', base: s.rounds[0].base }); });
+  await assert.rejects(applyReorganiseRound(f.rt, f.host, { cellId: 'cell', headId: 'ws', roundId: s.rounds[0].id, side: 'A' }), (err) => err.code === 'busy');
+  assert.deepEqual(f.live, before);
+  assert.equal(f.doc().requests[req.id].state, 'open');
+});
+
 test('cancelling on the map keeps the original and closes the request', async () => {
   const f = fixture();
   const s = await ready(f);

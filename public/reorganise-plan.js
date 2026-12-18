@@ -333,7 +333,7 @@ export function rebasePlan(base, plan, beads) {
   };
   for (const id of renamed) {
     if (clusters.some((c) => c.id === id)) continue;
-    const own = live.cells.filter((c) => c.parentId === id && stays(c.id)).map((c) => c.id);
+    const own = live.cells.filter((c) => c.parentId === id && baseCells.has(c.id) && stays(c.id)).map((c) => c.id);
     const mine = new Set(own);
     for (const c of clusters) c.cells = c.cells.filter((x) => !mine.has(x));
     for (let i = ungrouped.length - 1; i >= 0; i -= 1) if (mine.has(ungrouped[i])) ungrouped.splice(i, 1);

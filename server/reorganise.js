@@ -55,10 +55,11 @@ function mutateSession(rt, cellId, headId, fn) {
   return out;
 }
 
-function dropSession(rt, cellId, headId) {
+function dropSession(rt, cellId, headId, latestId = null) {
   let had = false;
   rt.metadata.mutate((d) => {
-    if (!d.reorganise?.[cellId]?.[headId]) return;
+    const s = d.reorganise?.[cellId]?.[headId];
+    if (!s || (latestId && s.rounds?.at(-1)?.id !== latestId)) return;
     had = true;
     delete d.reorganise[cellId][headId];
     if (!Object.keys(d.reorganise[cellId]).length) delete d.reorganise[cellId];
@@ -202,6 +203,11 @@ function claimForMap(rt, cellId, headId, how, settle) {
   return out;
 }
 
+const APPLYING = 'This reorganisation is being applied. Wait for it to finish.';
+const refuseWhileApplying = (cellId, headId) => {
+  if (applying.has(`${cellId}:${headId}`)) throw new HiveError(APPLYING, 'busy');
+};
+
 const ANSWERED = 'This comparison was already answered from its request. Nothing was changed here.';
 const ENDED = 'This comparison has ended: its request expired or was closed, so the cluster stays as it is. Start again to get new proposals.';
 
@@ -221,6 +227,7 @@ export function startReorganise(rt, host, { cellId, headId }) {
 
 export function reviseReorganise(rt, host, { cellId, headId, feedback, side, roundId }) {
   const t = target(rt, { cellId, headId });
+  refuseWhileApplying(t.cell.id, t.id);
   const s = sessionOf(rt, t.cell.id, t.id);
   if (!s?.rounds?.length) throw new HiveError('Start a reorganisation first.', 'stale');
   if (s.rounds.some((r) => r.state === 'generating')) throw new HiveError('Proposals are still being made. Wait for them first.', 'busy');
@@ -243,15 +250,15 @@ export function cancelReorganise(rt, { cellId, headId }) {
   const cell = rt.metadata.cell(cellId);
   if (!cell) throw new HiveError('Unknown hive.');
   const id = beadIdArg(headId, 'headId');
+  refuseWhileApplying(cell.id, id);
   const claim = claimForMap(rt, cell.id, id, { action: 'original', via: 'map' }, () => ({ optionId: 'original' }));
   if (claim.state === 'answered') throw new HiveError(ANSWERED, 'conflict');
-  if (applying.has(`${cell.id}:${id}`)) throw new HiveError('This reorganisation is being applied. Wait for it to finish.', 'busy');
   return { headId: id, cancelled: dropSession(rt, cell.id, id) };
 }
 
-async function applyRound(rt, host, t, round, side, n) {
+async function applyRound(rt, host, t, round, side, n, latestId) {
   const out = await applyReorganisation(rt, host, { cell: t.cell, headId: t.id, plan: round.proposals[side], base: round.base, label: `round ${n}, proposal ${side}` });
-  dropSession(rt, t.cell.id, t.id);
+  dropSession(rt, t.cell.id, t.id, latestId);
   return out;
 }
 
@@ -263,14 +270,16 @@ export async function applyReorganiseRound(rt, host, { cellId, headId, roundId, 
   if (!round) throw new HiveError('That round is no longer kept. Nothing was changed.', 'stale');
   if (round.state !== 'ready' || !round.proposals?.[side]) throw new HiveError('Those proposals are not ready. Nothing was changed.', 'stale');
   const key = `${t.cell.id}:${t.id}`;
-  if (applying.has(key)) throw new HiveError('This reorganisation is already being applied.', 'busy');
+  refuseWhileApplying(t.cell.id, t.id);
+  if (s.rounds.some((r) => r.state === 'generating')) throw new HiveError('A revised pair is still being made. Wait for it, then choose.', 'busy');
+  const latestId = s.rounds.at(-1).id;
   const n = s.rounds.indexOf(round) + 1;
   const claim = claimForMap(rt, t.cell.id, t.id, { action: `apply-${side}`, via: 'map', roundId }, (latest) => (latest.id === roundId ? { optionId: side.toLowerCase() } : { text: `Applied proposal ${side} from round ${n} on the map.` }));
   refuseClaim(claim);
   if (claim.state === 'handled' && (claim.handled.action !== `apply-${side}` || claim.handled.roundId !== roundId)) throw new HiveError('A different choice was already made on the map. Nothing more was changed.', 'conflict');
   applying.add(key);
   try {
-    return { headId: t.id, ...(await applyRound(rt, host, t, round, side, n)) };
+    return { headId: t.id, ...(await applyRound(rt, host, t, round, side, n, latestId)) };
   } catch (err) {
     mutateSession(rt, t.cell.id, t.id, (sess) => { sess.error = String(err?.message || err).slice(0, 1000); });
     throw err;
@@ -327,7 +336,7 @@ export function reconcileReorganise(rt, host) {
       const n = s.rounds.length;
       const key = `${cellId}:${headId}`;
       applying.add(key);
-      applyRound(rt, host, t, latest, side, n).finally(() => applying.delete(key)).catch((err) => {
+      applyRound(rt, host, t, latest, side, n, latest.id).finally(() => applying.delete(key)).catch((err) => {
         try { mutateSession(rt, cellId, headId, (sess) => { sess.error = String(err?.message || err).slice(0, 1000); }); } catch { }
         rt.log?.(`hive: applying reorganisation of ${headId} from its request failed: ${err?.message || err}`);
         rt.changed?.();
