@@ -4,6 +4,7 @@ import { workerProfileForm } from './worker-profile.js';
 import { workstreamProfileSettings } from './worker-profile.js';
 import { cellTitle, cellGoalForm, beadTitle } from './cell-settings.js';
 import { codexApprovalsForm } from './codex-approvals.js';
+import { layoutStyleForm } from './layout-style-setting.js';
 import { handoverFields, handoverError } from './handover-fields.js';
 import { pickupDetails } from './pickup.js';
 import { proposedControl } from './proposed.js';
@@ -649,7 +650,7 @@ export function hiveSettings(ctx, cell, leave = () => true, section = null) {
   if (isRetired(cell) && ['agents', 'advanced'].includes(section)) return h('p', { class: 'hive-muted' }, 'Reopen the hive in Lifecycle to change these settings.');
   return [
     show('general') ? [h('div', { class: 'hive-settings-name' }, h('span', {}, 'Name'), cellTitle(ctx, cell, 'settings-rename')), cellGoalForm(ctx, cell),
-      editable ? queenInstructions(ctx, cell) : null] : null,
+      editable ? queenInstructions(ctx, cell) : null, editable ? layoutStyleForm(ctx, cell) : null] : null,
     show('advanced') && editable ? advancedSettings(ctx.ui, cell.id, watchdogSummary(cell), watchdogSettingsForm(ctx, cell)) : null,
     !show('agents') || !editable ? null : codexApprovalsForm(ctx, cell),
     !show('agents') || !editable ? null : workstreamProfileSettings(ctx, cell),

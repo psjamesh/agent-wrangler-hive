@@ -183,6 +183,11 @@ body.light .hive-root { --hive-unread-bg: #edf3fc; }
 }
 
 .hive-form h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.hive-layout-choices { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; border: 0; }
+.hive-layout-choices legend { padding: 0; margin-bottom: 4px; font-weight: 600; }
+.hive-layout-choice { display: flex; align-items: flex-start; gap: 8px; }
+.hive-layout-choice input { margin-top: 3px; }
+.hive-layout-choice > span { display: flex; flex-direction: column; gap: 2px; }
 .hive-form .hive-actions { margin: 4px 0 0; }
 .hive-form:not(.hive-form-inline) > .hive-field { flex: 0 0 auto; }
 

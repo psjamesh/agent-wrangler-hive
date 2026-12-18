@@ -375,13 +375,13 @@ function cellMap(ctx, cell, related = null, previous = null) {
   const archived = archiveHidden({ beads: hive.beads, rootId: cell.rootBeadId, archived: cell.archived || {} });
   const kids = activeKids(hive.beads, archived);
   const saved = placedLayout(cell.id, cell.beadLayout || {}, ui.placements());
-  if (previewing) for (const id of reorgView.changed) delete saved[id];
+  if (previewing) for (const id of reorgView.placed) delete saved[id];
   const closed = new Set(Object.values(hive.beads).filter(stackable).map((b) => b.id));
   const snapshotComplete = hive.backend?.snapshotComplete ?? !hive.backend?.snapshotError;
   const known = snapshotComplete && Array.isArray(hive.backend?.snapshotBeadIds) ? new Set(hive.backend.snapshotBeadIds) : null;
   const detachedPinned = new Set([...ui.detachedRegions(cell.id)].filter((id) => !known || known.has(id)));
-  let layout = layoutCell({ kids, rootId: cell.rootBeadId, saved, aspect: cell.arrangeAspect, yieldIds: closed, detachedPinned, snapshotComplete, fallback: Boolean(cell.layoutWarning) });
-  const base = layoutBase({ beads: hive.beads, rootId: cell.rootBeadId, saved, aspect: cell.arrangeAspect, hidden: [...archived] });
+  let layout = layoutCell({ kids, rootId: cell.rootBeadId, saved, aspect: cell.arrangeAspect, style: cell.layoutStyle, yieldIds: closed, detachedPinned, snapshotComplete, fallback: Boolean(cell.layoutWarning) });
+  const base = layoutBase({ beads: hive.beads, rootId: cell.rootBeadId, saved, aspect: cell.arrangeAspect, style: cell.layoutStyle, hidden: [...archived] });
   const selected = ui.selectedBeadId();
   const heads = new Set(layout.groupHeads);
   const hiveHiding = ui.hideDoneForHive(cell.id);
@@ -389,7 +389,7 @@ function cellMap(ctx, cell, related = null, previous = null) {
   const { hidden: searchHidden, counts: hiddenCounts } = hiddenWork(hive, layout, kids, hiding);
   const searchIds = [...layout.order];
   const hidden = searchReveals(ui, cell.id) ? new Set() : searchHidden;
-  if (hidden.size) layout = layoutCell({ kids, rootId: cell.rootBeadId, saved, aspect: cell.arrangeAspect, yieldIds: closed, hidden, detachedPinned, snapshotComplete, fallback: Boolean(cell.layoutWarning) });
+  if (hidden.size) layout = layoutCell({ kids, rootId: cell.rootBeadId, saved, aspect: cell.arrangeAspect, style: cell.layoutStyle, yieldIds: closed, hidden, detachedPinned, snapshotComplete, fallback: Boolean(cell.layoutWarning) });
   ui.setDetachedRegions(cell.id, layout.detachedPinned);
   const items = layout.order.filter((id) => !hidden.has(id)).map((id) => {
     const p = layout.positions[id];

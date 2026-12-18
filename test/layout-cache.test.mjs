@@ -8,13 +8,14 @@ import * as attachments from '../public/region-attachments.js';
 import * as hex from '../public/hex-layout.js';
 import * as patch from '../public/hex-growth.js';
 import * as search from '../public/hex-search.js';
+import * as hub from '../public/hub-layout.js';
 import { syntheticCell } from '../benchmarks/layout-cell.mjs';
 
 const source = name => fs.readFileSync(new URL(`../public/${name}.js`, import.meta.url), 'utf8').replace(/^import .*;\n/gm, '').replace(/^export \{.*;\n/gm, '').replaceAll('export function', 'function').replaceAll('export const', 'const');
 function cachedLayout() {
   let calls = 0;
   const layout = vm.runInNewContext(`${source('cell-layout')}\nlayoutCell`, {
-    ...growth, ...attachments, ...hex, ...patch, ...search, ...hiddenPlacement,
+    ...growth, ...attachments, ...hex, ...patch, ...search, ...hiddenPlacement, ...hub,
     attachmentState: (...args) => { calls++; return attachments.attachmentState(...args); },
     growAttachedRegion: args => { calls++; return growth.growAttachedRegion(args); },
   });

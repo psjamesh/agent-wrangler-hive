@@ -3,6 +3,7 @@ import { growAttachedRegion } from './region-growth.js';
 import { attachmentState } from './region-attachments.js';
 import { neighbour, key, toPixel, landscapeOffsets, nearestFreeLandscape, normalAspect, Occupancy, blockedPoints } from './hex-layout.js';
 import { growPatch } from './hex-growth.js';
+import { placeHubFamily, layoutStyle } from './hub-layout.js';
 import { nearestFree, inRange } from './hex-search.js';
 
 import { subPattern, workstreamClasses } from './workstream-colours.js';
@@ -23,10 +24,11 @@ function copyLayout(value) {
   return value;
 }
 
-export function layoutCell({ kids, rootId, saved = {}, aspect, yieldIds = new Set(), hidden = new Set(), detachedPinned = new Set(), snapshotComplete = true, fallback = false }) {
+export function layoutCell({ kids, rootId, saved = {}, aspect, yieldIds = new Set(), hidden = new Set(), detachedPinned = new Set(), snapshotComplete = true, fallback = false, style }) {
   const ratio = normalAspect(aspect);
+  const hub = layoutStyle(style) === 'hub' && !fallback;
   const cacheKey = JSON.stringify([
-    rootId, ratio, snapshotComplete, fallback,
+    rootId, ratio, snapshotComplete, fallback, hub,
     [...kids].map(([parent, children]) => [parent, children.map(b => [b.id, b.parentId, b.kind, b.createdAt])]).sort(([a], [b]) => a.localeCompare(b)),
     Object.keys(saved).sort().map(id => [id, saved[id]]),
     [...yieldIds].sort(), [...hidden].sort(), [...detachedPinned].sort(),
@@ -108,6 +110,7 @@ export function layoutCell({ kids, rootId, saved = {}, aspect, yieldIds = new Se
     claim(id, p);
   }
   for (const members of patches) {
+    if (hub && !parents[members[0]]) placeHubFamily({ family: patches.filter((m) => topOf(m[0]) === members[0]), parents, group, positions, occ, skip, aspect: ratio });
     const todo = members.filter((id) => !positions[id] && !skip.has(id));
     if (!todo.length) continue;
     if (fallback) {
@@ -139,7 +142,7 @@ export function layoutCell({ kids, rootId, saved = {}, aspect, yieldIds = new Se
   }
   const halo = {};
   patches.forEach((members, i) => { for (const id of members) halo[id] = i; });
-  const layout = { order: all, positions, halo, patchHeads: patches.map((members) => members[0]), parentHead: group, groupHeads, regionParents: parents, rootId, snapshotComplete, fallback, detachedPinned: new Set(detachedPinned), yielded: later, carried, automatic: Object.fromEntries([...automatic].map((id) => [id, carried[id] || positions[id]])) };
+  const layout = { order: all, positions, halo, patchHeads: patches.map((members) => members[0]), parentHead: group, groupHeads, regionParents: parents, rootId, snapshotComplete, fallback, style: hub ? 'hub' : 'compact', detachedPinned: new Set(detachedPinned), yielded: later, carried, automatic: Object.fromEntries([...automatic].map((id) => [id, carried[id] || positions[id]])) };
   if (snapshotComplete && !fallback) {
     const moves = pullDetachedChains(layout, kids, hidden);
     Object.assign(layout.positions, moves);

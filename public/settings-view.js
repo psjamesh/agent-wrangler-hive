@@ -192,7 +192,7 @@ export function settingsModal(ctx, cell = null, thisHive = () => null) {
     },
   }, id[0].toUpperCase() + id.slice(1));
   const keys = ['global-capacity', 'global-bd', 'global-notifications', 'global-keep-awake', 'global-keep-awake-ac', 'global-sub-patterns',
-    ...(cell ? [`settings-rename:${cell.id}`, `goal:${cell.id}`, `instructions:${cell.id}`, `watchdog:${cell.id}`, `codex-approvals:${cell.id}`, `review-policy:${cell.id}`, `worker-profile:${cell.id}`] : [])];
+    ...(cell ? [`settings-rename:${cell.id}`, `goal:${cell.id}`, `instructions:${cell.id}`, `watchdog:${cell.id}`, `codex-approvals:${cell.id}`, `layout-style:${cell.id}`, `review-policy:${cell.id}`, `worker-profile:${cell.id}`] : [])];
   const saving = () => keys.some(key => ui.form(key)?.saving || ui.form(key)?.pending) || ctx.bees.saving?.() || Object.values(ctx.hive?.beads || {}).some(b => ui.form(`worker-profile:${cell?.id}:${b.id}`)?.saving);
   const close = (restore = true) => {
     if (saving()) return false;
@@ -203,7 +203,7 @@ export function settingsModal(ctx, cell = null, thisHive = () => null) {
     ui.setForm('global-keep-awake', null);
     ui.setForm('global-keep-awake-ac', null);
     ui.setForm('global-sub-patterns', null);
-    if (cell) { ui.setForm(`settings-rename:${cell.id}`, null); ui.setForm(`goal:${cell.id}`, null); }
+    if (cell) { ui.setForm(`settings-rename:${cell.id}`, null); ui.setForm(`goal:${cell.id}`, null); ui.setForm(`layout-style:${cell.id}`, null); }
     if (restore) requestAnimationFrame(() => (document.querySelector(`[data-focus-key="${form.returnKey || 'open-settings'}"]`) || document.querySelector('[data-focus-key="open-settings"]'))?.focus());
     return true;
   };

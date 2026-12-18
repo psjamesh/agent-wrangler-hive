@@ -18,7 +18,7 @@ function topCluster(beads, rootId, id) {
 
 function baseOf(beads, cell, doc = {}) {
   const hidden = archiveHidden({ beads, rootId: cell.rootBeadId, archived: doc.archived });
-  return layoutBase({ beads, rootId: cell.rootBeadId, saved: doc.beadLayout?.[cell.id] || {}, aspect: doc.arrangeAspect?.[cell.id] ?? null, hidden: [...hidden] });
+  return layoutBase({ beads, rootId: cell.rootBeadId, saved: doc.beadLayout?.[cell.id] || {}, aspect: doc.arrangeAspect?.[cell.id] ?? null, style: doc.cells?.[cell.id]?.layoutStyle, hidden: [...hidden] });
 }
 
 function ancestry(beads, id) {

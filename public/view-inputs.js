@@ -35,7 +35,7 @@ export function conversationInputs(ctx, cell) {
 export function mapInputs(ctx, cell) {
   const { hive, ui } = ctx;
   return digest([
-    cell ? [cell.id, cell.rootBeadId, cell.beadLayout, cell.arrangeAspect, cell.archived,
+    cell ? [cell.id, cell.rootBeadId, cell.beadLayout, cell.arrangeAspect, cell.layoutStyle, cell.archived,
       cell.layoutWarning, cell.bindings, cell.snapshot, cell.workstreamColours, cell.workstreamShades, Boolean(ui.form(closedKey(cell.id)))] : Object.values(hive.cells).map(c => [c.id, c.taskId, c.enabled, c.retired, c.rootBeadId, c.queenSessionId, c.bindings,
       c.position, c.snapshot, c.inbox?.human?.count, c.inbox?.queen?.count, c.requestCounts?.human, c.requestCounts?.pickup, Object.values(c.requests || {}).filter(awaitingPickup).map(r => [r.id, r.requesterSessionId]), c.launch, c.occupiedCount, c.workingCount, c.heldCount, c.workActivity, cellWaitingItems(ctx, c), queenNeedsAttention(ctx.graph, c), queenNotResponding(ctx.graph, c), queenStopped(ctx.graph, c)]),
     Object.values(hive.beads).map(b => [b.id, b.parentId, b.title, b.kind, b.status, b.ownerSessionId,
