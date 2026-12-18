@@ -7,7 +7,7 @@ import { withinGrace } from './background-delivery.js';
 import { inheritedWorkerProfile, pickupConsumed } from './pickup.js';
 import { RESERVED_LAUNCH_STATES } from './admission.js';
 import { reorgScope, scopeFingerprint, previewBeads, livePlan, ghostId, isGhost, placedByPreview } from '../public/reorganise-plan.js';
-import { drawnNow, archiveHidden } from '../public/archive-layout.js';
+import { reorganisedPlaces, archiveHidden } from '../public/archive-layout.js';
 import { layoutBase, stackable } from '../public/layout-base.js';
 
 export const STALE_PLAN = 'The work under this cluster changed while it was being reorganised. Nothing was changed; try again.';
@@ -89,8 +89,7 @@ function previewPlaces(rt, cell, after, changes) {
     const doc = rt.metadata.read();
     const placing = placedByPreview(after, changes);
     const saved = Object.fromEntries(Object.entries(doc.beadLayout?.[cell.id] || {}).filter(([id]) => !placing.has(id)));
-    const drawn = drawnNow({ beads: after, rootId: cell.rootBeadId, saved, aspect: doc.arrangeAspect?.[cell.id] ?? null, style: doc.cells?.[cell.id]?.layoutStyle ?? cell.layoutStyle, archived: doc.archived || {} });
-    return Object.fromEntries([...placing].filter((id) => drawn[id]).map((id) => [id, drawn[id]]));
+    return reorganisedPlaces({ beads: after, rootId: cell.rootBeadId, saved, aspect: doc.arrangeAspect?.[cell.id] ?? null, style: doc.cells?.[cell.id]?.layoutStyle ?? cell.layoutStyle, archived: doc.archived || {}, ids: placing });
   } catch (err) {
     rt.log?.(`hive: working out the previewed places for ${cell.id} failed: ${err.message}`);
     return {};

@@ -41,12 +41,6 @@ export function reorganisedView(beads, state) {
   return { beads: shown.beads, live, changes: shown.changes, changed, placed: placedByPreview(shown.beads, shown.changes) };
 }
 
-// The saved hexes a hidden-work pass of the preview starts from: the cells the
-// proposal places keep the hex the full preview gave them, as Apply saves.
-export function previewSaved(saved, view, positions) {
-  return { ...saved, ...Object.fromEntries([...view.placed].filter((id) => positions[id]).map((id) => [id, positions[id]])) };
-}
-
 export function viewKey(cell, form) {
   const state = switcherState(cell, form);
   if (!state) return null;
