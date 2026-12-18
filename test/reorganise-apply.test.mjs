@@ -28,6 +28,7 @@ function fixture() {
   fakeRestructure(f);
   f.rt.metadata.mutate((d) => {
     d.beadLayout = { cell: { c3: { q: 9, r: 9 }, ws: { q: 0, r: 0 } } };
+    Object.assign(d, { arrangeAspect: {}, archived: {} });
     d.threads = { cell: { thr_1: { id: 'thr_1', beadId: 'c1' } } };
   });
   return f;
@@ -77,7 +78,8 @@ test('applying moves, renames, creates and closes, preserving ids, claims and ev
   assert.equal(f.live.c3.status, 'in_progress');
   assert.deepEqual(f.live.c3.metadata, before.metadata);
   assert.equal(g.c2.pickup.automatic, true);
-  assert.equal(f.doc().beadLayout.cell.c3, undefined);
+  assert.ok(Number.isInteger(f.doc().beadLayout.cell.c3?.q), 'c3 is saved at the hex the preview drew it on');
+  assert.notDeepEqual(f.doc().beadLayout.cell.c3, { q: 9, r: 9 });
   assert.deepEqual(f.doc().beadLayout.cell.ws, { q: 0, r: 0 });
   assert.deepEqual(f.doc().threads.cell, { thr_1: { id: 'thr_1', beadId: 'c1' } });
   const op = f.doc().operations[out.op_id];

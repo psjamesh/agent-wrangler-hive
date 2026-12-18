@@ -1,3 +1,5 @@
+import { layoutStyle } from './hub-layout.js';
+
 // A closed bead, whatever its outcome, may share its saved hex with one
 // other bead (see layoutCell).
 export const stackable = (b) => b?.status === 'closed';
@@ -9,7 +11,7 @@ export const stackable = (b) => b?.status === 'closed';
 // conversation are left out, so they never make a move stale. Status counts
 // only for a closed bead whose saved hex another bead has also saved, since
 // that decides which of them keeps it.
-export function layoutBase({ beads, rootId, saved = {}, aspect = null, hidden = [] }) {
+export function layoutBase({ beads, rootId, saved = {}, aspect = null, hidden = [], style = null }) {
   const children = new Map();
   for (const b of Object.values(beads || {})) {
     if (!b?.parentId) continue;
@@ -25,6 +27,7 @@ export function layoutBase({ beads, rootId, saved = {}, aspect = null, hidden = 
     for (const c of children.get(id) || []) stack.push(c);
   }
   const parts = ['layout:attached-regions-2', `root:${rootId || ''}`, `aspect:${aspect ?? ''}`];
+  if (layoutStyle(style) !== 'compact') parts.push(`style:${layoutStyle(style)}`);
   for (const id of [...ids].sort()) {
     const b = beads[id];
     parts.push(`b:${id}|${b.parentId || ''}|${b.kind || ''}|${b.createdAt || ''}`);

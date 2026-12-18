@@ -165,7 +165,7 @@ function pinBatch({ layout, kids, rootId, saved, aspect, moves, yieldIds = new S
     return out;
   };
   for (let pass = 0; pass <= layout.order.length; pass += 1) {
-    const next = layoutCell({ kids, rootId, saved: { ...saved, ...batch }, aspect, yieldIds, hidden, detachedPinned: layout.detachedPinned, snapshotComplete: layout.snapshotComplete, fallback: layout.fallback });
+    const next = layoutCell({ kids, rootId, saved: { ...saved, ...batch }, aspect, yieldIds, hidden, detachedPinned: layout.detachedPinned, snapshotComplete: layout.snapshotComplete, fallback: layout.fallback, style: layout.style });
     const stack = sharing();
     const drift = layout.order.filter((o) => {
       if (stack.has(o) || (away.has(o) && !(o in batch))) return false;
@@ -618,7 +618,7 @@ export function planReparent({ layout, kids, beads, rootId, saved = {}, aspect, 
     const moves = { [id]: spot };
     const pinned = pinBatch({ layout, kids: next, rootId, saved, aspect, moves, yieldIds, hidden });
     if (!pinned) continue;
-    const after = layoutCell({ kids: next, rootId, saved: { ...saved, ...pinned.batch }, aspect, yieldIds, hidden, detachedPinned: layout.detachedPinned, snapshotComplete: layout.snapshotComplete, fallback: layout.fallback });
+    const after = layoutCell({ kids: next, rootId, saved: { ...saved, ...pinned.batch }, aspect, yieldIds, hidden, detachedPinned: layout.detachedPinned, snapshotComplete: layout.snapshotComplete, fallback: layout.fallback, style: layout.style });
     if (after.detachedHeads.some((h) => !layout.detachedHeads?.includes(h))) return fail(LEAVE_DETACH, { [id]: target });
     return { ...dest, target, moves, positions: pinned.batch, stack: pinned.stack };
   }

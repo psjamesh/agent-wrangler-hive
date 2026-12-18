@@ -1,6 +1,6 @@
 import { h } from './dom.js';
 import { countdown } from './countdown.js';
-import { livePlan, previewBeads, compareProposals, describeChanges, isGhost, reorgScope, splitAllowed } from './reorganise-plan.js';
+import { livePlan, previewBeads, compareProposals, describeChanges, isGhost, reorgScope, splitAllowed, placedByPreview } from './reorganise-plan.js';
 
 // Owns the whole mapping from live cells to the Original / A / B view: A and
 // B are rebased on the live cells each draw, and nothing is written until Apply.
@@ -38,7 +38,13 @@ export function reorganisedView(beads, state) {
     ...Object.keys(shown.beads).filter(isGhost),
     ...shown.changes.renames.map((r) => r.id),
   ]);
-  return { beads: shown.beads, live, changes: shown.changes, changed };
+  return { beads: shown.beads, live, changes: shown.changes, changed, placed: placedByPreview(shown.beads, shown.changes) };
+}
+
+// The saved hexes a hidden-work pass of the preview starts from: the cells the
+// proposal places keep the hex the full preview gave them, as Apply saves.
+export function previewSaved(saved, view, positions) {
+  return { ...saved, ...Object.fromEntries([...view.placed].filter((id) => positions[id]).map((id) => [id, positions[id]])) };
 }
 
 export function viewKey(cell, form) {

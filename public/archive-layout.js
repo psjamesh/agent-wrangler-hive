@@ -86,10 +86,10 @@ export function restoreHidden({ beads, rootId, archived, heads, trust = false })
 
 // Saves the place of every bead in `ids` at `want`, adding a saved position
 // for any that would otherwise drift. Null when that never settles.
-function holdPlaces({ kids, rootId, saved, aspect, want, ids, yieldIds }) {
+function holdPlaces({ kids, rootId, saved, aspect, style, want, ids, yieldIds }) {
   const next = { ...saved };
   for (let pass = 0; pass <= ids.length; pass += 1) {
-    const lay = layoutCell({ kids, rootId, saved: next, aspect, yieldIds });
+    const lay = layoutCell({ kids, rootId, saved: next, aspect, style, yieldIds });
     const drift = ids.filter((o) => !lay.positions[o] || key(lay.positions[o]) !== key(want[o]));
     if (!drift.length) return next;
     const fresh = drift.filter((o) => !next[o] || key(next[o]) !== key(want[o]));
@@ -102,18 +102,18 @@ function holdPlaces({ kids, rootId, saved, aspect, want, ids, yieldIds }) {
 // Pure. Takes a group off the map: where each of its beads is drawn now, and
 // the hive's saved positions afterwards, with every other bead kept where it
 // is. The freed hexes become free space.
-export function planArchive({ beads, rootId, saved = {}, aspect, archived, headId }) {
+export function planArchive({ beads, rootId, saved = {}, aspect, style, archived, headId }) {
   const hiddenBefore = archiveHidden({ beads, rootId, archived });
   if (hiddenBefore.has(headId)) return { ok: true, same: true, positions: {}, saved };
   const yieldIds = closedIds(beads);
-  const before = layoutCell({ kids: activeKids(beads, hiddenBefore), rootId, saved, aspect, yieldIds });
+  const before = layoutCell({ kids: activeKids(beads, hiddenBefore), rootId, saved, aspect, style, yieldIds });
   const group = [...under(activeKids(beads, hiddenBefore), headId)].filter((id) => before.positions[id]);
   const inGroup = new Set(group);
   const positions = Object.fromEntries(group.map((id) => [id, before.positions[id]]));
   const rest = before.order.filter((id) => !inGroup.has(id));
   const savedAfter = Object.fromEntries(Object.entries(saved).filter(([id]) => !inGroup.has(id)));
   const kidsAfter = activeKids(beads, new Set([...hiddenBefore, ...group]));
-  const next = holdPlaces({ kids: kidsAfter, rootId, saved: savedAfter, aspect, want: before.positions, ids: rest, yieldIds });
+  const next = holdPlaces({ kids: kidsAfter, rootId, saved: savedAfter, aspect, style, want: before.positions, ids: rest, yieldIds });
   if (!next) return { ok: false, reason: 'Hive could not keep the other work where it is, so nothing was archived. Arrange the hive, then try again.' };
   return { ok: true, positions, saved: next };
 }
@@ -124,9 +124,9 @@ export function planArchive({ beads, rootId, saved = {}, aspect, archived, headI
 // finds a place. Nothing else moves: other work keeps the place it is drawn
 // at in `drawn` (the map as it is now) or, failing that, in the layout with
 // the group still hidden. `hiddenAfter` is what stays hidden once it is back.
-export function planReturn({ beads, rootId, saved = {}, aspect, hiddenBefore, hiddenAfter, headId, positions = {}, drawn = null }) {
+export function planReturn({ beads, rootId, saved = {}, aspect, style, hiddenBefore, hiddenAfter, headId, positions = {}, drawn = null }) {
   const yieldIds = closedIds(beads);
-  const before = layoutCell({ kids: activeKids(beads, hiddenBefore), rootId, saved, aspect, yieldIds });
+  const before = layoutCell({ kids: activeKids(beads, hiddenBefore), rootId, saved, aspect, style, yieldIds });
   const kidsAfter = activeKids(beads, hiddenAfter);
   const group = under(kidsAfter, headId);
   const shapeIds = [...group].filter((id) => inRange(positions[id]));
@@ -154,14 +154,14 @@ export function planReturn({ beads, rootId, saved = {}, aspect, hiddenBefore, hi
   const want = { ...keep, ...at };
   for (const p of Object.values(at)) used.add(key(p));
   const ids = [...rest, ...shapeIds];
-  const next = holdPlaces({ kids: kidsAfter, rootId, saved: { ...baseSaved, ...at }, aspect, want, ids, yieldIds })
+  const next = holdPlaces({ kids: kidsAfter, rootId, saved: { ...baseSaved, ...at }, aspect, style, want, ids, yieldIds })
     || { ...Object.fromEntries(Object.entries(baseSaved).filter(([, p]) => !p || !used.has(key(p)))), ...want };
   return { saved: next, shift: span(off) };
 }
 
 // Where each bead is drawn now, with the archived groups hidden.
-export function drawnNow({ beads, rootId, saved = {}, aspect, archived }) {
-  return layoutCell({ kids: activeKids(beads, archiveHidden({ beads, rootId, archived })), rootId, saved, aspect, yieldIds: closedIds(beads) }).positions;
+export function drawnNow({ beads, rootId, saved = {}, aspect, style, archived }) {
+  return layoutCell({ kids: activeKids(beads, archiveHidden({ beads, rootId, archived })), rootId, saved, aspect, style, yieldIds: closedIds(beads) }).positions;
 }
 
 // Of the reopening `heads` (`beads` is the store before the reopen), the
@@ -175,9 +175,9 @@ export function hiddenHead({ beads, rootId, archived, heads }) {
 // `positions`, headed by `headId` in this hive, as one rigid unit at the
 // nearest free spot. Other work keeps the place it has in `drawn`, the map
 // as it is now.
-export function planPlace({ beads, rootId, saved = {}, aspect, archived, headId, positions, drawn = null }) {
+export function planPlace({ beads, rootId, saved = {}, aspect, style, archived, headId, positions, drawn = null }) {
   const hiddenAfter = archiveHidden({ beads, rootId, archived });
   const part = [...under(activeKids(beads, hiddenAfter), headId)].filter((id) => positions[id]);
-  const plan = planReturn({ beads, rootId, saved, aspect, hiddenBefore: new Set([...hiddenAfter, ...part]), hiddenAfter, headId, positions, drawn });
+  const plan = planReturn({ beads, rootId, saved, aspect, style, hiddenBefore: new Set([...hiddenAfter, ...part]), hiddenAfter, headId, positions, drawn });
   return plan && { saved: plan.saved, moved: plan.shift > 0 };
 }

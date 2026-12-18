@@ -1,12 +1,14 @@
 import { HiveError, ensureWritable, refuseSnapshot, withLocks, journaled, moveBeads, UNSETTLED, isRunning, CATCHING_UP } from './ops.js';
 import { BeadsError } from './beads.js';
-import { HUMAN_ACTOR, buildGraph } from './bead-model.js';
+import { HUMAN_ACTOR, buildGraph, descendantIds } from './bead-model.js';
 import { notifyQueen } from './reviews.js';
 import { safeDeliver } from './sessions.js';
 import { withinGrace } from './background-delivery.js';
 import { inheritedWorkerProfile, pickupConsumed } from './pickup.js';
 import { RESERVED_LAUNCH_STATES } from './admission.js';
-import { reorgScope, scopeFingerprint, previewBeads, livePlan, ghostId, isGhost } from '../public/reorganise-plan.js';
+import { reorgScope, scopeFingerprint, previewBeads, livePlan, ghostId, isGhost, placedByPreview } from '../public/reorganise-plan.js';
+import { drawnNow, archiveHidden } from '../public/archive-layout.js';
+import { layoutBase, stackable } from '../public/layout-base.js';
 
 export const STALE_PLAN = 'The work under this cluster changed while it was being reorganised. Nothing was changed; try again.';
 const STARTING = 'A worker is about to start on a cell this proposal moves, and the move would change its worker profile. Nothing was changed; apply once that worker has started, or take the cell off automatic pickup first.';
@@ -79,6 +81,34 @@ function holdersOf(doc, cell, beads, ids) {
 // Applies one proposal. Cells and kept clusters move, clusters are renamed
 // and emptied clusters close in one Beads transaction; new sub-clusters are
 // created first, and deleted again if that transaction does not happen.
+// Where the A/B preview drew the cells a proposal moves and the clusters it
+// creates (ghost ids), worked out exactly as the map does, so Apply can save
+// them there instead of letting them be placed afresh in a different order.
+function previewPlaces(rt, cell, after, changes) {
+  try {
+    const doc = rt.metadata.read();
+    const placing = placedByPreview(after, changes);
+    const saved = Object.fromEntries(Object.entries(doc.beadLayout?.[cell.id] || {}).filter(([id]) => !placing.has(id)));
+    const drawn = drawnNow({ beads: after, rootId: cell.rootBeadId, saved, aspect: doc.arrangeAspect?.[cell.id] ?? null, style: doc.cells?.[cell.id]?.layoutStyle ?? cell.layoutStyle, archived: doc.archived || {} });
+    return Object.fromEntries([...placing].filter((id) => drawn[id]).map((id) => [id, drawn[id]]));
+  } catch (err) {
+    rt.log?.(`hive: working out the previewed places for ${cell.id} failed: ${err.message}`);
+    return {};
+  }
+}
+
+function stackedIn(rt, cell) {
+  const beads = rt.snapshots.graph.beads;
+  return [...descendantIds(beads, cell.rootBeadId)].filter((id) => stackable(beads[id])).slice(0, 2000);
+}
+
+function currentBase(rt, cell) {
+  const doc = rt.metadata.read();
+  const beads = rt.snapshots.graph.beads;
+  const hidden = archiveHidden({ beads, rootId: cell.rootBeadId, archived: doc.archived || {} });
+  return layoutBase({ beads, rootId: cell.rootBeadId, saved: doc.beadLayout?.[cell.id] || {}, aspect: doc.arrangeAspect?.[cell.id] ?? null, style: doc.cells?.[cell.id]?.layoutStyle ?? cell.layoutStyle, hidden: [...hidden] });
+}
+
 export async function applyReorganisation(rt, host, { cell, headId, base, plan, label = 'proposal' }) {
   ensureWritable(rt);
   refuseSnapshot(cell);
@@ -96,6 +126,7 @@ export async function applyReorganisation(rt, host, { cell, headId, base, plan, 
   const touched = new Set([headId, ...scope.clusters.map((c) => c.id), ...scope.cells.map((c) => c.id)]);
   requireNotStarting(rt.metadata.read(), beads, after, movedCells);
   requireSettled(rt, cell, touched);
+  const shown = previewPlaces(rt, cell, after, changes);
   if (!changes.creates.length && !changes.renames.length && !changes.reparents.length && !changes.removes.length) {
     return { applied: false, message: 'This proposal leaves the cluster as it is. Nothing was changed.' };
   }
@@ -158,8 +189,22 @@ export async function applyReorganisation(rt, host, { cell, headId, base, plan, 
   }));
   await rt.snapshots.refresh?.();
   const clear = [...movedCells, ...changes.reparents.filter((r) => r.cluster).map((r) => r.id), ...Object.values(created)];
+  const placed = Object.fromEntries(clear.map((id) => [id, null]));
+  for (const [id, p] of Object.entries(shown)) {
+    const realId = isGhost(id) ? created[id.slice(ghostId('').length)] : id;
+    if (realId && realId in placed) placed[realId] = p;
+  }
+  let pinned = false;
+  if (Object.values(placed).some(Boolean)) {
+    try {
+      moveBeads(rt, { cellId: cell.id, positions: placed, base: currentBase(rt, cell), stack: stackedIn(rt, cell) });
+      pinned = true;
+    } catch (err) {
+      rt.log?.(`hive: keeping the previewed places after reorganising ${headId} failed: ${err.message}`);
+    }
+  }
   try {
-    if (clear.length) moveBeads(rt, { cellId: cell.id, positions: Object.fromEntries(clear.map((id) => [id, null])) });
+    if (!pinned && clear.length) moveBeads(rt, { cellId: cell.id, positions: Object.fromEntries(clear.map((id) => [id, null])) });
   } catch (err) {
     out.warnings.push(`The map positions of moved cells could not be reset: ${err.message}`);
   }

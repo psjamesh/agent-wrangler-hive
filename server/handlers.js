@@ -2,6 +2,7 @@ import { setRoutine } from './routines.js';
 import { actionMetadata, errorRedactor, identifierPath } from '../public/action-diagnostics.js';
 import { renameCell, renameBead, saveCellGoal } from './cell-settings.js';
 import { setCodexApprovals } from './codex-policy.js';
+import { setLayoutStyle } from './layout-style.js';
 import { setPickup, setWorkerProfile } from './pickup.js';
 import { setWatchdogSettings } from './watchdog.js';
 import { setReviewPolicy } from './review-policy.js';
@@ -172,6 +173,8 @@ const launch = humanHandler('hive-queen-launch', ({ msg, host, rt }) => launchQu
 const watchdogSettings = humanHandler('hive-watchdog-settings', ({ msg, rt }) => setWatchdogSettings(rt, { cellId: str(msg.cellId, 80), settings: msg.settings }));
 
 const codexApprovalsH = humanHandler('hive-codex-approvals', ({ msg, rt }) => setCodexApprovals(rt, { cellId: str(msg.cellId, 80), value: msg.value }));
+
+const layoutStyleH = humanHandler('hive-layout-style', ({ msg, rt }) => setLayoutStyle(rt, { cellId: str(msg.cellId, 80), value: msg.value, positions: msg.positions, base: msg.base }));
 
 const reviewPolicyH = humanHandler('hive-review-policy', ({ msg, rt, host }) => setReviewPolicy(rt, { cellId: str(msg.cellId, 80), policy: msg.policy }, host));
 
@@ -379,4 +382,4 @@ const actionDiagnostic = {
 
 const routineH = humanHandler('hive-routine', ({ msg, rt, host }) => setRoutine(rt, host, { role: 'human', sessionId: null, cell: rt.metadata.cell(msg.cellId) }, { schedule_id: msg.scheduleId, action: msg.action, schedule: msg.schedule }));
 
-export const configHandlers = [actionDiagnostic, routineH, workerProfileH, pickupH, proposedH,requestAnswer, requestDismiss, requestRetry, detail, cellDetailH, search, inboxSearch, deepLink, image, sendMessage, resend, received, inbox, ack, ackUndo, withdraw, withdrawUndo, autoRead, renameTopic, relations, topicHistory, topicList, createCell, adoptTask, retryRoot, enableCell, disableCell, retireCheck, retire, reopen, moveCell, moveBeads, reparent, nominate, brief, launch, renameCellH, renameBeadH, cellGoalH, setInstructions, watchdogSettings, reviewPolicyH, codexApprovalsH, reconcileLaunchH, reconcileOp, resolveOp, releaseBead, wsCheck, beadSuggest, wsComplete, wsArchive, wsShow, wsReopen, wsNoticeDismiss, reorgStart, reorgRevise, reorgCancel, reorgApply];
+export const configHandlers = [actionDiagnostic, routineH, workerProfileH, pickupH, proposedH,requestAnswer, requestDismiss, requestRetry, detail, cellDetailH, search, inboxSearch, deepLink, image, sendMessage, resend, received, inbox, ack, ackUndo, withdraw, withdrawUndo, autoRead, renameTopic, relations, topicHistory, topicList, createCell, adoptTask, retryRoot, enableCell, disableCell, retireCheck, retire, reopen, moveCell, moveBeads, reparent, nominate, brief, launch, renameCellH, renameBeadH, cellGoalH, setInstructions, watchdogSettings, reviewPolicyH, codexApprovalsH, layoutStyleH, reconcileLaunchH, reconcileOp, resolveOp, releaseBead, wsCheck, beadSuggest, wsComplete, wsArchive, wsShow, wsReopen, wsNoticeDismiss, reorgStart, reorgRevise, reorgCancel, reorgApply];

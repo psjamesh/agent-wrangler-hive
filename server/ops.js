@@ -212,7 +212,7 @@ function freePosition(cells) {
   return { q: cells.length, r: 0 };
 }
 
-function axial(value) {
+export function axial(value) {
   if (!value || typeof value !== 'object') throw new HiveError('position must be {q, r}.');
   const { q, r } = value;
   if (!inRange({ q, r })) throw new HiveError(`position q and r must be whole numbers from -${MAX_COORD} to ${MAX_COORD}.`);
@@ -476,7 +476,7 @@ export function moveBeads(rt, { cellId, positions, aspect, base, stack }) {
       if (!rt.snapshots.hierarchyCurrent) throw new HiveError(CATCHING_UP, 'stale');
       const beads = rt.snapshots.graph.beads;
       const hidden = archiveHidden({ beads, rootId: cell.rootBeadId, archived: d.archived });
-      const current = layoutBase({ beads, rootId: cell.rootBeadId, saved: d.beadLayout[cellId] || {}, aspect: d.arrangeAspect[cellId] ?? null, hidden: [...hidden] });
+      const current = layoutBase({ beads, rootId: cell.rootBeadId, saved: d.beadLayout[cellId] || {}, aspect: d.arrangeAspect[cellId] ?? null, style: d.cells?.[cellId]?.layoutStyle ?? cell.layoutStyle, hidden: [...hidden] });
       if (current !== base) throw new HiveError('The hive changed while you were moving. Nothing was moved; try again.', 'stale');
       if (placed.some(([id]) => hidden.has(id))) throw new HiveError('That work is archived and not on the map. Nothing was moved.', 'stale');
       const inCell = descendantIds(beads, cell.rootBeadId);

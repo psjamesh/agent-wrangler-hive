@@ -117,7 +117,7 @@ export function projectForGraph({ runtime, snapshot }) {
     if (viewable && beads[cell.rootBeadId]) {
       const options = {
         kids: activeKids(beads, archiveHidden({ beads, rootId: cell.rootBeadId, archived: doc.archived })),
-        rootId: cell.rootBeadId, saved: doc.beadLayout[cell.id] || {}, aspect: doc.arrangeAspect[cell.id],
+        rootId: cell.rootBeadId, saved: doc.beadLayout[cell.id] || {}, aspect: doc.arrangeAspect[cell.id], style: cell.layoutStyle,
         yieldIds: new Set(Object.values(beads).filter(stackable).map((b) => b.id)),
       };
       try {

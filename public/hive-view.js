@@ -29,8 +29,9 @@ import { isRetired, overviewPlaces, outcomeMark } from './retired.js';
 import { globalInbox } from './global-inbox.js';
 import { cellDialog, openCellDialog } from './cell-dialog.js';
 import { canRenameBead, startBeadRename } from './cell-settings.js';
-import { switcherState, reorganisedView, reorganisePanel, startReorganise, canReorganise, formKey as reorgKey } from './reorganise-view.js';
+import { switcherState, reorganisedView, previewSaved, reorganisePanel, startReorganise, canReorganise, formKey as reorgKey } from './reorganise-view.js';
 import { isGhost } from './reorganise-plan.js';
+import { rememberDrawn } from './drawn-layout.js';
 import {
   beadTile, relationsFor, describeRelations, legend, cellPanels, launchState,
 } from './cell-view.js';
@@ -375,13 +376,13 @@ function cellMap(ctx, cell, related = null, previous = null) {
   const archived = archiveHidden({ beads: hive.beads, rootId: cell.rootBeadId, archived: cell.archived || {} });
   const kids = activeKids(hive.beads, archived);
   const saved = placedLayout(cell.id, cell.beadLayout || {}, ui.placements());
-  if (previewing) for (const id of reorgView.changed) delete saved[id];
+  if (previewing) for (const id of reorgView.placed) delete saved[id];
   const closed = new Set(Object.values(hive.beads).filter(stackable).map((b) => b.id));
   const snapshotComplete = hive.backend?.snapshotComplete ?? !hive.backend?.snapshotError;
   const known = snapshotComplete && Array.isArray(hive.backend?.snapshotBeadIds) ? new Set(hive.backend.snapshotBeadIds) : null;
   const detachedPinned = new Set([...ui.detachedRegions(cell.id)].filter((id) => !known || known.has(id)));
-  let layout = layoutCell({ kids, rootId: cell.rootBeadId, saved, aspect: cell.arrangeAspect, yieldIds: closed, detachedPinned, snapshotComplete, fallback: Boolean(cell.layoutWarning) });
-  const base = layoutBase({ beads: hive.beads, rootId: cell.rootBeadId, saved, aspect: cell.arrangeAspect, hidden: [...archived] });
+  let layout = layoutCell({ kids, rootId: cell.rootBeadId, saved, aspect: cell.arrangeAspect, style: cell.layoutStyle, yieldIds: closed, detachedPinned, snapshotComplete, fallback: Boolean(cell.layoutWarning) });
+  const base = layoutBase({ beads: hive.beads, rootId: cell.rootBeadId, saved, aspect: cell.arrangeAspect, style: cell.layoutStyle, hidden: [...archived] });
   const selected = ui.selectedBeadId();
   const heads = new Set(layout.groupHeads);
   const hiveHiding = ui.hideDoneForHive(cell.id);
@@ -389,8 +390,12 @@ function cellMap(ctx, cell, related = null, previous = null) {
   const { hidden: searchHidden, counts: hiddenCounts } = hiddenWork(hive, layout, kids, hiding);
   const searchIds = [...layout.order];
   const hidden = searchReveals(ui, cell.id) ? new Set() : searchHidden;
-  if (hidden.size) layout = layoutCell({ kids, rootId: cell.rootBeadId, saved, aspect: cell.arrangeAspect, yieldIds: closed, hidden, detachedPinned, snapshotComplete, fallback: Boolean(cell.layoutWarning) });
+  if (hidden.size) {
+    const shown = previewing ? previewSaved(saved, reorgView, layout.positions) : saved;
+    layout = layoutCell({ kids, rootId: cell.rootBeadId, saved: shown, aspect: cell.arrangeAspect, style: cell.layoutStyle, yieldIds: closed, hidden, detachedPinned, snapshotComplete, fallback: Boolean(cell.layoutWarning) });
+  }
   ui.setDetachedRegions(cell.id, layout.detachedPinned);
+  rememberDrawn(ui, cell.id, previewing ? null : { base, positions: Object.fromEntries(layout.order.filter((id) => !hidden.has(id) && !saved[id] && layout.positions[id]).map((id) => [id, { ...layout.positions[id] }])) });
   const items = layout.order.filter((id) => !hidden.has(id)).map((id) => {
     const p = layout.positions[id];
     const { x, y } = toPixel(p, BEAD_SIZE);

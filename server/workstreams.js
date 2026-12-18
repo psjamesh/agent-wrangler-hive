@@ -99,7 +99,7 @@ export async function archiveWorkstream(rt, { cellId, headId }) {
   rt.metadata.mutate((d) => {
     const archived = { ...d.archived };
     if (archived[id]) archived[id] = { ...archived[id], shown: true };
-    const plan = planArchive({ beads, rootId: cell.rootBeadId, saved: d.beadLayout[cell.id] || {}, aspect: d.arrangeAspect[cell.id] ?? null, archived, headId: id });
+    const plan = planArchive({ beads, rootId: cell.rootBeadId, saved: d.beadLayout[cell.id] || {}, aspect: d.arrangeAspect[cell.id] ?? null, style: d.cells?.[cell.id]?.layoutStyle ?? cell.layoutStyle, archived, headId: id });
     if (!plan.ok) throw new HiveError(plan.reason, 'conflict');
     const prev = d.archived[id];
     const head = beads[id];
@@ -133,7 +133,7 @@ export function showWorkstream(rt, { cellId, headId }) {
     if (!hiddenBefore.has(id)) throw new HiveError(`${id} is already on the map.`, 'stale');
     const archived = { ...d.archived, [id]: { ...rec, shown: true } };
     const hiddenAfter = archiveHidden({ beads, rootId: cell.rootBeadId, archived });
-    const plan = planReturn({ beads, rootId: cell.rootBeadId, saved: d.beadLayout[cell.id] || {}, aspect: d.arrangeAspect[cell.id] ?? null, hiddenBefore, hiddenAfter, headId: id, positions: rec.positions });
+    const plan = planReturn({ beads, rootId: cell.rootBeadId, saved: d.beadLayout[cell.id] || {}, aspect: d.arrangeAspect[cell.id] ?? null, style: d.cells?.[cell.id]?.layoutStyle ?? cell.layoutStyle, hiddenBefore, hiddenAfter, headId: id, positions: rec.positions });
     if (!plan) throw new HiveError(`There is no free spot in range for ${id} in its shape, so it stays hidden.`, 'no-room');
     d.archived[id] = archived[id];
     d.beadLayout[cell.id] = plan.saved;
@@ -148,7 +148,7 @@ export function showWorkstream(rt, { cellId, headId }) {
 // nothing, unless something placed since holds that hex: the newer place
 // wins and no two beads share a hex.
 function restoreArgs(d, cell, beads, headId, positions, before = null) {
-  const args = { rootId: cell.rootBeadId, saved: d.beadLayout[cell.id] || {}, aspect: d.arrangeAspect[cell.id] ?? null, archived: d.archived };
+  const args = { rootId: cell.rootBeadId, saved: d.beadLayout[cell.id] || {}, aspect: d.arrangeAspect[cell.id] ?? null, style: d.cells?.[cell.id]?.layoutStyle ?? cell.layoutStyle, archived: d.archived };
   const drawn = drawnNow({ ...args, beads });
   if (before?.cellId === cell.id) {
     const same = (id) => JSON.stringify(args.saved[id] ?? null) === JSON.stringify(before.saved[id] ?? null);
@@ -205,7 +205,7 @@ function reopenFence(rt, cell, id, ancestors, ids, { opId, by, unfinished = null
     const geo = head ? structuredClone(doc.archived[head].positions) : {};
     if (before) {
       const saved = doc.beadLayout[cell.id] || {};
-      Object.assign(before, { cellId: cell.id, saved: structuredClone(saved), drawn: drawnNow({ beads, rootId: live.rootBeadId, saved, aspect: doc.arrangeAspect[cell.id] ?? null, archived: doc.archived }) });
+      Object.assign(before, { cellId: cell.id, saved: structuredClone(saved), drawn: drawnNow({ beads, rootId: live.rootBeadId, saved, aspect: doc.arrangeAspect[cell.id] ?? null, style: doc.cells?.[cell.id]?.layoutStyle ?? cell.layoutStyle, archived: doc.archived }) });
     }
     rt.metadata.mutate((d) => {
       d.restoring[intentKey(cell.id, id)] = { cellId: cell.id, headId: id, ids, geo, opId, by, at: Date.now(), ...(notice ? { notice } : {}) };

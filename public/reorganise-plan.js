@@ -211,6 +211,13 @@ export function previewBeads(beads, scope, plan) {
   return { beads: out, changes };
 }
 
+// The cells and clusters whose saved hex the preview drops so they are placed
+// afresh: everything the proposal moves and every cluster it creates. A
+// renamed cluster that stays put keeps its hex.
+export function placedByPreview(beads, changes) {
+  return new Set([...changes.reparents.map((r) => r.id), ...Object.keys(beads).filter(isGhost)]);
+}
+
 function destinationName(plan, scope, dest) {
   if (dest === scope.headId) return null;
   const c = plan.clusters.find((x) => (x.id || ghostId(x.key)) === dest);
