@@ -51,5 +51,5 @@ export function cellWaitingItems(ctx, cell) {
 }
 
 export function waitingGraphKey(graph) {
-  return JSON.stringify([graph?.tasks?.assignments || {}, (graph?.sessions || []).map(s => [s.sessionId, s.status, s.archived, s.waitingReason, s.dormant, s.exitOutput, s.lastActivity, s.createdAt, s.relaunchedAt])]);
+  return JSON.stringify([graph?.tasks?.assignments || {}, (graph?.sessions || []).map(s => [s.sessionId, s.status, s.archived, s.waitingReason, s.dormant, Boolean(s.exitOutput)])]);
 }

@@ -622,7 +622,7 @@ function renderTopics({ cell, hive, graph, api, ui, ctx }) {
   const snapshot = acknowledgementSnapshot(cell);
   const openId = ui.openThread(cell.id);
   const inbox = cell.inbox ? ui.inboxView(cell.id) : null;
-  const open = openId && known.has(openId) && (all || inbox || inScope(known.get(openId), scope)) ? known.get(openId) : null;
+  const open = openId && known.has(openId) ? known.get(openId) : null;
   if (open) return threadView({ cell, hive, beads, graph, api, ui, ctx, t: open, window: cell.messages.filter(m => m.threadId === open.id), epoch });
   const out = listView({ cell, hive, beads, graph, ui, ctx, topics, scope, all, selected, epoch });
   if (inbox) {
@@ -826,7 +826,7 @@ function listView({ cell, hive, beads, graph, ui, ctx, topics, scope, all, selec
   const waitingElsewhere = outside.reduce((n, t) => n + t.needsCount, 0);
   const hint = [elsewhere ? `${elsewhere} unread` : '', waitingElsewhere ? `${waitingElsewhere} waiting for you` : ''].filter(Boolean).join(' and ');
   const scopeName = scope ? (beads[selected]?.title || selected) : null;
-  const toggle = h('button', { type: 'button', class: 'hive-link-btn', 'aria-pressed': all ? 'true' : 'false', onclick: () => ui.setAllTopics(cell.id, !all) }, all ? 'Only this selection' : 'All topics');
+  const toggle = h('button', { type: 'button', class: 'hive-link-btn', 'aria-pressed': all ? 'true' : 'false', onclick: () => ui.setAllTopics(cell.id, !all) }, all ? 'Only this selection' : 'Show all');
   const inbox = cell.inbox ? ui.inboxView(cell.id) : null;
   const what = inbox ? (inbox === 'human' ? 'Inbox' : 'Waiting for the queen') : 'Topics';
   const head = h('div', { class: `hive-topics-head${inbox ? ' hive-inbox-head' : ''}` },
