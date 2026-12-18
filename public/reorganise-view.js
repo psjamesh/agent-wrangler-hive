@@ -1,6 +1,6 @@
 import { h } from './dom.js';
 import { countdown } from './countdown.js';
-import { livePlan, previewBeads, compareProposals, describeChanges, isGhost, reorgScope, splitAllowed, placedByPreview, SIDE_NAMES } from './reorganise-plan.js';
+import { livePlan, previewBeads, compareProposals, describeChanges, isGhost, reorgScope, splitAllowed, placedByPreview, SIDE_NAMES, SIDE_TABS } from './reorganise-plan.js';
 
 // Owns the whole mapping from live cells to the Original / A / B view: A and
 // B are rebased on the live cells each draw, and nothing is written until Apply.
@@ -93,9 +93,9 @@ export function reorganisePanel(ctx, cell, beads, state) {
   const switcher = state.round ? h('div', { class: 'hive-segmented hive-reorg-switch', role: 'group', 'aria-label': 'Show the cluster as' },
     SIDES.map((side) => h('button', {
       type: 'button', 'aria-pressed': String(state.side === side), 'data-focus-key': `reorg-side:${side}`,
-      title: side === 'original' ? 'The cluster as it is now' : `Proposal ${side}: ${side === 'A' ? 'changes as little as it can' : 'regroups the work afresh'}`,
+      title: side === 'original' ? 'The cluster as it is now' : `Proposal ${side}, ${SIDE_NAMES[side].toLowerCase()}: ${side === 'A' ? 'changes as little as it can' : 'regroups the work afresh'}`,
       onclick: () => set({ side }),
-    }, side === 'original' ? 'Original' : SIDE_NAMES[side]))) : null;
+    }, side === 'original' ? 'Original' : SIDE_TABS[side]))) : null;
   const rounds = state.ready.length > 1 ? h('label', { class: 'hive-reorg-round' }, 'Round ',
     h('select', { 'data-focus-key': 'reorg-round', onchange: (e) => set({ roundId: e.target.value }) },
       state.ready.map((r) => h('option', { value: r.id, selected: r.id === state.round?.id }, `${state.session.rounds.indexOf(r) + 1}${r.feedback ? `: “${r.feedback.slice(0, 40)}${r.feedback.length > 40 ? '…' : ''}”` : ''}`)))) : null;

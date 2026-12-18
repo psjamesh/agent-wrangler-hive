@@ -86,7 +86,7 @@ function requestBody(beads, scope, proposals, expiresAt) {
     return `**${s}, ${SIDE_NAMES[s].toLowerCase()}:** ${p.summary} It ${describeChanges(planChanges(beads, scope, p))} Sub-clusters: ${names}.`;
   };
   return [
-    `Hive drafted two ways to reorganise "${scope.title}" (${scope.cells.length} open cells): A changes as little as it can and B regroups the work afresh. Compare them on the map with the Original / ${SIDE_NAMES.A} / ${SIDE_NAMES.B} switcher, or choose here.`,
+    `Hive drafted two ways to reorganise "${scope.title}" (${scope.cells.length} open cells): A changes as little as it can and B regroups the work afresh. Compare them on the map with the Original / Minimal / Regroup switcher, or choose here.`,
     side('A'), side('B'),
     `How they differ: ${compareProposals(scope, proposals.A, proposals.B).join(' ')}`,
     `Write a comment without choosing to get a revised pair. If nothing is chosen by ${new Date(expiresAt).toISOString().slice(11, 16)} UTC, the cluster stays as it is.`,

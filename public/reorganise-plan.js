@@ -21,6 +21,7 @@ export const RATIONALE_MAX = 300;
 export const SUMMARY_MAX = 300;
 export const GHOST_PREFIX = '~reorg:';
 export const SIDE_NAMES = { A: 'Minimal change', B: 'Fresh regroup' };
+export const SIDE_TABS = { A: 'Minimal', B: 'Regroup' };
 
 const CONTROL = /[\u0000-\u001f\u007f\u2028\u2029]/;
 
