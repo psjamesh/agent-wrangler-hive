@@ -12,6 +12,7 @@ import { beadDetail, searchBeads } from './bead-detail.js';
 import { searchInbox } from './inbox-search.js';
 import * as ops from './ops.js';
 import { reparentBead } from './reparent.js';
+import { startReorganise, reviseReorganise, cancelReorganise, applyReorganiseRound } from './reorganise.js';
 import { checkRetire, retireCell, reopenCell } from './retire.js';
 import { launchQueen, reconcileLaunch, sendActivationBrief, validateHandoverSource } from './sessions.js';
 import { cleanSessionExt } from './session-ext.js';
@@ -322,6 +323,13 @@ const wsReopen = humanHandler('hive-ws-reopen', ({ msg, rt }) => reopenWorkstrea
   ...wsArgs(msg), reason: msg.reason, confirmAncestors: Array.isArray(msg.confirmAncestors) ? msg.confirmAncestors.slice(0, 50).map((a) => str(a, 80)) : null,
 }));
 
+const reorgStart = humanHandler('hive-reorg-start', ({ msg, host, rt }) => startReorganise(rt, host, wsArgs(msg)));
+const reorgRevise = humanHandler('hive-reorg-revise', ({ msg, host, rt }) => reviseReorganise(rt, host, {
+  ...wsArgs(msg), feedback: typeof msg.feedback === 'string' ? msg.feedback : undefined, side: str(msg.side, 1), roundId: str(msg.roundId, 80) || null,
+}));
+const reorgCancel = humanHandler('hive-reorg-cancel', ({ msg, rt }) => cancelReorganise(rt, wsArgs(msg)));
+const reorgApply = humanHandler('hive-reorg-apply', ({ msg, host, rt }) => applyReorganiseRound(rt, host, { ...wsArgs(msg), roundId: str(msg.roundId, 80), side: str(msg.side, 1) }));
+
 const requestAnswer = humanHandler('hive-request-answer', async ({ rt, host, msg }) => ({ request: await humanAnswer(rt, host, msg) }));
 const requestDismiss = humanHandler('hive-request-dismiss', async ({ rt, host, msg }) => ({ request: await dismissRequest(rt, host, msg) }));
 const requestRetry = humanHandler('hive-request-retry', async ({ rt, host, msg }) => ({ request: await retryDelivery(rt, host, msg) }));
@@ -371,4 +379,4 @@ const actionDiagnostic = {
 
 const routineH = humanHandler('hive-routine', ({ msg, rt, host }) => setRoutine(rt, host, { role: 'human', sessionId: null, cell: rt.metadata.cell(msg.cellId) }, { schedule_id: msg.scheduleId, action: msg.action, schedule: msg.schedule }));
 
-export const configHandlers = [actionDiagnostic, routineH, workerProfileH, pickupH, proposedH,requestAnswer, requestDismiss, requestRetry, detail, cellDetailH, search, inboxSearch, deepLink, image, sendMessage, resend, received, inbox, ack, ackUndo, withdraw, withdrawUndo, autoRead, renameTopic, relations, topicHistory, topicList, createCell, adoptTask, retryRoot, enableCell, disableCell, retireCheck, retire, reopen, moveCell, moveBeads, reparent, nominate, brief, launch, renameCellH, renameBeadH, cellGoalH, setInstructions, watchdogSettings, reviewPolicyH, codexApprovalsH, reconcileLaunchH, reconcileOp, resolveOp, releaseBead, wsCheck, beadSuggest, wsComplete, wsArchive, wsShow, wsReopen, wsNoticeDismiss];
+export const configHandlers = [actionDiagnostic, routineH, workerProfileH, pickupH, proposedH,requestAnswer, requestDismiss, requestRetry, detail, cellDetailH, search, inboxSearch, deepLink, image, sendMessage, resend, received, inbox, ack, ackUndo, withdraw, withdrawUndo, autoRead, renameTopic, relations, topicHistory, topicList, createCell, adoptTask, retryRoot, enableCell, disableCell, retireCheck, retire, reopen, moveCell, moveBeads, reparent, nominate, brief, launch, renameCellH, renameBeadH, cellGoalH, setInstructions, watchdogSettings, reviewPolicyH, codexApprovalsH, reconcileLaunchH, reconcileOp, resolveOp, releaseBead, wsCheck, beadSuggest, wsComplete, wsArchive, wsShow, wsReopen, wsNoticeDismiss, reorgStart, reorgRevise, reorgCancel, reorgApply];

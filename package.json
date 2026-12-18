@@ -32,7 +32,8 @@
       "board:rebuild",
       "links:read",
       "events",
-      "agents:read"
+      "agents:read",
+      "agents:headless"
     ],
     "engines": {
       "wranglerApi": "^2.6.0"

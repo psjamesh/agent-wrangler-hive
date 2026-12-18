@@ -32,6 +32,10 @@ const ACTIONS = {
   'hive-ws-complete': ['Completing the cluster', 'The cluster was completed'],
   'hive-ws-archive': ['Archiving the cluster', 'The cluster was archived'],
   'hive-ws-reopen': ['Reopening the cluster', 'The cluster was reopened'],
+  'hive-reorg-start': ['Asking for reorganisation proposals', 'Proposals are being drafted'],
+  'hive-reorg-revise': ['Asking for revised proposals', 'Revised proposals are being drafted'],
+  'hive-reorg-cancel': ['Keeping the original', 'The cluster was left as it was'],
+  'hive-reorg-apply': ['Reorganising the cluster', 'The cluster was reorganised'],
   'hive-routine': ['Saving the schedule', 'The schedule was saved'],
   'hive-worker-profile': ['Saving the worker settings', 'The worker settings were saved'],
 };

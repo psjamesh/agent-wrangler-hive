@@ -21,6 +21,7 @@ The manifest declares `engines.wranglerApi: ^2.0.0`. Hive uses the synchronous `
 | `deliver` | `host.deliver`: human messages and activation briefs for the queen. |
 | `board:rebuild` | `host.rebuild`: republishing the Hive projection after a change. |
 | `agents:read` | `host.agents.list()`: installed provider, resolved model identity and supported effort validation for automatic pickup readiness profiles. |
+| `agents:headless` | `host.agents.headless({ prompt, stdin, agent, model, effort, timeoutMs })`: one-shot drafting of the two proposals for a [cluster reorganisation](#cluster-reorganisation). The run is not billed to a session. |
 | `links:read` | `host.links.get(sessionId)` reads independent session links. CI waits feature-detect `prObservation(url)` (API 1.93.0) for retained shared snapshots. No `attach` method is granted, so handover relinking asks the sessions to change their own links (see [PR links after a claim changes hands](#pr-links-after-a-claim-changes-hands)). |
 | `events` | `host.events.on('pr:observation', callback)` triggers CI wait reconciliation; detach unsubscribes. |
 
@@ -207,6 +208,7 @@ bd 1.4 also refuses `--notes` over different existing notes and `--notes ""`. Fr
 | Reconcile a create | `bd list --all --flat --limit 0 --metadata-field hive_op=<id> --json` |
 | Update | `bd update <id> --title/--description/--acceptance/--notes/--status/--type/--parent --set-metadata k=v` |
 | Links (atomic) | `bd batch -f <file>` with `dep add <dependent> <prerequisite> <type>` and `dep remove` lines |
+| Restructure (atomic) | `bd batch -f <file>` with `update <id> title="…"`, `dep remove`/`dep add <child> <parent> parent-child` and `close <id> "<reason>"` lines, after `bd export` and a fence check in the same adapter queue job |
 | Claim | `bd export --all` and capacity/ownership checks in one adapter queue job, then `bd update <id> --if-assignee '' --assignee aw:<sid> --status in_progress` |
 | Release | One queued, journaled sequence: prepare deferred with `bd update --if-assignee <holder> --if-status <prior> --status open`; `bd unclaim <id> --if-assignee <holder>`; restore with `bd update --if-assignee '' --if-status open --status <target>` |
 | Close | `bd close <id> --reason "<outcome>: <summary>"` |
@@ -253,6 +255,45 @@ Human projections and conversation history, paging and deep-link handlers filter
 Request visibility has one audience rule: the current queen and original requester can read a private question; other participants and human views see it after human routing. Conversation replies retain their request scope independently of parent-row retention. Request-origin topic titles use current visible request text unless an explicit rename has matching audience/content provenance. Old draft titles never become public through forwarding or pruning.
 
 Human numbering counts visible messages with a preserved public pruning offset, independently of private requests entering a topic. Human-authored messages always remain public, including ordinary comments in selectively forwarded topics and topics whose request records have been retired. Private publications cannot answer public human messages; mixed-audience answer links are refused atomically and require a separate visible answer. History, inbox pages and deep links share that ordering; visible request/content changes and public pruning invalidate browser page caches without clearing drafts. Human inbox revisions are opaque fingerprints of visible obligations, rather than raw mutation counters. Image reads recheck visibility before and after I/O, and acknowledgement ranges include only visible rows. Private native ids receive the same unavailable response as unknown ids. Agent context uses the same audience view, including private discussion and topic filtering.
+
+## Cluster reorganisation
+
+**Reorganise…** on a cluster (map menu or Details) asks a headless agent for two proposals, A and B, for the cluster's open work. The model is the Balanced pick from `host.agents.front()` with Terra excluded, falling back to the Background model. A proposal keeps, renames, adds or removes direct sub-clusters, places every open cell under one of them or directly under the cluster, and gives a one-line rationale for each sub-cluster. `public/reorganise-plan.js` validates a proposal on both the server and the client:
+
+- At most 6 direct sub-clusters, so they can all touch the cluster on the map.
+- A cluster with fewer than 6 open cells is not split. Hive doesn't offer Reorganise for one, and refuses to start or revise a reorganisation there, because both proposals would have to be the same flat layout. A split has at least 2 sub-clusters, and each one holds at least 2 cells.
+- Every open cell in the cluster is placed exactly once. Closed cells stay where they are and are never closed or dropped.
+- Nested sub-clusters flatten into direct sub-clusters. A removed sub-cluster is closed with outcome `superseded` only when nothing open is left under it. Its closed history stays inside it.
+
+A proposal that breaks a rule goes back to the agent once, with the errors. A round fails after a second broken reply, and the human can try again.
+
+### Comparing on the map
+
+The map shows an **Original / A / B** switcher, a small info toggle (an **i** in a circle) and one action, and nothing else. With A or B shown the action is **Apply**, which applies that side and is disabled while it no longer fits. With Original shown it is **Cancel**, which ends the comparison and leaves the cluster as it is. While the first pair is being drafted it is **Stop**. They sit in one flat toolbar in the map's bottom-left corner, mirroring Search and the menu in the bottom right: the same 10px inset, the same bottom line, and the same 34px height, border, corners and background as Search. Inside the box nothing has its own border: the tabs are plain text with a subtle chip on the one shown, thin dividers separate the tabs, the toggle and the actions, Apply is the only filled control; Cancel and Stop are plain text. The toolbar stops short of the bottom-right controls and wraps onto a second row when the map is too narrow. Below 600px wide, where those controls span the bottom row, it sits just above them. The map key, which also opens from the bottom left, is hidden while a comparison is shown. This keeps the overlay small, so the overlay does not cover the cluster being compared. The toggle opens a height-limited panel upwards from the switcher with each proposal's summary and sub-clusters, the deadline, the round picker and the feedback box. It is closed by default, and the board remembers whether it is open (`reorgDetailsOpen` in the extension's board storage). The toggle is marked when the shown proposal is stale or no longer fits. The full rationale stays in the request card. A and B are drawn over the live cells. `public/reorganise-view.js` holds the whole mapping, so claims, statuses and new cells still update while the human compares. The grid is not locked. The Original view keeps every normal edit. In the A and B views, dragging and the context menu are off because proposed sub-clusters do not exist yet.
+
+Each proposal is stored with the base it was drafted against. Every draw and every Apply rebases the proposal on the live cells:
+
+- A cell added since the base goes to an **Unsorted** sub-cluster, or stays directly under the cluster if there are no sub-clusters or no room for one.
+- A cell closed or moved out since the base is dropped.
+- A cell the human moved inside the cluster stays where they put it.
+- A sub-cluster the human added, renamed or removed keeps the human's version. A sub-cluster the human renamed stays, with its own cells, even if the proposal removed it. The cells of a planned sub-cluster the human removed go to Unsorted.
+
+A proposal is stale after a quarter of its cells drift, or after any sub-cluster is added, removed, renamed or moved. The panel then says the cluster changed: applying it uses the rebased version, or **Regenerate** asks for a fresh pair.
+
+### The timed request
+
+Each ready round raises a Hive-issued request to the human, **Choose a reorganisation for <cluster>**, with the options Keep the original, Apply A and Apply B. The request has no requesting session, is marked `system: {kind: 'reorganise'}` and expires after 30 minutes (`COMPARISON_MS`). When it expires, the cluster stays as it is. Nothing is applied automatically. Text alone, typed in the request card or the panel, asks for a revised pair: the open request is settled, a new round starts, and the switcher resets to Original. Rounds keep their history.
+
+The request and the map's Apply button settle the same round. Whichever comes first wins, and the other is refused. A map action claims the round and answers its request in one metadata write. It is refused if the request was already answered, closed or is past its deadline, even before Hive has acted on that answer. The request card has no countdown yet. The details panel shows the deadline.
+
+### Applying
+
+Apply is one journaled `reorganise` operation under the cluster's locks. Before it writes, Hive refuses the apply if any Hive write under the cluster is unsettled, or if an armed pickup or reserved launch would start with a different inherited worker profile. The apply has two phases:
+
+1. `bd create --graph` creates the new sub-clusters, fenced on the cluster's fingerprint.
+2. One `bd batch` renames, reparents and closes, fenced on the same scope with the new sub-clusters excluded and checked empty.
+
+If phase 2 fails without uncertainty, Hive deletes the sub-clusters from phase 1. Bead ids, claims, holders, topics and anchors, readiness marks and evidence are unchanged, because only titles, parents and closures are written. Saved map positions are cleared for the cells that moved. Holders of moved cells and the queen get one notice each.
 
 ## Attached sessions and review policy
 

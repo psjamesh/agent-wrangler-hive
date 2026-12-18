@@ -966,6 +966,61 @@ export function createBeadsAdapter({
     }
   }
 
+  // One `bd batch` token: bare when it is a plain word, otherwise quoted with
+  // `"` and `\` escaped. A line break would start another command, so any
+  // control character is refused outright.
+  function batchToken(value, what) {
+    const s = String(value);
+    if (!s || /[\u0000-\u001f\u007f\u2028\u2029]/.test(s)) throw new BeadsError('invalid', `${what} must be one line of text.`);
+    return /^[A-Za-z0-9._:-]+$/.test(s) ? s : `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+  }
+
+  function restructureLines(steps) {
+    const lines = [];
+    for (const s of steps) {
+      checkId(s.id);
+      if (s.op === 'move') {
+        if (s.from) checkId(s.from, 'old parent id');
+        checkId(s.to, 'new parent id');
+        if (s.from) lines.push(`dep remove ${s.id} ${s.from}`);
+        lines.push(`dep add ${s.id} ${s.to} parent-child`);
+      } else if (s.op === 'rename') lines.push(`update ${s.id} title=${batchToken(s.title, 'A title')}`);
+      else if (s.op === 'close') lines.push(`close ${s.id} ${batchToken(s.reason, 'A close reason')}`);
+      else throw new BeadsError('invalid', `Unknown restructure step ${JSON.stringify(s.op)}.`);
+    }
+    return lines;
+  }
+
+  // Moves, renames and closes as one transaction: `bd batch` rolls every line
+  // back when any fails. The store is read and checked by the caller in the
+  // same queued job, right before the batch starts.
+  function restructure(...args) {
+    return hierarchyWrite(() => restructureNow(...args));
+  }
+
+  async function restructureNow(steps, actor, opId, check) {
+    requireReady();
+    if (!Array.isArray(steps) || !steps.length) throw new BeadsError('invalid', 'Nothing to change.');
+    if (typeof check !== 'function') throw new BeadsError('invalid', 'A restructure needs a check of the store.');
+    const lines = restructureLines(steps);
+    fs.mkdirSync(scratchDir, { recursive: true, mode: 0o700 });
+    const file = path.join(scratchDir, `restructure-${opId}-${newId('r')}.txt`);
+    fs.writeFileSync(file, `${lines.join('\n')}\n`, { mode: 0o600 });
+    const exe = state.executable;
+    try {
+      return await enqueue(async () => {
+        const exp = invalidated(exe) ? STALE : await spawnOnce(exe, ['--readonly', 'export', '--all'], { cwd: workspaceDir, timeout: READ_TIMEOUT_MS });
+        readOutcome(exp, 'Reading the Beads store');
+        check(parseExport(exp.stdout));
+        const res = invalidated(exe) ? STALE : await spawnOnce(exe, ['batch', '-f', file, '-m', `hive: restructure ${steps.length} step(s) (${opId})`, '--json', '--actor', actor || HUMAN_ACTOR], { cwd: workspaceDir, timeout: WRITE_TIMEOUT_MS });
+        writeOutcome(res, 'Reorganising the cluster');
+        return parseJson(res.stdout) ?? {};
+      });
+    } finally {
+      fs.rmSync(file, { force: true });
+    }
+  }
+
   async function claim(id, actor, check) {
     requireReady();
     checkId(id);
@@ -1196,6 +1251,7 @@ export function createBeadsAdapter({
     update,
     link,
     linkMany,
+    restructure,
     claim,
     release,
     close,

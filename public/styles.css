@@ -1993,3 +1993,92 @@ a.hive-topic-btn { text-decoration: none; box-sizing: border-box; }
 .hive-details-close { font-size: 18px; line-height: 1; min-width: 24px; min-height: 24px; padding: 2px; }
 .hive-overview-goal { white-space: pre-wrap; }
 .hive-hex.is-dragging + .hive-tile-info, .hive-hex.is-travelling + .hive-tile-info { visibility: hidden; }
+
+/* Reorganising a cluster: the Original / A / B switcher sits in the map's bottom-left corner, mirroring the map controls in the bottom right. Its details open upwards from it. */
+.hive-reorg {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  z-index: 4;
+  max-width: calc(100% - 170px);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 12.5px;
+}
+.hive-reorg p { margin: 0; }
+.hive-reorg-status, .hive-reorg-details {
+  box-sizing: border-box;
+  border: 1px solid var(--border-muted, var(--border));
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.16);
+}
+.hive-reorg-bar {
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  min-height: 34px;
+  padding: 3px 4px;
+  border: 1px solid var(--border-muted, var(--border));
+  border-radius: 6px;
+  background: var(--surface);
+}
+.hive-reorg-bar > * { box-sizing: border-box; height: 26px; }
+.hive-reorg-sep { width: 1px; height: 18px; margin: 0 4px; background: var(--border-muted, var(--border)); }
+.hive-reorg-label { display: inline-flex; align-items: center; padding: 0 4px 0 4px; color: var(--fg-muted); }
+.hive-reorg-bar .hive-segmented { gap: 2px; padding: 0; border: none; border-radius: 0; background: none; }
+.hive-reorg-bar .hive-segmented button { padding: 0 10px; border-radius: 4px; }
+.hive-reorg-bar .hive-segmented button[aria-pressed="true"] { background: color-mix(in srgb, var(--fg) 10%, transparent); color: var(--fg); font-weight: 600; box-shadow: none; }
+.hive-reorg-bar .hive-btn { padding: 0 10px; border-radius: 4px; }
+.hive-reorg-bar .hive-btn:not(.hive-btn-primary) { border-color: transparent; background: none; color: var(--fg-muted); }
+.hive-reorg-bar .hive-btn:not(.hive-btn-primary):hover:not(:disabled) { color: var(--fg); background: color-mix(in srgb, var(--fg) 8%, transparent); }
+@media (max-width: 600px) {
+  .hive-reorg { bottom: 54px; max-width: calc(100% - 20px); }
+}
+.hive-reorg-status { padding: 6px 10px; max-width: 26em; }
+.hive-reorg-details {
+  width: min(26em, calc(100vw - 48px));
+  max-height: min(15em, 38vh);
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+}
+.hive-reorg-info {
+  width: 26px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+.hive-reorg-info-glyph {
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+  font: italic 700 11px/1 Georgia, 'Times New Roman', serif;
+}
+.hive-reorg-info:hover, .hive-reorg-info[aria-expanded="true"] { color: var(--fg); background: color-mix(in srgb, var(--fg) 10%, transparent); }
+.hive-reorg-info.is-attention { color: var(--warn-fg, var(--fg)); box-shadow: 0 0 0 2px color-mix(in srgb, var(--warn-fg, var(--fg)) 30%, transparent); }
+.hive-reorg-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.hive-reorg-head h3 { margin: 0; font-size: 13px; }
+.hive-reorg-round select { font: inherit; max-width: 16em; }
+.hive-reorg-clusters { margin: 0; padding-left: 1.2em; }
+.hive-reorg-feedback { display: flex; gap: 6px; align-items: flex-end; }
+.hive-reorg-feedback textarea { flex: 1; font: inherit; resize: vertical; }
+.is-reorg-moved .hive-hex-rim { stroke: var(--accent, #6b8afd); stroke-width: 2.4; stroke-dasharray: 4 2; }
+.is-reorg-new .hive-hex-rim { stroke: var(--accent, #6b8afd); stroke-width: 2.4; }
