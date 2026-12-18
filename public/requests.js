@@ -1,9 +1,9 @@
-import { isHumanRequest as visibleToHuman, needsHuman, requestSubjectText, requestDisplay, isRecommended, recommendedLabel, questionCount } from './request-state.js';
+import { isHumanRequest as visibleToHuman, needsHuman, requestSubjectText, requestDisplay, isRecommended, recommendedLabel, questionCount, notificationExcerpt, withHiveName } from './request-state.js';
 import { h, markdown, relativeTime, sessionReference, linkBeads } from './dom.js';
 import { beadLinkOptions } from './bead-links.js';
 import { messageImages, imageComposer, imageDraft } from './attachments.js';
 import { hiveLink, openHiveLink } from './deep-links.js';
-export { needsHuman } from './request-state.js';
+export { needsHuman, withHiveName } from './request-state.js';
 
 const forms = new WeakMap();
 function formFor(ui, r) {
@@ -297,28 +297,16 @@ export function requestList({ cell, kind, scope = null, all = true, ...ctx }) {
   return list;
 }
 
-function notificationExcerpt(value, limit) {
-  const text = String(value || '')
-    .replace(/^\s*(`{3,}|~{3,}).*$/gm, '')
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/^\s{0,3}(?:(?:#{1,6}\s+|>\s*|[-+*]\s+|\d+[.)]\s+)\s*)+/gm, '')
-    .replace(/(`+|\*\*|__|~~)(.*?)\1/g, '$2')
-    .replace(/(^|[\s(])([*_])(.+?)\2(?=$|[\s.,!?;)])/g, '$1$3')
-    .replace(/\s+/g, ' ').trim();
-  const characters = Array.from(text);
-  if (characters.length <= limit) return text;
-  const words = text.split(' '), excerpt = [];
-  let length = 0;
-  for (const word of words) {
-    const next = length + (excerpt.length ? 1 : 0) + Array.from(word).length;
-    if (next > limit - 1) break;
-    excerpt.push(word);
-    length = next;
-  }
-  return `${excerpt.length ? excerpt.join(' ') : characters.slice(0, limit - 1).join('')}…`;
+export function requestNotificationText(r, { hive = null } = {}) {
+  const display = requestDisplay(r);
+  const detail = display.questions && r.state !== 'answered' ? `${questionCount(r)}: ${display.questions.map(q => q.title).join(' · ')}` : display.rewritten ? display.body : r.warning || 'Hive request needs you';
+  return {
+    title: notificationExcerpt(r.state === 'answered' ? 'Hive answer needs delivery repair' : display.title, 80),
+    body: withHiveName(hive, detail, 120),
+  };
 }
 
-export function createRequestNotifications(api, { read = () => null, write = () => {}, answer = null, open = url => openHiveLink(globalThis.window, url) } = {}) {
+export function createRequestNotifications(api, { read = () => null, write = () => {}, answer = null, open = url => openHiveLink(globalThis.window, url), hiveTitle = () => null } = {}) {
   let seeded = false;
   const shown = new Map(), seen = new Set(read() || []);
   return hive => {
@@ -326,11 +314,11 @@ export function createRequestNotifications(api, { read = () => null, write = () 
     const current = new Map();
     for (const cell of Object.values(hive.cells || {})) for (const r of Object.values(cell.requests || {})) if (needsHuman(r) && (r.state !== 'answered' || ['failed', 'uncertain'].includes(r.delivery?.state))) {
       const episode = `${r.id}:${r.routeRevision}:${r.state === 'answered' ? `repair:${r.delivery?.attempts?.at(-1)?.id || r.revision}` : 'human'}`;
-      current.set(episode, r);
+      current.set(episode, { r, cell });
     }
     for (const episode of shown.keys()) if (!current.has(episode)) { api.ui?.withdraw?.(`native:${episode}`); shown.delete(episode); }
     const enabled = api.settings?.()?.requestNotifications !== false;
-    for (const [episode, r] of current) {
+    for (const [episode, { r, cell }] of current) {
       if (!seeded || !enabled) { seen.add(episode); continue; }
       const previous = shown.get(episode);
       if (seen.has(episode) && (!previous || previous.consumed || previous.revision === r.revision)) continue;
@@ -339,9 +327,9 @@ export function createRequestNotifications(api, { read = () => null, write = () 
       seen.add(episode); shown.set(episode, token);
       const options = r.state === 'open' && answer && r.options?.length <= 2 ? r.options || [] : [];
       const actions = [...options.map(o => ({ id: `option:${o.id}`, label: o.label, primary: /\(Recommended\)/i.test(o.label) })), { id: 'open', label: 'View request', primary: !options.length }];
-      const display = requestDisplay(r);
+      const text = requestNotificationText(r, { hive: hiveTitle(cell, hive) });
       try {
-        Promise.resolve(api.ui?.notify?.({ id: `native:${episode}`, title: notificationExcerpt(r.state === 'answered' ? 'Hive answer needs delivery repair' : display.title, 80), body: notificationExcerpt(display.questions && r.state !== 'answered' ? `${questionCount(r)}: ${display.questions.map(q => q.title).join(' · ')}` : display.rewritten ? display.body : r.warning || 'Hive request needs you', 120), actions })).then(action => {
+        Promise.resolve(api.ui?.notify?.({ id: `native:${episode}`, ...text, actions })).then(action => {
           if (shown.get(episode) !== token || token.consumed || api.settings?.()?.requestNotifications === false) return;
           token.consumed = true;
           if (action === 'open') open(hiveLink(r.cellId, r.threadId, r.state === 'answered' ? r.messageId : null));

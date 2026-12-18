@@ -1,7 +1,7 @@
 import { actionMetadata, errorRedactor } from './action-diagnostics.js';
 import { capturePanelState, restorePanelState } from './panel-state.js';
 import { cellMetrics } from './cell-metrics.js';
-import { overviewCells } from './model.js';
+import { overviewCells, hiveTitle } from './model.js';
 import { applyClusterPalette } from './cluster-palette.js';
 import { createWatchdogNotifications } from './watchdog-notifications.js';
 import { createDrafts, DRAFT_PREFIX, DRAFT_TEXT_MAX } from './ui-drafts.js';
@@ -779,7 +779,7 @@ function busy(type) {
 const toast = createToaster(() => state.api);
 
 function pendingActions() {
-  return state.pendingActions ||= createPendingActions(() => state.api, { toast, getHive: () => state.graph?.hive });
+  return state.pendingActions ||= createPendingActions(() => state.api, { toast, getHive: () => state.graph?.hive, getGraph: () => state.graph });
 }
 
 export function notice(text, opts) {
@@ -1507,7 +1507,7 @@ export default {
     state.watchdogNotifications = createWatchdogNotifications(state.api, { read: () => load('watchdogEpisodes', []), write: v => save('watchdogEpisodes', v) });
     state.storeNotifications?.dispose?.();
     state.storeNotifications = createStoreNotifications(state.api, { read: () => load('storeEpisodes', []), write: v => save('storeEpisodes', v), onDue: () => { state.lastSig = ''; rerender(); } });
-    state.requestNotifications = createRequestNotifications(state.api, { read: () => load('requestEpisodes', []), write: v => save('requestEpisodes', v), answer: (r, optionId) => answerRequestOption(r, optionId, { ui: state.ui, ctx: { send, notice, onError: () => { openHiveLink(globalThis.window, hiveLink(r.cellId, r.threadId, r.state === 'answered' ? r.messageId : null)); } } }) });
+    state.requestNotifications = createRequestNotifications(state.api, { read: () => load('requestEpisodes', []), write: v => save('requestEpisodes', v), hiveTitle: (cell, hive) => hiveTitle(state.graph, cell, hive), answer: (r, optionId) => answerRequestOption(r, optionId, { ui: state.ui, ctx: { send, notice, onError: () => { openHiveLink(globalThis.window, hiveLink(r.cellId, r.threadId, r.state === 'answered' ? r.messageId : null)); } } }) });
     state.ui = createUi();
     const saved = readScrollState(globalThis.window?.location?.hash);
     if (saved) { state.scrollMemo = saved.scroll; state.follow = saved.follow; }

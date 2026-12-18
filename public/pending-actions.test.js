@@ -114,3 +114,16 @@ test('a request the board graph keeps only as marks still settles its pending ca
   f.pending.observe(hive);
   assert.deepEqual(f.withdrawn, ['pending:r1']);
 });
+
+test('a slow request action card starts its body with the Hive name', () => {
+  const cards = [];
+  const api = { ui: { notify: card => { cards.push(card); return new Promise(() => {}); } } };
+  const hive = { cells: { c1: { taskId: 't1', threads: [{ id: 'thr_r', title: 'Release plan' }], requests: { hreq_1: { id: 'hreq_1', cellId: 'c1', threadId: 'thr_r', messageId: 'msg_r', title: 'Pick a date' } } } } };
+  const graph = { tasks: { tasks: [{ id: 't1', name: 'Example Hive' }] }, hive };
+  const pending = createPendingActions(() => api, { toast: () => true, getHive: () => hive, getGraph: () => graph });
+  pending.timedOut('r1', { action: 'hive-request-answer', ids: { request_id: 'hreq_1' } });
+  pending.timedOut('r2', { action: 'hive-send', ids: { cellId: 'c1', threadId: 'thr_r' } });
+  assert.equal(cards[0].title, 'Saving your answer is taking longer than usual');
+  assert.match(cards[0].body, /^Example Hive · Hive has not replied yet\. .*This closes when Hive replies\.$/);
+  assert.doesNotMatch(cards[1].body, /Example Hive/);
+});

@@ -1,4 +1,6 @@
 import { hiveLink, openHiveLink } from './deep-links.js';
+import { requestHiveTitle } from './model.js';
+import { withHiveName } from './request-state.js';
 
 export const TIMEOUT_TEXT = 'No reply from the server yet. The action may still complete; check before repeating it.';
 
@@ -46,6 +48,7 @@ function findRequest(hive, id) {
   return null;
 }
 
+
 export function pendingLink(ids = {}, hive = null) {
   const cellId = ids.cellId || null;
   const requestId = ids.request_id || ids['request.request_id'];
@@ -74,7 +77,7 @@ function requestMark(r) {
 // one card that names it and links to where its result shows. The card is
 // withdrawn when the late reply arrives, or when the graph already shows a
 // request action done, and the outcome is then shown once.
-export function createPendingActions(getApi, { toast, getHive = () => null, open = href => openHiveLink(globalThis.window, href) } = {}) {
+export function createPendingActions(getApi, { toast, getHive = () => null, getGraph = () => null, open = href => openHiveLink(globalThis.window, href) } = {}) {
   const cards = new Map();
   const cardId = requestId => `pending:${requestId}`;
   return {
@@ -84,8 +87,10 @@ export function createPendingActions(getApi, { toast, getHive = () => null, open
       const api = getApi();
       const link = pendingLink(metadata.ids, getHive());
       const title = `${words.doing} is taking longer than usual`;
-      const body = `Hive has not replied yet. It may still finish, so check${link ? ' it' : ''} before trying again. This closes when Hive replies.`;
       const requestRef = REQUEST_ACTIONS.has(metadata.action) ? metadata.ids?.request_id || null : null;
+      const hiveName = requestRef ? requestHiveTitle(getGraph(), findRequest(getHive(), requestRef), getHive()) : null;
+      const message = `Hive has not replied yet. It may still finish, so check${link ? ' it' : ''} before trying again. This closes when Hive replies.`;
+      const body = hiveName ? withHiveName(hiveName, message, 400) : message;
       const entry = { words, link, card: false, request: requestRef ? { id: requestRef, action: metadata.action, mark: requestMark(findRequest(getHive(), requestRef)) } : null };
       if (typeof api?.ui?.notify === 'function') {
         try {
@@ -98,7 +103,7 @@ export function createPendingActions(getApi, { toast, getHive = () => null, open
           entry.card = false;
         }
       }
-      if (!entry.card && !toast(`${title}. ${body}`, { severity: 'warning', ...(link ? { actions: [{ label: link.label, onClick: () => open(link.href) }] } : {}) })) return false;
+      if (!entry.card && !toast(`${title}. ${message}`, { severity: 'warning', ...(link ? { actions: [{ label: link.label, onClick: () => open(link.href) }] } : {}) })) return false;
       cards.set(requestId, entry);
       return true;
     },
