@@ -63,7 +63,7 @@ function cellTile(ctx, cell) {
     { kind: 'inbox', count: cell.retired ? 0 : toRead, label: 'Inbox' },
     { kind: 'queen', count: cell.retired ? 0 : toAnswer, label: 'Waiting for queen' },
     { kind: 'needs', count: cell.retired ? 0 : needs - prNeeds, label: 'Needs you' },
-    { kind: 'pickup', count: pickup, label: 'Answered, waiting to be picked up', tooltip: pickupTooltip },
+    { kind: 'answered', count: pickup, label: 'Answered, waiting to be picked up', tooltip: pickupTooltip },
     { kind: 'pr', count: cell.retired ? 0 : prNeeds, label: 'PR needs review or merge' },
     { kind: 'progress', count: working, label: 'Working', tooltip: `${working} working` },
     { kind: 'held', count: held, label: 'Held, not working', tooltip: `${held} held, not working` },

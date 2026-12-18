@@ -3339,19 +3339,19 @@ test('a failed answer delivery says so on the card and offers to send it again',
 test('topic list shows a crown count while an answer waits for pickup and clears on delivery', t => {
   const f = nativeFixture(t);
   const r = f.cell.requests[f.id];
-  const pickup = () => f.draw().list.querySelector('.hive-pickup');
+  const pickup = () => f.draw().list.querySelector('.hive-answered');
   assert.equal(pickup(), null);
   assert.equal(f.draw().list.querySelector('.hive-unread')?.textContent, '1');
   Object.assign(r, { state: 'answered', answer: { author: 'human', text: 'Yes' }, delivery: { state: 'pending' } });
   assert.equal(f.draw().list.querySelector('.hive-unread'), null);
   assert.equal(pickup()?.textContent, '1');
   assert.equal(pickup().attributes.title, '1 answered: waiting for the session that asked to pick up');
-  assert.equal(f.draw().head.querySelector('.hive-pickup')?.textContent, '1');
+  assert.equal(f.draw().head.querySelector('.hive-answered')?.textContent, '1');
   assert.equal(f.draw().head.querySelector('.hive-needs-count'), null);
   r.requesterSessionId = f.cell.queenSessionId;
   assert.equal(pickup().attributes.title, '1 answered: waiting for the queen to pick up');
   r.delivery.state = 'delivered';
   assert.equal(pickup(), null);
-  assert.equal(f.draw().head.querySelector('.hive-pickup'), null);
+  assert.equal(f.draw().head.querySelector('.hive-answered'), null);
   assert.equal(f.draw().list.querySelector('.hive-unread'), null);
 });

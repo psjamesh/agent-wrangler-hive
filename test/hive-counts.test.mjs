@@ -701,3 +701,25 @@ for (const setup of [false, true]) test(`an Open session link falls back to the 
     assert.deepEqual(mounted, []);
   } finally { f.view.unmount(root); }
 });
+
+test('tile shows a coronet counter while an answer waits for pickup, then clears on delivery', t => {
+  const f = fixture(t);
+  const request = { id: 'deploy', cellId: f.cell.id, threadId: 'deploy', messageId: 'deploy', title: 'Deploy?', audience: 'human', requesterSessionId: 'queen', queenSessionId: 'queen', state: 'open' };
+  f.doc.requests = { deploy: request };
+  let tile = f.draw();
+  assert.equal(counter(tile, 'needs').querySelector('text').textContent, '1');
+  assert.equal(counter(tile, 'answered'), null);
+  const answered = { ...request, state: 'answered', answer: { author: 'human', text: 'Yes', at: 1 }, delivery: { state: 'pending', attempts: [] } };
+  f.doc.requests = { deploy: answered };
+  tile = f.draw();
+  assert.equal(counter(tile, 'needs'), null);
+  const crown = counter(tile, 'answered');
+  assert.equal(crown.querySelector('text').textContent, '1');
+  assert.equal(crown.querySelector('title').textContent, '1 answered: waiting for the queen to pick up');
+  assert.equal(crown.querySelectorAll('circle').length, 5);
+  assert.match(tile.getAttribute('aria-label'), /1 answered: waiting for the queen to pick up/);
+  f.doc.requests = { deploy: { ...answered, delivery: { state: 'delivered', attempts: [] } } };
+  tile = f.draw();
+  assert.equal(counter(tile, 'answered'), null);
+  assert.equal(counter(tile, 'needs'), null);
+});
