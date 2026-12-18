@@ -110,7 +110,7 @@ test('the reorganise overlay is the switcher and an info toggle; its details ope
     ${mount}
     ${measure}
   `);
-  assert.deepEqual(closed.buttons, ['Original', 'A', 'B', 'i', 'Confirm: Apply A', 'Cancel']);
+  assert.deepEqual(closed.buttons, ['Original', 'A', 'B', 'i', 'Apply A', 'Cancel']);
   assert.equal(closed.expanded, 'false');
   assert.equal(closed.details, null);
   assert.equal(closed.textareas, 0);
@@ -123,24 +123,26 @@ test('the reorganise overlay is the switcher and an info toggle; its details ope
   const look = await run(`
     const bar = document.querySelector('.hive-reorg-bar');
     const css = getComputedStyle(bar);
+    const searchButton = [...document.querySelectorAll('.hive-zoom button')].find(b => /Search/.test(b.textContent));
+    const sc = getComputedStyle(searchButton);
     const glyph = document.querySelector('.hive-reorg-info-glyph');
     const g = glyph.getBoundingClientRect(), gs = getComputedStyle(glyph);
-    const kids = [...bar.children].map(el => { const b = el.getBoundingClientRect(), s = getComputedStyle(el); return { height: b.height, left: b.left, right: b.right, border: s.borderTopWidth, bg: s.backgroundColor }; });
-    const tools = [...document.querySelectorAll('.hive-map-menu-launcher > *')].filter(el => getComputedStyle(el).display !== 'none').map(el => { const b = el.getBoundingClientRect(); return { left: b.left, right: b.right }; });
-    return { border: css.borderTopWidth, bg: css.backgroundColor, padding: css.paddingLeft, shadow: css.boxShadow, kids, tools, glyph: { width: g.width, height: g.height, border: gs.borderTopWidth, style: gs.borderTopStyle } };
+    const flat = el => { const s = getComputedStyle(el); return { name: el.className || el.textContent, border: s.borderTopStyle === 'none' || s.borderTopColor === 'rgba(0, 0, 0, 0)' ? '0px' : s.borderTopWidth, bg: s.backgroundColor }; };
+    const inner = [bar.querySelector('.hive-reorg-switch'), bar.querySelector('.hive-reorg-info'), [...bar.querySelectorAll('.hive-btn')].find(b => b.textContent === 'Cancel'), ...bar.querySelectorAll('.hive-reorg-switch button[aria-pressed="false"]')].map(flat);
+    const primary = getComputedStyle(bar.querySelector('.hive-btn-primary'));
+    return { border: css.borderTopWidth, style: css.borderTopStyle, radius: css.borderTopLeftRadius, bg: css.backgroundColor, shadow: css.boxShadow, search: { border: sc.borderTopWidth, radius: sc.borderTopLeftRadius, bg: sc.backgroundColor }, inner, primaryBg: primary.backgroundColor, seps: bar.querySelectorAll('.hive-reorg-sep').length, glyph: { width: g.width, height: g.height, border: gs.borderTopWidth, style: gs.borderTopStyle } };
   `);
-  assert.equal(look.border, '0px', 'the bar has no outer border');
-  assert.equal(look.bg, 'rgba(0, 0, 0, 0)', 'the bar has no outer background');
-  assert.equal(look.padding, '0px', 'the bar has no outer padding');
-  assert.equal(look.shadow, 'none', 'the bar has no outer shadow');
-  for (const k of look.kids) {
-    assert.ok(Math.abs(k.height - closed.search.height) <= 1, `each control is as tall as Search (${k.height} vs ${closed.search.height})`);
-    assert.notEqual(k.border, '0px', 'each control has its own border');
-    assert.notEqual(k.bg, 'rgba(0, 0, 0, 0)', 'each control has its own background, so it reads over busy tiles');
+  assert.equal(look.style, 'solid', 'the controls sit in one box');
+  assert.equal(look.border, look.search.border, 'the box has the same border as Search');
+  assert.equal(look.radius, look.search.radius, 'the box has the same corners as Search');
+  assert.equal(look.bg, look.search.bg, 'the box has the same background as Search');
+  assert.equal(look.shadow, 'none', 'the box has no shadow');
+  for (const k of look.inner) {
+    assert.equal(k.border, '0px', `nothing inside the box has its own border (${k.name})`);
+    assert.equal(k.bg, 'rgba(0, 0, 0, 0)', `nothing inside the box but the active tab and Apply is filled (${k.name})`);
   }
-  const gaps = list => list.slice(1).map((k, i) => Math.round(k.left - list[i].right));
-  assert.ok(look.tools.length >= 2, 'the right-hand controls are measured');
-  assert.deepEqual([...new Set(gaps(look.kids))], [...new Set(gaps(look.tools))], 'the gaps between controls match the right-hand controls');
+  assert.notEqual(look.primaryBg, 'rgba(0, 0, 0, 0)', 'Apply is the filled action');
+  assert.equal(look.seps, 2, 'thin dividers separate the tabs, the info toggle and the actions');
   assert.ok(look.glyph.width >= 16 && look.glyph.height >= 16 && look.glyph.style === 'solid' && parseFloat(look.glyph.border) >= 1, `the info toggle draws a visible circle (${JSON.stringify(look.glyph)})`);
   assert.ok(closed.aside.width <= 480, `the collapsed overlay is compact (${closed.aside.width}px)`);
   await shot('reorganise-collapsed');
@@ -162,18 +164,23 @@ test('the reorganise overlay is the switcher and an info toggle; its details ope
   assert.equal(open.bar.left, closed.bar.left);
   await shot('reorganise-open');
 
-  await call('Emulation.setDeviceMetricsOverride', { width: 560, height: 820, deviceScaleFactor: 2, mobile: false });
-  const narrow = await run(`
-    document.getElementById('root').style.width = '560px';
-    ${mount}
+  const clearOf = `{
     const box = el => { const b = el.getBoundingClientRect(); return { top: b.top, bottom: b.bottom, left: b.left, right: b.right }; };
     const bar = box(document.querySelector('.hive-reorg-bar'));
     const tools = [...document.querySelectorAll('.hive-zoom > *, .hive-map-menu-launcher > *')].filter(el => getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden').map(box);
     const zoom = box(document.querySelector('.hive-zoom'));
     return { bar, tools, zoom };
-  `);
+  }`;
   const overlaps = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+  const mid = await run(`document.querySelector('.hive-reorg-info').click(); document.getElementById('root').style.width = '600px'; ${mount} ${clearOf}`);
+  assert.ok(mid.tools.length >= 2, 'the mid-width map has its controls');
+  for (const tool of mid.tools) assert.equal(overlaps(mid.bar, tool), false, `on a mid-width map the reorganise controls stop short of the map controls (${JSON.stringify(mid.bar)} vs ${JSON.stringify(tool)})`);
+  await run(`document.querySelector('.hive-reorg-info').click(); ${mount}`);
+
+  await call('Emulation.setDeviceMetricsOverride', { width: 560, height: 820, deviceScaleFactor: 2, mobile: false });
+  const narrow = await run(`document.getElementById('root').style.width = '560px'; ${mount} ${clearOf}`);
   assert.ok(narrow.tools.length >= 2, 'the narrow map has its controls');
+  assert.ok(narrow.bar.right <= narrow.zoom.right + 1, `on a narrow map the reorganise controls wrap inside the map (${narrow.bar.right} vs ${narrow.zoom.right})`);
   for (const tool of narrow.tools) assert.equal(overlaps(narrow.bar, tool), false, `on a narrow map the reorganise controls clear the map controls (${JSON.stringify(narrow.bar)} vs ${JSON.stringify(tool)})`);
   assert.ok(narrow.bar.bottom <= narrow.zoom.top, `on a narrow map the reorganise controls sit above the map controls' row (${narrow.bar.bottom} vs ${narrow.zoom.top})`);
   await shot('reorganise-narrow');

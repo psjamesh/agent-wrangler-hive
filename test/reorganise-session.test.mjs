@@ -132,7 +132,7 @@ test('confirming on the map answers the request, which then cannot be answered a
   assert.ok(Object.values(f.graph().beads).some((b) => b.title === 'Later'));
 });
 
-test('a request answered before reconciliation wins over a later map Confirm', async () => {
+test('a request answered before reconciliation wins over a later map Apply', async () => {
   for (const option of ['original', 'a']) {
     const f = fixture();
     const s = await ready(f);
@@ -152,7 +152,7 @@ test('a request answered before reconciliation wins over a later map Confirm', a
   }
 });
 
-test('a map Confirm after the deadline, or after the request closed, changes nothing', async () => {
+test('a map Apply after the deadline, or after the request closed, changes nothing', async () => {
   for (const close of ['deadline', 'resolved']) {
     const f = fixture();
     const s = await ready(f);
@@ -173,7 +173,7 @@ test('a map Confirm after the deadline, or after the request closed, changes not
   }
 });
 
-test('the map claims the round and answers its request in one write, and a second Confirm is refused', async () => {
+test('the map claims the round and answers its request in one write, and a second Apply is refused', async () => {
   const f = fixture();
   const s = await ready(f);
   const req = requestOf(f, s);

@@ -94,7 +94,7 @@ test('a new round resets the switcher to Original, and the view key follows the 
   assert.equal(switcherState(two, { ...form, latestId: 'r2', roundId: 'r1', side: 'A' }).round.id, 'r1');
 });
 
-test('the switcher flips the view and Confirm applies the side shown', (t) => {
+test('the switcher flips the view and Apply applies the side shown', (t) => {
   const f = harness(t);
   const beads = live();
   const cell = session(beads);
@@ -102,12 +102,12 @@ test('the switcher flips the view and Confirm applies the side shown', (t) => {
   const button = (panel, text) => byTag(panel, 'button').find((b) => b.textContent === text);
   let panel = draw();
   assert.equal(button(panel, 'Original').getAttribute('aria-pressed'), 'true');
-  assert.ok(button(panel, 'Confirm: Keep original'));
+  assert.ok(button(panel, 'Keep original'));
   assert.doesNotMatch(panel.textContent, /Choose by/);
   fire(button(panel, 'B'), 'click');
   panel = draw();
   assert.equal(button(panel, 'B').getAttribute('aria-pressed'), 'true');
-  fire(button(panel, 'Confirm: Apply B'), 'click');
+  fire(button(panel, 'Apply B'), 'click');
   assert.deepEqual(f.sent.at(-1)[0], { cellId: 'cell', headId: 'head', type: 'hive-reorg-apply', roundId: 'r1', side: 'B' });
   f.sent.at(-1)[1]({ ok: true });
   assert.equal(f.forms[formKey('cell')], null);
@@ -125,7 +125,7 @@ test('the overlay is the switcher and an info toggle; the details stay collapsed
   assert.equal(byTag(panel, 'textarea').length, 0);
   assert.equal(byTag(panel, 'ul').length, 0);
   assert.doesNotMatch(panel.textContent, /By layer|Choose by|Interface \(4\)/);
-  assert.deepEqual(byTag(panel, 'button').map((b) => b.textContent), ['Original', 'A', 'B', 'i', 'Confirm: Apply A', 'Cancel']);
+  assert.deepEqual(byTag(panel, 'button').map((b) => b.textContent), ['Original', 'A', 'B', 'i', 'Apply A', 'Cancel']);
 
   fire(info(), 'click');
   assert.equal(f.prefs.open, true);
@@ -153,7 +153,7 @@ test('the details toggle is remembered by the board between loads', async () => 
   assert.equal(createUi().reorgDetailsOpen(), false);
 });
 
-test('a drifted proposal warns and offers Regenerate, and Confirm still applies the rebased version', (t) => {
+test('a drifted proposal warns and offers Regenerate, and Apply still uses the rebased version', (t) => {
   const f = harness(t);
   const beads = live();
   const cell = session(beads);
@@ -165,11 +165,11 @@ test('a drifted proposal warns and offers Regenerate, and Confirm still applies 
   assert.match(info.getAttribute('aria-label'), /needs attention/);
   f.prefs.open = true;
   const panel = reorganisePanel(f.ctx, cell, drifted, switcherState(cell, f.forms[formKey('cell')]));
-  assert.match(panel.textContent, /The cluster changed since this proposal: Confirm applies the rebased version, or Regenerate/);
+  assert.match(panel.textContent, /The cluster changed since this proposal: applying it uses the rebased version, or Regenerate/);
   const regenerate = byTag(panel, 'button').find((b) => b.textContent === 'Regenerate');
   fire(regenerate, 'click');
   assert.equal(f.sent.at(-1)[0].type, 'hive-reorg-revise');
-  const confirm = byTag(panel, 'button').find((b) => b.textContent === 'Confirm: Apply A');
+  const confirm = byTag(panel, 'button').find((b) => b.textContent === 'Apply A');
   assert.equal(confirm.getAttribute('disabled'), null);
 });
 

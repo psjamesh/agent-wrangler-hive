@@ -2,7 +2,7 @@ import { h } from './dom.js';
 import { livePlan, previewBeads, compareProposals, describeChanges, isGhost, reorgScope, splitAllowed } from './reorganise-plan.js';
 
 // Owns the whole mapping from live cells to the Original / A / B view: A and
-// B are rebased on the live cells each draw, and nothing is written until Confirm.
+// B are rebased on the live cells each draw, and nothing is written until Apply.
 
 export const SIDES = ['original', 'A', 'B'];
 export const formKey = (cellId) => `reorg:${cellId}`;
@@ -101,7 +101,7 @@ export function reorganisePanel(ctx, cell, beads, state) {
   const about = shown
     ? [h('p', { class: 'hive-reorg-summary' }, h('strong', {}, `${state.side}: `), plan.summary, ' ', h('span', { class: 'hive-muted' }, shown.live.ok ? `It ${describeChanges(shown.live.changes)}` : '')),
       shown.live.ok ? h('ul', { class: 'hive-reorg-clusters' }, shown.live.plan.clusters.map((c) => h('li', {}, h('strong', {}, c.title), ` (${c.cells.length}) — ${c.rationale}`))) : h('p', { class: 'hive-warning' }, `This proposal no longer fits: ${shown.live.errors.join(' ')}`),
-      shown.live.stale ? h('p', { class: 'hive-warning' }, 'The cluster changed since this proposal: Confirm applies the rebased version, or ', h('button', { type: 'button', class: 'hive-link-btn', onclick: regenerate, disabled: busy || generating }, 'Regenerate'), '.') : null]
+      shown.live.stale ? h('p', { class: 'hive-warning' }, 'The cluster changed since this proposal: applying it uses the rebased version, or ', h('button', { type: 'button', class: 'hive-link-btn', onclick: regenerate, disabled: busy || generating }, 'Regenerate'), '.') : null]
     : plans && scopeLive?.scope ? h('p', { class: 'hive-muted' }, compareProposals(scopeLive.scope, plans.A, plans.B).join(' ')) : null;
   const deadline = req?.state === 'open' && req.expiresAt
     ? h('p', { class: 'hive-muted hive-reorg-deadline' }, `Choose by ${clock(req.expiresAt)} (about ${minutesLeft(req.expiresAt)} min). If nothing is chosen, the cluster stays as it is.`)
@@ -126,14 +126,17 @@ export function reorganisePanel(ctx, cell, beads, state) {
       h('textarea', { rows: '2', value: form.feedback || '', placeholder: 'What should change? A comment makes a revised pair.', 'aria-label': 'Feedback on these proposals', 'data-focus-key': 'reorg-feedback', oninput: (e) => ui.patchForm(k, { headId: state.headId, latestId: state.latest.id, feedback: e.target.value }) }),
       h('button', { type: 'button', class: 'hive-btn', onclick: revise, disabled: busy || generating }, 'Revise')) : null) : null;
   const unfit = shown && !shown.live.ok;
+  const sep = () => h('span', { class: 'hive-reorg-sep', 'aria-hidden': 'true' });
   return h('aside', { class: 'hive-reorg', role: 'region', 'aria-label': `Reorganise ${title}`, onwheel: (e) => e.stopPropagation(), onpointerdown: (e) => e.stopPropagation() },
     details,
     status || state.session.error ? h('div', { class: 'hive-reorg-status' }, status,
       state.session.error ? h('p', { class: 'hive-warning', role: 'alert' }, state.session.error) : null) : null,
     h('div', { class: 'hive-reorg-bar' },
       switcher,
+      switcher ? sep() : null,
       info,
-      state.round ? h('button', { type: 'button', class: 'hive-btn hive-btn-primary', onclick: confirm, disabled: busy || unfit, title: unfit ? 'This proposal no longer fits the cluster. Open the details (i) for why.' : undefined, 'data-focus-key': 'reorg-confirm' }, `Confirm: ${label}`) : null,
+      sep(),
+      state.round ? h('button', { type: 'button', class: 'hive-btn hive-btn-primary', onclick: confirm, disabled: busy || unfit, title: unfit ? 'This proposal no longer fits the cluster. Open the details (i) for why.' : undefined, 'data-focus-key': 'reorg-confirm' }, label) : null,
       h('button', { type: 'button', class: 'hive-btn', onclick: () => send2({ type: 'hive-reorg-cancel' }, () => ui.setForm(k, null)), disabled: busy }, state.round ? 'Cancel' : 'Stop')));
 }
 
