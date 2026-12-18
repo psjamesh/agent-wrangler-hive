@@ -110,7 +110,7 @@ test('the reorganise overlay is the switcher and an info toggle; its details ope
     ${mount}
     ${measure}
   `);
-  assert.deepEqual(closed.buttons, ['Original', 'A', 'B', 'i', 'Apply']);
+  assert.deepEqual(closed.buttons, ['Original', 'Minimal change', 'Fresh regroup', 'i', 'Apply']);
   assert.equal(closed.expanded, 'false');
   assert.equal(closed.details, null);
   assert.equal(closed.textareas, 0);
@@ -154,7 +154,7 @@ test('the reorganise overlay is the switcher and an info toggle; its details ope
     ${mount}
     return out;
   `);
-  assert.deepEqual(original.buttons, ['Original', 'A', 'B', 'i', 'Cancel'], 'on Original the action is Cancel');
+  assert.deepEqual(original.buttons, ['Original', 'Minimal change', 'Fresh regroup', 'i', 'Cancel'], 'on Original the action is Cancel');
   assert.equal(original.bg, 'rgba(0, 0, 0, 0)', 'Cancel is not filled');
   assert.equal(original.border, '0px', 'Cancel has no border of its own');
   assert.ok(closed.aside.width <= 480, `the collapsed overlay is compact (${closed.aside.width}px)`);

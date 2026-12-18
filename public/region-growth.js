@@ -42,17 +42,37 @@ export function growAttachedRegion({ members, todo, layout, kids, taken, aspect,
     }
     return true;
   };
+  const heads = new Set(layout.groupHeads);
+  const owners = () => new Map(Object.entries(positions).filter(([id]) => !hidden.has(id)).map(([id, p]) => [key(p), id]));
+  // In Compact, how many cells of other groups a cell at p would touch. A
+  // head may touch its parent's region and other heads.
+  const foreign = (id, p, at, own = null) => {
+    if (!layout.apart) return 0;
+    let n = 0;
+    for (let d = 0; d < 6; d += 1) {
+      const k = key(neighbour(p, d));
+      const o = own?.has(k) ? null : at.get(k);
+      if (!o || o === id || o === head || layout.parentHead[o] === head || layout.regionParents[o] === head) continue;
+      if (id === head && (o === parent || layout.parentHead[o] === parent || heads.has(o))) continue;
+      n += 1;
+    }
+    return n;
+  };
   const attachedPlacement = (shape, busy, anchor) => {
     const state = attachmentState(layout,kids,positions,hidden,topology);
     const border = state.familyBounds.get(head);
+    const at = layout.apart ? owners() : null;
     let best = null;
     for (const candidate of attachedCandidates(shape,border,anchor)) {
       const dq=candidate.q-anchor.q,dr=candidate.r-anchor.r;
       const points=shape.map((p)=>({q:p.q+dq,r:p.r+dr}));
       if (!points.every((p)=>inRange(p)&&!busy.has(key(p))&&border.outside(p))) continue;
+      const own=new Set(points.map(key));
+      const touches=todo.reduce((n,id,i)=>n+foreign(id,points[i],at,own),0);
+      if (best && (touches-best.touches || nearestTarget(candidate,best.candidate,anchor))>=0) continue;
       const extra=Object.fromEntries(todo.map((id,i)=>[id,points[i]]));
       if (!preservesAttachments(layout,kids,{...positions,...extra},hidden,null,hidden,state)) continue;
-      if (!best || nearestTarget(candidate,best.candidate,anchor)<0) best={candidate,extra};
+      best={candidate,extra,touches};
     }
     return best;
   };
@@ -77,8 +97,9 @@ export function growAttachedRegion({ members, todo, layout, kids, taken, aspect,
     const border=regionBoundary([...group].filter((id)=>positions[id]&&!hidden.has(id)).map((id)=>positions[id]));
     const baseline=attachmentState(layout,kids,positions,hidden,topology);
     const valid=(p)=>preservesAttachments(layout,kids,{...positions,[id]:p},hidden,null,hidden,baseline);
+    const at=layout.apart?owners():null;
     const ranked=[...border.frontier.values()].filter((p)=>!occupiedIn(taken,key(p)))
-      .sort((a,b)=>Number(taken.has(key(a)))-Number(taken.has(key(b)))||rank(a,b,anchor));
+      .sort((a,b)=>Number(taken.has(key(a)))-Number(taken.has(key(b)))||foreign(id,a,at)-foreign(id,b,at)||rank(a,b,anchor));
     const spot=ranked.find(valid);
     if (spot) {
       positions[id]=spot;taken.add(key(spot));

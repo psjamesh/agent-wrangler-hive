@@ -520,7 +520,7 @@ function cellMap(ctx, cell, related = null, previous = null) {
       return;
     }
     const after = hiddenWork(hive, layout, kids, [cell.rootBeadId, ...heads]).hidden;
-    const plan = planHide({ layout, kids, rootId: cell.rootBeadId, saved, aspect: cell.arrangeAspect, hidden: after, yieldIds: closed });
+    const plan = planHide({ layout, kids, rootId: cell.rootBeadId, saved, aspect: cell.arrangeAspect, hidden: after, yieldIds: closed, keepSaved: true });
     if (!plan.ok) { ctx.notice(plan.reason); return; }
     ui.setForm('wsMenu', null);
     if (plan.same) setHiveHiding(true, plan); else save(plan, () => setHiveHiding(true, plan));

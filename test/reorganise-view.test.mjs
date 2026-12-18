@@ -102,15 +102,15 @@ test('the switcher flips the view: Apply applies the side shown, and on Original
   const button = (panel, text) => byTag(panel, 'button').find((b) => b.textContent === text);
   let panel = draw();
   assert.equal(button(panel, 'Original').getAttribute('aria-pressed'), 'true');
-  assert.deepEqual(byTag(panel, 'button').map((b) => b.textContent), ['Original', 'A', 'B', 'i', 'Cancel']);
+  assert.deepEqual(byTag(panel, 'button').map((b) => b.textContent), ['Original', 'Minimal change', 'Fresh regroup', 'i', 'Cancel']);
   assert.equal(button(panel, 'Apply'), undefined);
   assert.doesNotMatch(panel.textContent, /Choose by/);
-  fire(button(panel, 'B'), 'click');
+  fire(button(panel, 'Fresh regroup'), 'click');
   panel = draw();
-  assert.equal(button(panel, 'B').getAttribute('aria-pressed'), 'true');
-  assert.deepEqual(byTag(panel, 'button').map((b) => b.textContent), ['Original', 'A', 'B', 'i', 'Apply']);
+  assert.equal(button(panel, 'Fresh regroup').getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(byTag(panel, 'button').map((b) => b.textContent), ['Original', 'Minimal change', 'Fresh regroup', 'i', 'Apply']);
   const apply = button(panel, 'Apply');
-  assert.equal(apply.getAttribute('aria-label'), 'Apply B');
+  assert.equal(apply.getAttribute('aria-label'), 'Apply fresh regroup');
   assert.match(apply.getAttribute('class'), /hive-btn-primary/);
   fire(apply, 'click');
   assert.deepEqual(f.sent.at(-1)[0], { cellId: 'cell', headId: 'head', type: 'hive-reorg-apply', roundId: 'r1', side: 'B' });
@@ -151,14 +151,14 @@ test('the overlay is the switcher and an info toggle; the details stay collapsed
   assert.equal(byTag(panel, 'textarea').length, 0);
   assert.equal(byTag(panel, 'ul').length, 0);
   assert.doesNotMatch(panel.textContent, /By layer|Choose by|Interface \(4\)/);
-  assert.deepEqual(byTag(panel, 'button').map((b) => b.textContent), ['Original', 'A', 'B', 'i', 'Apply']);
+  assert.deepEqual(byTag(panel, 'button').map((b) => b.textContent), ['Original', 'Minimal change', 'Fresh regroup', 'i', 'Apply']);
 
   fire(info(), 'click');
   assert.equal(f.prefs.open, true);
   panel = draw();
   assert.equal(info().getAttribute('aria-expanded'), 'true');
   assert.equal(info().getAttribute('aria-controls'), byTag(panel, 'div').find((d) => d.getAttribute('class') === 'hive-reorg-details').getAttribute('id'));
-  assert.match(panel.textContent, /A: By layer/);
+  assert.match(panel.textContent, /Minimal change: By layer/);
   assert.match(panel.textContent, /Interface \(4\) — Screens/);
   assert.match(panel.textContent, /Choose by .* \(\d+ min left\)\. If nothing is chosen, the cluster stays as it is\./);
   assert.equal(byTag(panel, 'textarea').length, 1);
