@@ -195,11 +195,11 @@ export function createUi() {
         mem.relationFailure = null;
         if (frame.thread && frame.messageId) mem.conversationMessage[`${cellId}:${frame.thread.id}`] = frame.messageId;
         mem.opened[cellId] = frame.thread || null;
-        mem.all[cellId] = true;
         mem.inboxView[cellId] = null;
         mem.forms.renameTopic = null;
         save('pane', frame.pane === 'details' ? 'details' : 'conversation');
         if (frame.beadId) save(`bead:${cellId}`, frame.beadId);
+        mem.all[cellId] = { bead: load(`bead:${cellId}`, null) };
         if (frame.thread) {
           const threadId = frame.thread.id;
           mem.readers.get(`${cellId}:${threadId}`)?.reset({ reopen: true });
@@ -251,7 +251,7 @@ export function createUi() {
       return { bead: cur.bead || null, loading: cur.loading, error: cur.error };
     },
     retryBeadDetail(id) { const cur = mem.detail.get(id); if (cur) mem.detail.set(id, { bead: cur.bead, stamp: null, loading: false, error: null }); bump(); },
-    selectBead(id) { cancelDeepLink(); save(`bead:${load('cell', '')}`, id); navigate(); },
+    selectBead(id) { cancelDeepLink(); const cellId = load('cell', ''); if (id !== load(`bead:${cellId}`, null)) mem.all[cellId] = null; save(`bead:${cellId}`, id); navigate(); },
     hideDoneForHive(cellId) {
       if (!cleanedVisibility.has(cellId)) {
         try {
@@ -432,8 +432,8 @@ export function createUi() {
       mem.forms.renameTopic = null;
       navigate();
     },
-    allTopics: (cellId) => Boolean(mem.all[cellId]),
-    setAllTopics(cellId, on) { cancelDeepLink(); mem.all[cellId] = Boolean(on); navigate(); },
+    allTopics: (cellId) => Boolean(mem.all[cellId]) && mem.all[cellId].bead === load(`bead:${cellId}`, null),
+    setAllTopics(cellId, on) { cancelDeepLink(); mem.all[cellId] = on ? { bead: load(`bead:${cellId}`, null) } : null; navigate(); },
     historyFor(cellId, threadId, epoch) {
       const page = mem.history[`${cellId}:${threadId}`];
       return page && page.epoch === epoch ? page : null;

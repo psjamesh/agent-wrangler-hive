@@ -3335,3 +3335,87 @@ test('a failed answer delivery says so on the card and offers to send it again',
   assert.match(card.textContent, /saved but was not delivered/);
   assert.deepEqual(card.querySelector('.hive-request-actions').querySelectorAll('button').map(b => b.textContent), ['Send answer again', 'Dismiss']);
 });
+
+function scopedFixture(t) {
+  const f = fixture(t);
+  Object.assign(f.hive.beads, {
+    'hive-cluster': { id: 'hive-cluster', title: 'Cluster', parentId: 'hive-root', kind: 'workstream' },
+    'hive-child': { id: 'hive-child', title: 'Child', parentId: 'hive-cluster' },
+  });
+  f.cell.threads = [
+    { id: 'thr_one', title: 'About one', beadId: 'hive-one', beads: [], lastAt: 4 },
+    { id: 'thr_child', title: 'About child', beadId: 'hive-child', beads: [], lastAt: 3 },
+    { id: 'thr_wide', title: 'Hive wide', beadId: null, beads: [], lastAt: 2 },
+    { id: 'thr_mention', title: 'Mentions one', beadId: 'hive-two', beads: ['hive-one'], lastAt: 1 },
+  ];
+  const titles = () => f.draw().list.querySelectorAll('.hive-topic-title').map(el => el.textContent);
+  const button = label => f.draw().head.querySelectorAll('button').find(el => el.textContent === label);
+  return { ...f, titles, button };
+}
+
+test('selecting a cell filters topics to it, including topics whose messages are about it', t => {
+  const f = scopedFixture(t);
+  f.ui.selectBead('hive-one');
+  assert.deepEqual(f.titles(), ['About one', 'Mentions one']);
+});
+
+test('selecting a cluster includes topics about its descendant cells', t => {
+  const f = scopedFixture(t);
+  f.ui.selectBead('hive-cluster');
+  assert.deepEqual(f.titles(), ['About child']);
+});
+
+test('clicking off the cell shows every topic again', t => {
+  const f = scopedFixture(t);
+  f.ui.selectBead('hive-one');
+  assert.equal(f.titles().length, 2);
+  f.ui.selectBead(null);
+  assert.deepEqual(f.titles(), ['About one', 'About child', 'Hive wide', 'Mentions one']);
+  assert.equal(f.button('Show all'), undefined);
+});
+
+test('Show all overrides the filter while the cell stays selected and resets when the selection changes', t => {
+  const f = scopedFixture(t);
+  f.ui.selectBead('hive-one');
+  f.button('Show all').fire('click');
+  assert.equal(f.titles().length, 4);
+  f.ui.selectBead('hive-one');
+  assert.equal(f.titles().length, 4, 'reselecting the same cell keeps Show all');
+  f.ui.selectBead('hive-cluster');
+  assert.deepEqual(f.titles(), ['About child']);
+  f.ui.selectBead('hive-one');
+  assert.deepEqual(f.titles(), ['About one', 'Mentions one'], 'returning to the cell does not revive its old Show all');
+  f.button('Show all').fire('click');
+  f.ui.selectBead(null);
+  f.ui.selectBead('hive-one');
+  assert.deepEqual(f.titles(), ['About one', 'Mentions one']);
+});
+
+test('an earlier Show all does not carry over to a newly selected cell', t => {
+  const f = scopedFixture(t);
+  f.ui.selectBead('hive-one');
+  f.ui.setAllTopics(f.cell.id, true);
+  f.ui.selectBead('hive-two');
+  assert.deepEqual(f.titles(), ['Mentions one']);
+});
+
+test('selecting another cell keeps an open topic open', t => {
+  const f = scopedFixture(t);
+  f.ui.selectBead(null);
+  const wide = f.cell.threads.find(x => x.id === 'thr_wide');
+  f.ui.openThreadFor(f.cell.id, wide.id, wide);
+  f.ui.selectBead('hive-one');
+  assert.equal(f.ui.openThread(f.cell.id), 'thr_wide');
+  assert.notEqual(f.draw().list.attributes.class, 'hive-topics');
+  f.ui.closeThread(f.cell.id);
+  assert.deepEqual(f.titles(), ['About one', 'Mentions one']);
+});
+
+test('search narrows the selection filter rather than replacing it', t => {
+  const f = scopedFixture(t);
+  f.ui.selectBead('hive-one');
+  f.ui.setSearchQuery('mentions');
+  assert.deepEqual(f.titles(), ['Mentions one']);
+  f.ui.setSearchQuery('child');
+  assert.deepEqual(f.titles(), []);
+});
