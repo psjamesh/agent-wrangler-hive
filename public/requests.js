@@ -318,7 +318,24 @@ function notificationExcerpt(value, limit) {
   return `${excerpt.length ? excerpt.join(' ') : characters.slice(0, limit - 1).join('')}…`;
 }
 
-export function createRequestNotifications(api, { read = () => null, write = () => {}, answer = null, open = url => openHiveLink(globalThis.window, url) } = {}) {
+export function requestSubtitle({ hive = null, topic = null, title = null } = {}) {
+  const name = notificationExcerpt(hive, 40);
+  const plainTopic = notificationExcerpt(topic, 200);
+  const where = plainTopic && plainTopic !== notificationExcerpt(title, 200) ? notificationExcerpt(plainTopic, 60) : '';
+  return [name, where].filter(Boolean).join(' · ');
+}
+
+export function requestNotificationText(r, { hive = null, topic = null } = {}) {
+  const display = requestDisplay(r);
+  const subtitle = requestSubtitle({ hive, topic, title: display.title });
+  const detail = notificationExcerpt(display.questions && r.state !== 'answered' ? `${questionCount(r)}: ${display.questions.map(q => q.title).join(' · ')}` : display.rewritten ? display.body : r.warning || 'Hive request needs you', 120);
+  return {
+    title: notificationExcerpt(r.state === 'answered' ? 'Hive answer needs delivery repair' : display.title, 80),
+    body: subtitle ? `${subtitle}\n${detail}` : detail,
+  };
+}
+
+export function createRequestNotifications(api, { read = () => null, write = () => {}, answer = null, open = url => openHiveLink(globalThis.window, url), hiveTitle = () => null } = {}) {
   let seeded = false;
   const shown = new Map(), seen = new Set(read() || []);
   return hive => {
@@ -326,11 +343,11 @@ export function createRequestNotifications(api, { read = () => null, write = () 
     const current = new Map();
     for (const cell of Object.values(hive.cells || {})) for (const r of Object.values(cell.requests || {})) if (needsHuman(r) && (r.state !== 'answered' || ['failed', 'uncertain'].includes(r.delivery?.state))) {
       const episode = `${r.id}:${r.routeRevision}:${r.state === 'answered' ? `repair:${r.delivery?.attempts?.at(-1)?.id || r.revision}` : 'human'}`;
-      current.set(episode, r);
+      current.set(episode, { r, cell });
     }
     for (const episode of shown.keys()) if (!current.has(episode)) { api.ui?.withdraw?.(`native:${episode}`); shown.delete(episode); }
     const enabled = api.settings?.()?.requestNotifications !== false;
-    for (const [episode, r] of current) {
+    for (const [episode, { r, cell }] of current) {
       if (!seeded || !enabled) { seen.add(episode); continue; }
       const previous = shown.get(episode);
       if (seen.has(episode) && (!previous || previous.consumed || previous.revision === r.revision)) continue;
@@ -339,9 +356,9 @@ export function createRequestNotifications(api, { read = () => null, write = () 
       seen.add(episode); shown.set(episode, token);
       const options = r.state === 'open' && answer && r.options?.length <= 2 ? r.options || [] : [];
       const actions = [...options.map(o => ({ id: `option:${o.id}`, label: o.label, primary: /\(Recommended\)/i.test(o.label) })), { id: 'open', label: 'View request', primary: !options.length }];
-      const display = requestDisplay(r);
+      const text = requestNotificationText(r, { hive: hiveTitle(cell, hive), topic: (cell.threads || []).find(t => t.id === r.threadId)?.title });
       try {
-        Promise.resolve(api.ui?.notify?.({ id: `native:${episode}`, title: notificationExcerpt(r.state === 'answered' ? 'Hive answer needs delivery repair' : display.title, 80), body: notificationExcerpt(display.questions && r.state !== 'answered' ? `${questionCount(r)}: ${display.questions.map(q => q.title).join(' · ')}` : display.rewritten ? display.body : r.warning || 'Hive request needs you', 120), actions })).then(action => {
+        Promise.resolve(api.ui?.notify?.({ id: `native:${episode}`, ...text, actions })).then(action => {
           if (shown.get(episode) !== token || token.consumed || api.settings?.()?.requestNotifications === false) return;
           token.consumed = true;
           if (action === 'open') open(hiveLink(r.cellId, r.threadId, r.state === 'answered' ? r.messageId : null));

@@ -14,6 +14,15 @@ export function cellName(graph, cell) {
   return taskOf(graph, cell.taskId)?.name || cell.snapshot?.taskName || cell.taskId;
 }
 
+export function hiveTitle(graph, cell, hive = graph?.hive) {
+  if (!cell) return null;
+  return taskOf(graph, cell.taskId)?.name || cell.snapshot?.taskName || hive?.beads?.[cell.rootBeadId]?.title || null;
+}
+
+export function requestHiveTitle(graph, r, hive = graph?.hive) {
+  return r?.cellId ? hiveTitle(graph, hive?.cells?.[r.cellId], hive) : null;
+}
+
 export function sessionNode(graph, sessionId) {
   return (graph?.sessions || []).find((s) => s.sessionId === sessionId) || null;
 }

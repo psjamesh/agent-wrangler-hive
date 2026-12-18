@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createRequestNotifications } from './requests.js';
+import { createRequestNotifications, requestNotificationText, requestSubtitle } from './requests.js';
+import { hiveTitle } from './model.js';
 const request = (id, extra = {}) => ({ id, cellId: 'cell', threadId: 'topic', messageId: 'message', title: 'API decision', state: 'open', audience: 'human', routeRevision: 1, revision: 1, ...extra });
 const graph = (...items) => ({ cells: { cell: { requests: Object.fromEntries(items.map(r => [r.id, r])) } } });
 test('notifications seed backlog, dedupe episodes, use host action promise and withdraw settled cards', async () => {
@@ -172,4 +173,39 @@ for (const state of ['open', 'answered']) test(`${state} notifications preserve 
     assert.equal(notificationFor({ ...extra, warning }).body, warning);
   }
   assert.equal(notificationFor(extra).body, 'Hive request needs you');
+});
+
+test('a notification keeps its title and names the Hive and topic on the body\'s first line', async () => {
+  const shown = [], opened = [];
+  let action;
+  const api = { settings: () => ({}), ui: { notify: args => { shown.push(args); return new Promise(r => { action = r; }); } } };
+  const notify = createRequestNotifications(api, { open: href => opened.push(href), hiveTitle: cell => cell.name });
+  const hive = (...items) => ({ cells: { cell: { name: 'Example Hive', threads: [{ id: 'topic', title: 'Release plan' }], requests: Object.fromEntries(items.map(r => [r.id, r])) } } });
+  notify(hive());
+  notify(hive(request('named', { forwarded: { title: 'Pick a release date', body: 'Two dates work.' } })));
+  assert.equal(shown[0].title, 'Pick a release date');
+  assert.equal(shown[0].body, 'Example Hive · Release plan\nTwo dates work.');
+  action('open');
+  await new Promise(setImmediate);
+  assert.deepEqual(opened, ['#view=ext:hive:overview&hive=cell&topic=topic']);
+});
+
+test('the subtitle leaves out a topic that repeats the title or is not projected', () => {
+  assert.equal(requestNotificationText(request('same'), { hive: 'Example Hive', topic: 'API decision' }).body, 'Example Hive\nHive request needs you');
+  assert.equal(requestNotificationText(request('none'), { hive: 'Example Hive' }).body, 'Example Hive\nHive request needs you');
+  assert.equal(requestNotificationText(request('bare')).body, 'Hive request needs you');
+  const repair = requestNotificationText(request('repair', { state: 'answered', delivery: { state: 'failed' } }), { hive: 'Example Hive', topic: 'Release plan' });
+  assert.equal(repair.title, 'Hive answer needs delivery repair');
+  assert.equal(repair.body, 'Example Hive · Release plan\nHive request needs you');
+  const long = requestSubtitle({ hive: 'H'.repeat(60), topic: `${'t'.repeat(70)} end` });
+  assert.ok(long.length <= 40 + 3 + 60);
+  assert.match(long, /^H{39}… · t+…$/);
+});
+
+test('hiveTitle uses the task name, then the snapshot name, then the hive goal', () => {
+  const hive = { beads: { root: { title: 'Goal title' } } };
+  assert.equal(hiveTitle({ tasks: { tasks: [{ id: 't', name: 'Task name' }] } }, { taskId: 't', rootBeadId: 'root' }, hive), 'Task name');
+  assert.equal(hiveTitle({}, { taskId: 't', snapshot: { taskName: 'Saved name' }, rootBeadId: 'root' }, hive), 'Saved name');
+  assert.equal(hiveTitle({}, { taskId: 't', rootBeadId: 'root' }, hive), 'Goal title');
+  assert.equal(hiveTitle({}, { taskId: 't' }, {}), null);
 });
