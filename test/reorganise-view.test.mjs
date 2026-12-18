@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { installDom, byTag, fire } from './helpers/dom.mjs';
 import { reorgScope, validatePlan, baseOf, isGhost } from '../public/reorganise-plan.js';
-import { switcherState, reorganisedView, reorganisePanel, viewKey, formKey } from '../public/reorganise-view.js';
+import { switcherState, reorganisedView, reorganisePanel, viewKey, formKey, canReorganise } from '../public/reorganise-view.js';
 
 const node = (id, parentId, extra = {}) => ({ id, parentId, kind: 'work', status: 'open', title: id, ...extra });
 const ws = (id, parentId, extra = {}) => node(id, parentId, { kind: 'workstream', ...extra });
@@ -123,4 +123,16 @@ test('a drifted proposal warns and offers Regenerate, and Confirm still applies 
   assert.equal(f.sent.at(-1)[0].type, 'hive-reorg-revise');
   const confirm = byTag(panel, 'button').find((b) => b.textContent === 'Confirm: Apply A');
   assert.equal(confirm.getAttribute('disabled'), null);
+});
+
+test('Reorganise is offered only for a cluster with enough open work, or one already being reorganised', () => {
+  const beads = live();
+  const cell = { enabled: true, id: 'cell', rootBeadId: 'root' };
+  assert.equal(canReorganise(cell, beads.head, beads), true);
+  const small = { ...beads };
+  delete small.c8; delete small.c7; delete small.c6;
+  assert.equal(canReorganise(cell, small.head, small), false);
+  assert.equal(canReorganise({ ...cell, reorganise: { head: { headId: 'head', rounds: [] } } }, small.head, small), true);
+  assert.equal(canReorganise(cell, beads.root, beads), false);
+  assert.equal(canReorganise({ ...cell, snapshot: {} }, beads.head, beads), false);
 });

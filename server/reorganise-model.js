@@ -1,5 +1,5 @@
 import { HiveError } from './ops.js';
-import { MAX_SUBCLUSTERS, MIN_CELLS_TO_SPLIT, MIN_CELLS_PER_SUBCLUSTER, TITLE_MAX, RATIONALE_MAX, checkPlan, samePlan, splitAllowed } from '../public/reorganise-plan.js';
+import { MAX_SUBCLUSTERS, MIN_CELLS_PER_SUBCLUSTER, TITLE_MAX, RATIONALE_MAX, checkPlan, samePlan } from '../public/reorganise-plan.js';
 
 const TERRA = /terra/i;
 const QUALITY_FLOOR = 55;
@@ -80,9 +80,7 @@ export function proposalPrompt(scope, { previous = null, feedback = '', side = n
     `Propose two different ways, A and B, to organise the open work cells of one cluster into direct sub-clusters.`,
     `Rules:`,
     `- At most ${MAX_SUBCLUSTERS} sub-clusters.`,
-    splitAllowed(scope)
-      ? `- Split only when the grouping genuinely helps; no sub-clusters at all is allowed. A split has at least 2 sub-clusters and every sub-cluster holds at least ${MIN_CELLS_PER_SUBCLUSTER} cells.`
-      : `- This cluster has ${n} open cells, fewer than ${MIN_CELLS_TO_SPLIT}, so it must not be split: both proposals have an empty "clusters" list and every cell in "ungrouped".`,
+    `- Split only when the grouping genuinely helps; no sub-clusters at all is allowed. A split has at least 2 sub-clusters and every sub-cluster holds at least ${MIN_CELLS_PER_SUBCLUSTER} cells.`,
     `- Every open cell id appears exactly once, either in one sub-cluster's "cells" or in "ungrouped" (cells left directly in the cluster).`,
     `- To keep an existing sub-cluster, give its "id" (you may rename it). Omit "id" to create a new one. An existing sub-cluster you do not list is removed; its cells must go elsewhere.`,
     `- Titles are short plain names, at most ${TITLE_MAX} characters. Each sub-cluster has a one-line "rationale" (at most ${RATIONALE_MAX} characters) saying what belongs in it. Each proposal has a one-line "summary".`,

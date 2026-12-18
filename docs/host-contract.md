@@ -260,7 +260,7 @@ Human numbering counts visible messages with a preserved public pruning offset, 
 **Reorganise…** on a cluster (map menu or Details) asks a headless agent for two proposals, A and B, for the cluster's open work. The model is the Balanced pick from `host.agents.front()` with Terra excluded, falling back to the Background model. A proposal keeps, renames, adds or removes direct sub-clusters, places every open cell under one of them or directly under the cluster, and gives a one-line rationale for each sub-cluster. `public/reorganise-plan.js` validates a proposal on both the server and the client:
 
 - At most 6 direct sub-clusters, so they can all touch the cluster on the map.
-- A cluster with fewer than 6 open cells is not split. A split has at least 2 sub-clusters, and each one holds at least 2 cells.
+- A cluster with fewer than 6 open cells is not split. Hive doesn't offer Reorganise for one, and refuses to start or revise a reorganisation there, because both proposals would have to be the same flat layout. A split has at least 2 sub-clusters, and each one holds at least 2 cells.
 - Every open cell in the cluster is placed exactly once. Closed cells stay where they are and are never closed or dropped.
 - Nested sub-clusters flatten into direct sub-clusters. A removed sub-cluster is closed with outcome `superseded` only when nothing open is left under it. Its closed history stays inside it.
 
@@ -275,15 +275,15 @@ Each proposal is stored with the base it was drafted against. Every draw and eve
 - A cell added since the base goes to an **Unsorted** sub-cluster, or stays directly under the cluster if there are no sub-clusters or no room for one.
 - A cell closed or moved out since the base is dropped.
 - A cell the human moved inside the cluster stays where they put it.
-- A sub-cluster the human added, renamed or removed keeps the human's version. The cells of a planned sub-cluster the human removed go to Unsorted.
+- A sub-cluster the human added, renamed or removed keeps the human's version. A sub-cluster the human renamed stays, with its own cells, even if the proposal removed it. The cells of a planned sub-cluster the human removed go to Unsorted.
 
-A proposal is stale after a quarter of its cells drift, or after any sub-cluster is added, removed or renamed. The panel then says the cluster changed: Confirm applies the rebased version, or **Regenerate** asks for a fresh pair.
+A proposal is stale after a quarter of its cells drift, or after any sub-cluster is added, removed, renamed or moved. The panel then says the cluster changed: Confirm applies the rebased version, or **Regenerate** asks for a fresh pair.
 
 ### The timed request
 
 Each ready round raises a Hive-issued request to the human, **Choose a reorganisation for <cluster>**, with the options Keep the original, Apply A and Apply B. The request has no requesting session, is marked `system: {kind: 'reorganise'}` and expires after 30 minutes (`COMPARISON_MS`). When it expires, the cluster stays as it is. Nothing is applied automatically. Text alone, typed in the request card or the panel, asks for a revised pair: the open request is settled, a new round starts, and the switcher resets to Original. Rounds keep their history.
 
-The request and the map's Confirm settle the same round. Whichever comes first wins, and the other is refused. The request card has no countdown yet. The panel shows the deadline.
+The request and the map's Confirm settle the same round. Whichever comes first wins, and the other is refused. A map action claims the round and answers its request in one metadata write. It is refused if the request was already answered, closed or is past its deadline, even before Hive has acted on that answer. The request card has no countdown yet. The panel shows the deadline.
 
 ### Applying
 

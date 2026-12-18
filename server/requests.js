@@ -741,21 +741,34 @@ export function createSystemRequest(rt, { cellId, beadId = null, threadId = null
 // Settles an open system request from the map: answered with the choice made
 // there, or resolved without one. Returns null when it was no longer open, so
 // whichever of the map and the request card acts first wins.
-export function settleSystemRequest(rt, id, { optionId = null, text = null, reason = null } = {}) {
+export function settleSystemInDoc(d, id, { optionId = null, text = null, reason = null } = {}, now = Date.now()) {
+  const x = d.requests?.[id];
+  if (!x || !isSystem(x) || x.state !== 'open') return false;
+  x.closedAt = now;
+  if (optionId || text) {
+    x.state = 'answered';
+    x.answer = { optionId, text: text || null, author: 'human', via: 'map', sessionId: null, at: now, contentRevision: x.contentRevision, inputRevision: x.revision, inputRouteRevision: x.routeRevision };
+    x.delivery = { state: 'delivered', by: 'hive', attempts: [] };
+  } else {
+    x.state = 'resolved';
+    x.resolution = { reason: reason || 'withdrawn', by: 'hive', at: now };
+    x.resolutionDelivery = { state: 'delivered', by: 'hive', attempts: [] };
+  }
+  x.updatedAt = now;
+  x.revision++;
+  return true;
+}
+
+export function settleSystemRequest(rt, id, options = {}) {
   ready(rt);
   const r = rt.metadata.read().requests?.[id];
   if (!r || !isSystem(r) || r.state !== 'open') return null;
-  return update(rt, id, x => {
-    if (x.state !== 'open') return;
-    x.closedAt = Date.now();
-    if (optionId || text) {
-      x.state = 'answered';
-      x.answer = { optionId, text: text || null, author: 'human', via: 'map', sessionId: null, at: Date.now(), contentRevision: x.contentRevision, inputRevision: x.revision, inputRouteRevision: x.routeRevision };
-      x.delivery = { state: 'delivered', by: 'hive', attempts: [] };
-    } else {
-      x.state = 'resolved';
-      x.resolution = { reason: reason || 'withdrawn', by: 'hive', at: Date.now() };
-      x.resolutionDelivery = { state: 'delivered', by: 'hive', attempts: [] };
-    }
+  let out = null;
+  rt.metadata.mutate(d => {
+    if (!settleSystemInDoc(d, id, options)) return;
+    out = structuredClone(d.requests[id]);
+    prune(d);
   });
+  rt.changed();
+  return out;
 }

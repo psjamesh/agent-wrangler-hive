@@ -1,5 +1,5 @@
 import { h } from './dom.js';
-import { livePlan, previewBeads, compareProposals, describeChanges, isGhost } from './reorganise-plan.js';
+import { livePlan, previewBeads, compareProposals, describeChanges, isGhost, reorgScope, splitAllowed } from './reorganise-plan.js';
 
 // Owns the whole mapping from live cells to the Original / A / B view: A and
 // B are rebased on the live cells each draw, and nothing is written until Confirm.
@@ -131,4 +131,9 @@ export function startReorganise(ctx, cell, headId) {
   } });
 }
 
-export const canReorganise = (cell, bead) => Boolean(cell?.enabled && !cell.snapshot && !cell.retired && bead && bead.kind === 'workstream' && bead.status !== 'closed' && bead.id !== cell.rootBeadId);
+export function canReorganise(cell, bead, beads) {
+  if (!cell?.enabled || cell.snapshot || cell.retired || !bead || bead.kind !== 'workstream' || bead.status === 'closed' || bead.id === cell.rootBeadId) return false;
+  if (cell.reorganise?.[bead.id] || !beads) return true;
+  const scope = reorgScope(beads, bead.id);
+  return Boolean(scope && splitAllowed(scope));
+}

@@ -709,7 +709,7 @@ function cellMap(ctx, cell, related = null, previous = null) {
         entries: menuEntries,
         onEntry: pickEntry,
         onRename: !readOnly && canRenameBead(cell, hive.beads[menuHead]) ? renameHead : null,
-        onReorganise: !readOnly && canReorganise(cell, hive.beads[menuHead]) ? reorganiseHead : null,
+        onReorganise: !readOnly && canReorganise(cell, hive.beads[menuHead], hive.beads) ? reorganiseHead : null,
         onCloseRequest: canRequestClose ? requestClose : null,
         onArchive: writable && heads.has(menuHead) && menuClosed ? archiveGroup : null,
         archiveLabel: cell.archived?.[menuHead]?.shown ? 'Hide again' : 'Archive cluster',

@@ -132,6 +132,60 @@ test('confirming on the map answers the request, which then cannot be answered a
   assert.ok(Object.values(f.graph().beads).some((b) => b.title === 'Later'));
 });
 
+test('a request answered before reconciliation wins over a later map Confirm', async () => {
+  for (const option of ['original', 'a']) {
+    const f = fixture();
+    const s = await ready(f);
+    const before = structuredClone(f.live);
+    const req = requestOf(f, s);
+    await humanAnswer(f.rt, f.host, { request_id: req.id, option_id: option, receipt: 'r1', revision: req.revision, route_revision: req.routeRevision });
+    await assert.rejects(applyReorganiseRound(f.rt, f.host, { cellId: 'cell', headId: 'ws', roundId: s.rounds[0].id, side: 'B' }), (err) => err.code === 'conflict' && /already answered/.test(err.message));
+    assert.throws(() => cancelReorganise(f.rt, { cellId: 'cell', headId: 'ws' }), (err) => err.code === 'conflict');
+    assert.throws(() => reviseReorganise(f.rt, f.host, { cellId: 'cell', headId: 'ws', feedback: 'Fewer groups' }), (err) => err.code === 'conflict');
+    assert.deepEqual(f.live, before);
+    assert.equal(f.doc().requests[req.id].answer.optionId, option);
+    reconcileReorganise(f.rt, f.host);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(f.doc().reorganise.cell, undefined);
+    assert.equal(Object.values(f.graph().beads).some((b) => b.title === 'Later'), false);
+    assert.equal(Object.values(f.graph().beads).some((b) => b.title === 'Storage'), option === 'a');
+  }
+});
+
+test('a map Confirm after the deadline, or after the request closed, changes nothing', async () => {
+  for (const close of ['deadline', 'resolved']) {
+    const f = fixture();
+    const s = await ready(f);
+    const before = structuredClone(f.live);
+    const req = requestOf(f, s);
+    f.rt.metadata.mutate((d) => {
+      const r = d.requests[req.id];
+      if (close === 'deadline') r.expiresAt = Date.now() - 1;
+      else Object.assign(r, { state: 'resolved', resolution: { reason: 'dismissed', by: 'human', at: Date.now() } });
+    });
+    await assert.rejects(applyReorganiseRound(f.rt, f.host, { cellId: 'cell', headId: 'ws', roundId: s.rounds[0].id, side: 'A' }), (err) => err.code === 'conflict' && /ended/.test(err.message));
+    assert.deepEqual(f.live, before);
+    assert.equal(f.doc().reorganise.cell.ws.rounds[0].handled, undefined);
+    reconcileRequests(f.rt, f.host);
+    reconcileReorganise(f.rt, f.host);
+    assert.equal(f.doc().reorganise.cell, undefined);
+    assert.deepEqual(f.live, before);
+  }
+});
+
+test('the map claims the round and answers its request in one write, and a second Confirm is refused', async () => {
+  const f = fixture();
+  const s = await ready(f);
+  const req = requestOf(f, s);
+  const first = applyReorganiseRound(f.rt, f.host, { cellId: 'cell', headId: 'ws', roundId: s.rounds[0].id, side: 'A' });
+  const mid = f.doc();
+  assert.equal(mid.requests[req.id].answer.optionId, 'a');
+  assert.equal(mid.reorganise.cell.ws.rounds[0].handled.action, 'apply-A');
+  await assert.rejects(applyReorganiseRound(f.rt, f.host, { cellId: 'cell', headId: 'ws', roundId: s.rounds[0].id, side: 'B' }), (err) => err.code === 'busy' || err.code === 'conflict');
+  await first;
+  assert.equal(Object.values(f.graph().beads).some((b) => b.title === 'Later'), false);
+});
+
 test('cancelling on the map keeps the original and closes the request', async () => {
   const f = fixture();
   const s = await ready(f);
@@ -165,6 +219,26 @@ test('feedback from the request or the map makes a revised pair from the previou
   await pendingRound(out.roundId);
   assert.match(f.headless[2].prompt, /looking at proposal B/);
   assert.equal(f.doc().reorganise.cell.ws.rounds.length, 3);
+});
+
+test('a cluster too small to split is refused before any proposal is drafted', async () => {
+  const f = fixture();
+  delete f.live.c3;
+  await f.rt.snapshots.refresh();
+  assert.throws(() => startReorganise(f.rt, f.host, { cellId: 'cell', headId: 'ws' }), (err) => err.code === 'refused' && /has 5 open cells.*at least 6/.test(err.message));
+  assert.equal(f.headless.length, 0);
+  assert.equal(f.doc().reorganise.cell, undefined);
+});
+
+test('feedback after the cluster shrank below the split threshold is refused and leaves the request open', async () => {
+  const f = fixture();
+  const s = await ready(f);
+  const req = requestOf(f, s);
+  delete f.live.c3;
+  await f.rt.snapshots.refresh();
+  assert.throws(() => reviseReorganise(f.rt, f.host, { cellId: 'cell', headId: 'ws', feedback: 'Fewer groups' }), (err) => err.code === 'refused');
+  assert.equal(f.doc().requests[req.id].state, 'open');
+  assert.equal(f.doc().reorganise.cell.ws.rounds.length, 1);
 });
 
 test('a reply that breaks the rules is retried once with the problems listed', async () => {

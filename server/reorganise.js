@@ -1,7 +1,7 @@
 import { HiveError, beadIdArg, ensureWritable, refuseSnapshot, text, CATCHING_UP } from './ops.js';
 import { newId } from './metadata-store.js';
-import { createSystemRequest, settleSystemRequest } from './requests.js';
-import { reorgScope, baseOf, planChanges, describeChanges, compareProposals } from '../public/reorganise-plan.js';
+import { createSystemRequest, settleSystemInDoc } from './requests.js';
+import { reorgScope, baseOf, planChanges, describeChanges, compareProposals, splitAllowed, MIN_CELLS_TO_SPLIT } from '../public/reorganise-plan.js';
 import { pickProposalModel, generateProposals } from './reorganise-model.js';
 import { applyReorganisation } from './reorganise-apply.js';
 
@@ -22,6 +22,7 @@ const SIDES = ['A', 'B'];
 const OPTION_SIDE = { a: 'A', b: 'B' };
 const running = new Map();
 const timers = new Map();
+const applying = new Set();
 
 function target(rt, { cellId, headId }, { write = true } = {}) {
   const cell = rt.metadata.cell(cellId);
@@ -131,8 +132,16 @@ function finishRound(rt, cellId, headId, roundId, patch) {
   }
 }
 
+export function tooLittleWork(scope) {
+  if (splitAllowed(scope)) return null;
+  const n = scope.cells.length;
+  return `"${scope.title}" has ${n} open cell${n === 1 ? '' : 's'}. Hive reorganises a cluster only when it has at least ${MIN_CELLS_TO_SPLIT}, so there is nothing to split yet.`;
+}
+
 function startRound(rt, host, { cell, id, beads }, { feedback = '', side = null, basedOn = null }) {
   const scope = reorgScope(beads, id);
+  const small = tooLittleWork(scope);
+  if (small) throw new HiveError(small, 'refused');
   const previous = basedOn?.proposals ? { A: toModel(basedOn.proposals.A), B: toModel(basedOn.proposals.B) } : null;
   const round = {
     id: newId('round'), at: Date.now(), state: 'generating', base: baseOf(scope),
@@ -161,15 +170,45 @@ function startRound(rt, host, { cell, id, beads }, { feedback = '', side = null,
   return { roundId: round.id, job };
 }
 
-// The round the open request belongs to, marked handled so the request card
-// and the map never both act on it.
-function takeOpenRound(rt, cellId, headId, how) {
+function takeAnsweredRound(rt, cellId, headId, how) {
   return mutateSession(rt, cellId, headId, (s) => {
     const r = s.rounds.at(-1);
     if (!r?.requestId || r.handled) return null;
     r.handled = { ...how, at: Date.now() };
     return { roundId: r.id, requestId: r.requestId };
   });
+}
+
+// Claims the latest round for a map action and settles its request in the
+// same metadata write, so the request card and the map never both act. A
+// request already answered, closed or past its deadline is left for
+// reconcileReorganise.
+function claimForMap(rt, cellId, headId, how, settle) {
+  const now = Date.now();
+  let out = { state: 'gone' };
+  rt.metadata.mutate((d) => {
+    const r = d.reorganise?.[cellId]?.[headId]?.rounds?.at(-1);
+    if (!r) return;
+    if (r.handled) { out = { state: 'handled', handled: r.handled }; return; }
+    if (!r.requestId) { out = { state: 'none' }; return; }
+    const req = d.requests?.[r.requestId];
+    if (req?.state === 'answered') { out = { state: 'answered' }; return; }
+    if (!req || req.state !== 'open' || (req.expiresAt && req.expiresAt <= now)) { out = { state: 'ended' }; return; }
+    if (!settleSystemInDoc(d, r.requestId, settle(r), now)) { out = { state: 'ended' }; return; }
+    r.handled = { ...how, at: now };
+    out = { state: 'claimed', roundId: r.id, requestId: r.requestId };
+  });
+  if (out.state === 'claimed' || out.state === 'answered' || out.state === 'ended') rt.changed?.();
+  return out;
+}
+
+const ANSWERED = 'This comparison was already answered from its request. Nothing was changed here.';
+const ENDED = 'This comparison has ended: its request expired or was closed, so the cluster stays as it is. Start again to get new proposals.';
+
+function refuseClaim(claim) {
+  if (claim.state === 'answered') throw new HiveError(ANSWERED, 'conflict');
+  if (claim.state === 'ended') throw new HiveError(ENDED, 'conflict');
+  if (claim.state === 'handled' && claim.handled.via !== 'map') throw new HiveError(ANSWERED, 'conflict');
 }
 
 export function startReorganise(rt, host, { cellId, headId }) {
@@ -193,8 +232,9 @@ export function reviseReorganise(rt, host, { cellId, headId, feedback, side, rou
     return { headId: t.id, roundId: startRound(rt, host, t, { feedback: base.feedback || '', side: base.side, basedOn: from }).roundId };
   }
   if (!comment) throw new HiveError('Say what to change about these proposals.', 'invalid');
-  const open = takeOpenRound(rt, t.cell.id, t.id, { action: 'revise', via: 'map' });
-  if (open) settleSystemRequest(rt, open.requestId, { text: comment });
+  const small = tooLittleWork(reorgScope(t.beads, t.id));
+  if (small) throw new HiveError(small, 'refused');
+  refuseClaim(claimForMap(rt, t.cell.id, t.id, { action: 'revise', via: 'map' }, () => ({ text: comment })));
   const pick = SIDES.includes(side) ? side : null;
   return { headId: t.id, roundId: startRound(rt, host, t, { feedback: comment, side: pick, basedOn: base }).roundId };
 }
@@ -203,8 +243,9 @@ export function cancelReorganise(rt, { cellId, headId }) {
   const cell = rt.metadata.cell(cellId);
   if (!cell) throw new HiveError('Unknown hive.');
   const id = beadIdArg(headId, 'headId');
-  const open = takeOpenRound(rt, cell.id, id, { action: 'original', via: 'map' });
-  if (open) settleSystemRequest(rt, open.requestId, { optionId: 'original' });
+  const claim = claimForMap(rt, cell.id, id, { action: 'original', via: 'map' }, () => ({ optionId: 'original' }));
+  if (claim.state === 'answered') throw new HiveError(ANSWERED, 'conflict');
+  if (applying.has(`${cell.id}:${id}`)) throw new HiveError('This reorganisation is being applied. Wait for it to finish.', 'busy');
   return { headId: id, cancelled: dropSession(rt, cell.id, id) };
 }
 
@@ -221,15 +262,20 @@ export async function applyReorganiseRound(rt, host, { cellId, headId, roundId, 
   const round = s?.rounds?.find((r) => r.id === roundId);
   if (!round) throw new HiveError('That round is no longer kept. Nothing was changed.', 'stale');
   if (round.state !== 'ready' || !round.proposals?.[side]) throw new HiveError('Those proposals are not ready. Nothing was changed.', 'stale');
-  const latest = s.rounds.at(-1);
-  if (latest.requestId && latest.handled && latest.handled.via !== 'map') throw new HiveError('This comparison was already answered from its request. Nothing more was changed.', 'conflict');
-  const open = takeOpenRound(rt, t.cell.id, t.id, { action: `apply-${side}`, via: 'map', roundId });
-  if (open) settleSystemRequest(rt, open.requestId, latest.id === roundId ? { optionId: side.toLowerCase() } : { text: `Applied proposal ${side} from round ${s.rounds.indexOf(round) + 1} on the map.` });
+  const key = `${t.cell.id}:${t.id}`;
+  if (applying.has(key)) throw new HiveError('This reorganisation is already being applied.', 'busy');
+  const n = s.rounds.indexOf(round) + 1;
+  const claim = claimForMap(rt, t.cell.id, t.id, { action: `apply-${side}`, via: 'map', roundId }, (latest) => (latest.id === roundId ? { optionId: side.toLowerCase() } : { text: `Applied proposal ${side} from round ${n} on the map.` }));
+  refuseClaim(claim);
+  if (claim.state === 'handled' && (claim.handled.action !== `apply-${side}` || claim.handled.roundId !== roundId)) throw new HiveError('A different choice was already made on the map. Nothing more was changed.', 'conflict');
+  applying.add(key);
   try {
-    return { headId: t.id, ...(await applyRound(rt, host, t, round, side, s.rounds.indexOf(round) + 1)) };
+    return { headId: t.id, ...(await applyRound(rt, host, t, round, side, n)) };
   } catch (err) {
     mutateSession(rt, t.cell.id, t.id, (sess) => { sess.error = String(err?.message || err).slice(0, 1000); });
     throw err;
+  } finally {
+    applying.delete(key);
   }
 }
 
@@ -257,7 +303,7 @@ export function reconcileReorganise(rt, host) {
       const answer = req?.state === 'answered' ? req.answer : null;
       const side = OPTION_SIDE[answer?.optionId] || null;
       const action = !req || req.state === 'resolved' ? 'expired' : side ? `apply-${side}` : answer?.optionId === 'original' ? 'original' : answer?.text ? 'revise' : 'original';
-      const taken = takeOpenRound(rt, cellId, headId, { action, via: req ? 'request' : 'missing', reason: req?.resolution?.reason || null });
+      const taken = takeAnsweredRound(rt, cellId, headId, { action, via: req ? 'request' : 'missing', reason: req?.resolution?.reason || null });
       if (!taken) continue;
       if (action === 'expired' || action === 'original') {
         dropSession(rt, cellId, headId);
@@ -271,11 +317,17 @@ export function reconcileReorganise(rt, host) {
         continue;
       }
       if (action === 'revise') {
-        startRound(rt, host, t, { feedback: answer.text.slice(0, FEEDBACK_MAX), side: null, basedOn: latest });
+        try {
+          startRound(rt, host, t, { feedback: answer.text.slice(0, FEEDBACK_MAX), side: null, basedOn: latest });
+        } catch (err) {
+          mutateSession(rt, cellId, headId, (sess) => { sess.error = String(err?.message || err).slice(0, 1000); });
+        }
         continue;
       }
       const n = s.rounds.length;
-      applyRound(rt, host, t, latest, side, n).catch((err) => {
+      const key = `${cellId}:${headId}`;
+      applying.add(key);
+      applyRound(rt, host, t, latest, side, n).finally(() => applying.delete(key)).catch((err) => {
         try { mutateSession(rt, cellId, headId, (sess) => { sess.error = String(err?.message || err).slice(0, 1000); }); } catch { }
         rt.log?.(`hive: applying reorganisation of ${headId} from its request failed: ${err?.message || err}`);
         rt.changed?.();

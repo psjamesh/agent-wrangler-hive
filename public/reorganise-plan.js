@@ -280,7 +280,8 @@ export function checkPlan(beads, scope, raw, options = {}) {
 //   ungrouped when the proposal has no sub-clusters or no room for one more);
 // - cells closed, deleted or moved out of the cluster are dropped;
 // - a cell the human moved stays where they put it;
-// - a sub-cluster the human renamed keeps their name, one they removed is
+// - a sub-cluster the human renamed keeps their name, and stays with its own
+//   cells even if the proposal removed it; one they removed is
 //   not brought back and its planned cells go to "Unsorted", and one they
 //   added is kept as it is.
 export const STALE_DRIFT = 0.25;
@@ -308,6 +309,7 @@ export function rebasePlan(base, plan, beads) {
   const clustersAdded = live.clusters.filter((c) => !baseClusters.has(c.id)).map((c) => c.id);
   const clustersGone = base.clusters.filter((c) => !liveClusters.has(c.id)).map((c) => c.id);
   const renamed = new Set(live.clusters.filter((c) => baseClusters.has(c.id) && baseClusters.get(c.id).title !== c.title).map((c) => c.id));
+  const clustersMoved = live.clusters.filter((c) => baseClusters.has(c.id) && baseClusters.get(c.id).parentId !== c.parentId).map((c) => c.id);
   const stays = (id) => liveCells.has(id) && !moved.has(id);
   const orphans = [];
   const clusters = [];
@@ -329,6 +331,14 @@ export function rebasePlan(base, plan, beads) {
     }
     return c;
   };
+  for (const id of renamed) {
+    if (clusters.some((c) => c.id === id)) continue;
+    const own = live.cells.filter((c) => c.parentId === id && stays(c.id)).map((c) => c.id);
+    const mine = new Set(own);
+    for (const c of clusters) c.cells = c.cells.filter((x) => !mine.has(x));
+    for (let i = ungrouped.length - 1; i >= 0; i -= 1) if (mine.has(ungrouped[i])) ungrouped.splice(i, 1);
+    entry(id).cells.push(...own);
+  }
   for (const id of moved) {
     const dest = liveCells.get(id).parentId;
     if (dest === base.headId) ungrouped.push(id);
@@ -345,8 +355,8 @@ export function rebasePlan(base, plan, beads) {
     } else ungrouped.push(...orphans);
   }
   const touched = added.length + removed.length + moved.size;
-  const structural = clustersAdded.length + clustersGone.length + renamed.size;
-  const drift = { added, removed, moved: [...moved], clustersAdded, clustersGone, renamed: [...renamed] };
+  const structural = clustersAdded.length + clustersGone.length + renamed.size + clustersMoved.length;
+  const drift = { added, removed, moved: [...moved], clustersAdded, clustersGone, renamed: [...renamed], clustersMoved };
   return {
     scope: live,
     plan: { summary: plan.summary, clusters, ungrouped },

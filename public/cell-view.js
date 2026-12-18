@@ -317,7 +317,7 @@ function beadDetails(ctx, cell) {
       h('button', { type: 'button', class: 'hive-quiet-btn', onclick: () => ui.selectBead(null), title: 'Show the hive description' }, 'Hive description')),
     waitingSection(ctx, bead),
     !cell.snapshot && !cell.retired && bead.status !== 'closed' && bead.kind === 'workstream' && detail.bead ? workerProfileForm(ctx, cell, detail.bead) : null,
-    canReorganise(cell, bead) ? h('div', { class: 'hive-row' }, h('button', { type: 'button', class: 'hive-btn', 'data-focus-key': `reorganise:${bead.id}`, onclick: () => startReorganise(ctx, cell, bead.id), title: 'Ask for two proposals to reorganise the work in this cluster, then compare them on the map' }, cell.reorganise?.[bead.id] ? 'Reorganising…' : 'Reorganise…')) : null,
+    canReorganise(cell, bead, hive.beads) ? h('div', { class: 'hive-row' }, h('button', { type: 'button', class: 'hive-btn', 'data-focus-key': `reorganise:${bead.id}`, onclick: () => startReorganise(ctx, cell, bead.id), title: 'Ask for two proposals to reorganise the work in this cluster, then compare them on the map' }, cell.reorganise?.[bead.id] ? 'Reorganising…' : 'Reorganise…')) : null,
     cell.snapshot ? null : proposedControl(ctx, cell, bead),
     cell.snapshot || bead.status === 'proposed' ? null : pickupDetails(ctx, cell, { ...bead, pickup: detail.bead?.pickup || bead.pickup }),
     h('p', { class: 'hive-meta' },

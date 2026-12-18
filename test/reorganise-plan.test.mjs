@@ -195,6 +195,33 @@ test('a little drift rebases quietly; a quarter of the cells or any cluster chan
   assert.equal(added.changes.removes.some((r) => r.id === 'mine'), false);
 });
 
+test('a sub-cluster the proposal removes but the human renamed while comparing is kept with its own cells', () => {
+  const beads = fixture();
+  const scope = reorgScope(beads, 'head');
+  const base = baseOf(scope);
+  const { plan } = validatePlan(scope, { summary: 's', clusters: [{ id: 'ui', title: 'UI', rationale: 'r', cells: ['c1', 'c2', 'c3', 'c4'] }, { title: 'New', rationale: 'r', cells: ['c5', 'c6', 'c7', 'c8'] }] });
+  assert.ok(checkPlan(beads, scope, plan).changes.removes.some((r) => r.id === 'old'));
+  const edited = { ...beads, old: { ...beads.old, title: 'Legacy' } };
+  const out = livePlan(edited, base, plan);
+  assert.equal(out.ok, true, out.errors?.join(' '));
+  assert.equal(out.stale, true);
+  const kept = out.plan.clusters.find((c) => c.id === 'old');
+  assert.equal(kept.title, 'Legacy');
+  assert.deepEqual(kept.cells.sort(), ['c3', 'c7']);
+  assert.equal(out.plan.clusters.flatMap((c) => c.cells).filter((id) => id === 'c3' || id === 'c7').length, 2);
+  assert.equal(out.changes.removes.some((r) => r.id === 'old'), false);
+  assert.equal(out.changes.renames.some((r) => r.id === 'old'), false);
+});
+
+test('moving an existing sub-cluster while comparing marks the proposal stale', () => {
+  const beads = fixture();
+  const scope = reorgScope(beads, 'head');
+  const { plan } = validatePlan(scope, { summary: 's', clusters: [{ id: 'ui', title: 'UI', rationale: 'r', cells: ids(4) }, { title: 'New', rationale: 'r', cells: ids(4, 5) }] });
+  const out = rebasePlan(baseOf(scope), plan, { ...beads, deep: { ...beads.deep, parentId: 'head' } });
+  assert.deepEqual(out.drift.clustersMoved, ['deep']);
+  assert.equal(out.stale, true);
+});
+
 test('a flat proposal keeps added cells ungrouped', () => {
   const beads = fixture(5);
   const scope = reorgScope(beads, 'head');
