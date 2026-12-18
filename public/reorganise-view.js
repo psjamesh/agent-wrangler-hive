@@ -115,7 +115,7 @@ export function reorganisePanel(ctx, cell, beads, state) {
     'aria-label': `${open ? 'Hide' : 'Show'} what the proposals change${attention ? ' (needs attention)' : ''}`,
     title: open ? 'Hide the details' : 'Show what the proposals change, and give feedback',
     'data-focus-key': 'reorg-info', onclick: () => ui.setReorgDetailsOpen?.(!open),
-  }, 'ⓘ');
+  }, 'i');
   const details = open ? h('div', { class: 'hive-reorg-details', id: detailsId },
     h('div', { class: 'hive-reorg-head' },
       h('h3', {}, `Reorganise ${title}`),
@@ -133,7 +133,7 @@ export function reorganisePanel(ctx, cell, beads, state) {
     h('div', { class: 'hive-reorg-bar' },
       switcher,
       info,
-      state.round ? h('button', { type: 'button', class: 'hive-btn hive-btn-primary', onclick: confirm, disabled: busy || unfit, title: unfit ? 'This proposal no longer fits the cluster. Open ⓘ for why.' : undefined, 'data-focus-key': 'reorg-confirm' }, `Confirm: ${label}`) : null,
+      state.round ? h('button', { type: 'button', class: 'hive-btn hive-btn-primary', onclick: confirm, disabled: busy || unfit, title: unfit ? 'This proposal no longer fits the cluster. Open the details (i) for why.' : undefined, 'data-focus-key': 'reorg-confirm' }, `Confirm: ${label}`) : null,
       h('button', { type: 'button', class: 'hive-btn', onclick: () => send2({ type: 'hive-reorg-cancel' }, () => ui.setForm(k, null)), disabled: busy }, state.round ? 'Cancel' : 'Stop')));
 }
 

@@ -113,19 +113,19 @@ test('the switcher flips the view and Confirm applies the side shown', (t) => {
   assert.equal(f.forms[formKey('cell')], null);
 });
 
-test('the overlay is the switcher and an ⓘ toggle; the details stay collapsed until it is opened', (t) => {
+test('the overlay is the switcher and an info toggle; the details stay collapsed until it is opened', (t) => {
   const f = harness(t);
   const beads = live();
   const cell = session(beads);
   f.ctx.ui.setForm(formKey('cell'), { headId: 'head', latestId: 'r1', roundId: 'r1', side: 'A' });
   const draw = () => reorganisePanel(f.ctx, cell, beads, switcherState(cell, f.forms[formKey('cell')]));
   let panel = draw();
-  const info = () => byTag(panel, 'button').find((b) => b.textContent === 'ⓘ');
+  const info = () => byTag(panel, 'button').find((b) => b.getAttribute('class')?.includes('hive-reorg-info'));
   assert.equal(info().getAttribute('aria-expanded'), 'false');
   assert.equal(byTag(panel, 'textarea').length, 0);
   assert.equal(byTag(panel, 'ul').length, 0);
   assert.doesNotMatch(panel.textContent, /By layer|Choose by|Interface \(4\)/);
-  assert.deepEqual(byTag(panel, 'button').map((b) => b.textContent), ['Original', 'A', 'B', 'ⓘ', 'Confirm: Apply A', 'Cancel']);
+  assert.deepEqual(byTag(panel, 'button').map((b) => b.textContent), ['Original', 'A', 'B', 'i', 'Confirm: Apply A', 'Cancel']);
 
   fire(info(), 'click');
   assert.equal(f.prefs.open, true);
@@ -160,7 +160,7 @@ test('a drifted proposal warns and offers Regenerate, and Confirm still applies 
   const drifted = { ...beads, c5: { ...beads.c5, parentId: 'ui' }, c6: { ...beads.c6, parentId: 'ui' }, c9: node('c9', 'head') };
   f.ctx.ui.setForm(formKey('cell'), { headId: 'head', latestId: 'r1', roundId: 'r1', side: 'A' });
   const closed = reorganisePanel(f.ctx, cell, drifted, switcherState(cell, f.forms[formKey('cell')]));
-  const info = byTag(closed, 'button').find((b) => b.textContent === 'ⓘ');
+  const info = byTag(closed, 'button').find((b) => b.getAttribute('class')?.includes('hive-reorg-info'));
   assert.match(info.getAttribute('class'), /is-attention/);
   assert.match(info.getAttribute('aria-label'), /needs attention/);
   f.prefs.open = true;

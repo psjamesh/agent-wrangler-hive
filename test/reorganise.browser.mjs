@@ -109,12 +109,14 @@ test('the reorganise overlay is the switcher and an info toggle; its details ope
     ${mount}
     ${measure}
   `);
-  assert.deepEqual(closed.buttons, ['Original', 'A', 'B', 'ⓘ', 'Confirm: Apply A', 'Cancel']);
+  assert.deepEqual(closed.buttons, ['Original', 'A', 'B', 'i', 'Confirm: Apply A', 'Cancel']);
   assert.equal(closed.expanded, 'false');
   assert.equal(closed.details, null);
   assert.equal(closed.textareas, 0);
   assert.doesNotMatch(closed.text, /Group by product area|Choose by/);
   assert.ok(closed.aside.height <= 56, `the collapsed overlay is one row (${closed.aside.height}px)`);
+  const icon = await run(`const b = document.querySelector('.hive-reorg-info').getBoundingClientRect(); const s = getComputedStyle(document.querySelector('.hive-reorg-info')); return { width: b.width, height: b.height, border: s.borderTopWidth, style: s.borderTopStyle };`);
+  assert.ok(icon.width >= 18 && icon.height >= 18 && icon.style === 'solid' && parseFloat(icon.border) >= 1, `the info toggle is drawn as a visible circle (${JSON.stringify(icon)})`);
   assert.ok(closed.aside.width <= 480, `the collapsed overlay is compact (${closed.aside.width}px)`);
   await shot('reorganise-collapsed');
 
