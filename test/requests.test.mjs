@@ -1324,7 +1324,8 @@ for (const state of ['failed', 'uncertain', 'pending']) test(`dismiss ${state} a
   const before = f.rt.metadata.read().requests[r.id];
   let sends = 0;
   f.host.deliver = async () => { sends++; return { mode: 'live' }; };
-  assert.equal(f.projection().requestCount, 1);
+  assert.equal(f.projection().requestCount, state === 'pending' ? 0 : 1);
+  assert.equal(f.projection().cells.cell.requestCounts.pickup, state === 'pending' ? 1 : 0);
   const args = { request_id: r.id, ...rev(before), receipt: 'dismiss-answer' };
   await assert.rejects(requests.dismissRequest(f.rt, f.host, { ...args, revision: before.revision - 1 }), /changed/);
   await assert.rejects(requests.dismissRequest(f.rt, f.host, { ...args, route_revision: before.routeRevision - 1 }), /changed/);
@@ -1904,4 +1905,41 @@ test('the requester keeps held discussion after its moved request is pruned', as
   assert.ok(ids({ role: 'queen', sessionId: queen }).includes(secret.message_id));
   assert.ok(!ids({ role: 'worker', sessionId: other }).includes(secret.message_id));
   assert.ok(!ids({ role: 'human' }).includes(secret.message_id));
+});
+
+test('an answer moves from needs-you to waiting for pickup until delivery succeeds', async t => {
+  const f = await privacyFixture(t);
+  f.rt.deliveryGraceMs = 20;
+  const { cellMetrics } = await import('../public/cell-metrics.js');
+  const check = (needs, pickup) => {
+    const hive = f.projection(), cell = hive.cells.cell;
+    const metrics = cellMetrics({ hive, graph: { sessions: [] } }, cell);
+    assert.deepEqual([cell.requestCounts.human, cell.requestCounts.pickup, hive.requestCount], [needs, pickup, needs]);
+    assert.equal(metrics.pickup, pickup);
+    assert.equal(metrics.pickupTooltip, pickup ? '1 answered: waiting for the queen to pick up' : '');
+  };
+  const r = await f.create(queen);
+  check(1, 0);
+  let release;
+  f.host.deliver = () => new Promise(resolve => { release = resolve; });
+  const answered = await requests.humanAnswer(f.rt, f.host, { request_id: r.id, ...rev(r), text: 'Yes', receipt: 'pickup' });
+  assert.equal(answered.delivery.state, 'pending');
+  check(0, 1);
+  release({ mode: 'dormant' });
+  await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.rt.metadata.read().requests[r.id].delivery.state, 'delivered');
+  check(0, 0);
+});
+
+test('a failed or uncertain answer delivery stays in needs-you as a repair, not pickup', () => {
+  for (const state of ['failed', 'uncertain']) {
+    const r = { audience: 'human', state: 'answered', delivery: { state } };
+    assert.equal(requests.needsHuman(r), true);
+    assert.equal(requests.awaitingPickup(r), false);
+  }
+  const worker = { audience: 'human', state: 'answered', requesterSessionId: 'w', queenSessionId: 'q', delivery: { state: 'pending' } };
+  assert.equal(requests.awaitingPickup(worker), true);
+  assert.equal(requests.needsHuman(worker), false);
+  assert.equal(requests.awaitingPickup({ ...worker, audience: 'queen' }), false);
 });

@@ -2185,7 +2185,7 @@ for (const [name, patch, waiting] of [
   ['private repair', { audience: 'route-repair', routeReason: 'unavailable' }, false],
   ['answered and delivered', { state: 'answered', delivery: { state: 'delivered' } }, false],
   ['answer delivery failed', { state: 'answered', delivery: { state: 'failed' } }, true],
-  ['answer delivery pending', { state: 'answered', delivery: { state: 'pending' } }, true],
+  ['answer delivery pending', { state: 'answered', delivery: { state: 'pending' } }, false],
   ['dismissed answer delivery', { state: 'resolved', answer: { author: 'human', text: 'Saved' }, delivery: { state: 'failed' }, resolution: { reason: 'dismissed', by: 'human', at: 1 } }, false],
   ['withdrawn', { state: 'withdrawn' }, false],
   ['resolved', { state: 'resolved' }, false],
@@ -3418,4 +3418,24 @@ test('search narrows the selection filter rather than replacing it', t => {
   assert.deepEqual(f.titles(), ['Mentions one']);
   f.ui.setSearchQuery('child');
   assert.deepEqual(f.titles(), []);
+});
+
+test('topic list shows a crown count while an answer waits for pickup and clears on delivery', t => {
+  const f = nativeFixture(t);
+  const r = f.cell.requests[f.id];
+  const pickup = () => f.draw().list.querySelector('.hive-answered');
+  assert.equal(pickup(), null);
+  assert.equal(f.draw().list.querySelector('.hive-unread')?.textContent, '1');
+  Object.assign(r, { state: 'answered', answer: { author: 'human', text: 'Yes' }, delivery: { state: 'pending' } });
+  assert.equal(f.draw().list.querySelector('.hive-unread'), null);
+  assert.equal(pickup()?.textContent, '1');
+  assert.equal(pickup().attributes.title, '1 answered: waiting for the session that asked to pick up');
+  assert.equal(f.draw().head.querySelector('.hive-answered')?.textContent, '1');
+  assert.equal(f.draw().head.querySelector('.hive-needs-count'), null);
+  r.requesterSessionId = f.cell.queenSessionId;
+  assert.equal(pickup().attributes.title, '1 answered: waiting for the queen to pick up');
+  r.delivery.state = 'delivered';
+  assert.equal(pickup(), null);
+  assert.equal(f.draw().head.querySelector('.hive-answered'), null);
+  assert.equal(f.draw().list.querySelector('.hive-unread'), null);
 });

@@ -78,3 +78,28 @@ test('navigation badge follows task visibility changes and missing task records'
   delete graph.tasks;
   assert.equal(count(graph), 4);
 });
+
+test('navigation badge drops an answer waiting for pickup and tiles count it separately', () => {
+  const count = badge(), graph = fixture();
+  const cell = graph.hive.cells.live, r = cell.requests.r;
+  graph.hive.cells = { live: cell };
+  const initial = count(graph);
+  assert.equal(cellMetrics({ hive: graph.hive, graph }, cell).pickup, 0);
+  Object.assign(r, { state: 'answered', requesterSessionId: 'queen', delivery: { state: 'pending' } });
+  assert.equal(count(graph), initial - 1);
+  assert.equal(cellMetrics({ hive: graph.hive, graph }, cell).pickup, 1);
+  assert.equal(cellMetrics({ hive: graph.hive, graph }, cell).pickupTooltip, '1 answered: waiting for the queen to pick up');
+  r.delivery.state = 'delivered';
+  assert.equal(count(graph), initial - 1);
+  assert.equal(cellMetrics({ hive: graph.hive, graph }, cell).pickup, 0);
+  r.delivery.state = 'failed';
+  assert.equal(count(graph), initial);
+  assert.equal(cellMetrics({ hive: graph.hive, graph }, cell).pickup, 0);
+});
+
+test('captured hives show the pickup count recorded at capture', () => {
+  const graph = fixture(), cell = graph.hive.cells.captured;
+  cell.requestCounts = { human: 0, pickup: 2 };
+  const metrics = cellMetrics({ hive: graph.hive, graph }, cell);
+  assert.deepEqual([metrics.needs, metrics.pickup, metrics.pickupTooltip], [0, 2, '2 answered: waiting to be picked up']);
+});

@@ -4,13 +4,14 @@ import { searchTerms, topicMatches } from './inbox-search.js';
 import { beadReferences } from './bead-references.js';
 import { requestCard, needsHuman, appendRequestAnswer } from './requests.js';
 import { beadLinkOptions } from './bead-links.js';
-import { requestDisplay, questionCount } from './request-state.js';
+import { requestDisplay, questionCount, awaitingPickup, pickupTooltip } from './request-state.js';
 import { conversationEpoch } from './view-state.js';
 import { confirmHive } from './confirm-dialog.js';
 import { imageDraft, imageComposer, messageImages } from './attachments.js';
 import { composerResizeHandle } from './composer-resize.js';
 import { conversationInputs } from './view-inputs.js';
 import { h, syncChildren, markdown, relativeTime, sessionReference, linkBeads } from './dom.js';
+import { pickupBadge } from './hex-grid.js';
 import { hiveLink, openHiveLink } from './deep-links.js';
 import { reactionGlyph } from './reaction-glyphs.js';
 
@@ -673,9 +674,10 @@ export function topicPriorities(cell, hive, ui) {
   const topics = topicIndex(cell, hive, ui);
   const { byId } = heldMessages(cell, hive, ui, 'human');
   const snapshot = acknowledgementSnapshot(cell);
-  const requests = new Map();
+  const requests = new Map(), pickups = new Map();
   for (const r of Object.values(cell.requests || {})) {
     if (needsHuman(r)) requests.set(r.threadId, (requests.get(r.threadId) || 0) + 1);
+    else if (awaitingPickup(r)) pickups.set(r.threadId, [...(pickups.get(r.threadId) || []), r]);
   }
   const messages = new Map();
   for (const m of byId.values()) {
@@ -684,6 +686,7 @@ export function topicPriorities(cell, hive, ui) {
   }
   return new Map([...topics].map(([id, t]) => [id, {
     id, lastAt: t.lastAt, needsCount: requests.get(id) || 0,
+    pickupCount: pickups.get(id)?.length || 0, pickupTitle: pickups.has(id) ? pickupTooltip(pickups.get(id), () => cell.queenSessionId) : '',
     unreadCount: unreadIn(t, messages.get(id) || [], m => ui.ackOf(cell.id, m), snapshot),
   }]));
 }
@@ -702,7 +705,8 @@ function inboxSig(cell, kind) {
 }
 
 function conversationTotals(cell, hive, graph, ui) {
-  return cell.inbox ? h('div', { class: 'hive-inbox-totals' }, inboxTotals({ needs: needsRows({ hive, graph, ui }, [cell]).length, human: inboxMessageCount(cell, hive, ui, 'human') })) : null;
+  const picking = Object.values(cell.requests || {}).filter(awaitingPickup);
+  return cell.inbox ? h('div', { class: 'hive-inbox-totals' }, inboxTotals({ needs: needsRows({ hive, graph, ui }, [cell]).length, human: inboxMessageCount(cell, hive, ui, 'human'), pickup: picking.length, pickupTitle: picking.length ? pickupTooltip(picking, () => cell.queenSessionId) : '' })) : null;
 }
 
 function inboxHead(cell, hive, graph, ui) {
@@ -836,6 +840,7 @@ function listView({ cell, hive, beads, graph, ui, ctx, topics, scope, all, selec
   for (const t of shown) {
     const needs = priorities.get(t.id)?.needsCount || 0;
     const unread = priorities.get(t.id)?.unreadCount || 0;
+    const pickup = priorities.get(t.id);
     const p = t.preview;
     list.append(h('li', { class: `hive-topic${unread || needs ? ' is-unread' : ''}` },
       h('button', {
@@ -848,6 +853,7 @@ function listView({ cell, hive, beads, graph, ui, ctx, topics, scope, all, selec
         h('strong', { class: 'hive-topic-title' }, marked(t.title, query)),
         unread ? h('span', { class: 'hive-unread', 'aria-label': `${unread} unread` }, String(unread)) : null,
         needs ? h('span', { class: 'hive-unread is-human-wait', 'aria-label': `${needs} request${needs === 1 ? '' : 's'} waiting for you` }, String(needs)) : null,
+        pickup?.pickupCount ? pickupBadge(pickup.pickupCount, pickup.pickupTitle) : null,
         h('span', { class: 'hive-muted hive-topic-time' }, relativeTime(t.lastAt))),
       h('span', { class: 'hive-topic-line' },
         h('span', { class: 'hive-chip hive-topic-context' }, contextLabel(t, cell, beads)),

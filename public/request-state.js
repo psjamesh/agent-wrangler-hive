@@ -1,7 +1,22 @@
 export const isHumanRequest = r => Boolean(r && (r.audience === 'human' || (r.audience === 'route-repair' && (r.forwarded || r.routeReason === 'no-queen'))));
 
+const deliveryRepair = r => r.state === 'answered' && ['failed', 'uncertain'].includes(r.delivery?.state);
+
 export function needsHuman(r) {
-  return isHumanRequest(r) && (r.state === 'open' || (r.state === 'answered' && r.delivery?.state !== 'delivered'));
+  return isHumanRequest(r) && (r.state === 'open' || deliveryRepair(r));
+}
+
+export function awaitingPickup(r) {
+  return isHumanRequest(r) && r.state === 'answered' && !['delivered', 'failed', 'uncertain'].includes(r.delivery?.state);
+}
+
+export const unsettledForHuman = r => needsHuman(r) || awaitingPickup(r);
+
+export function pickupTooltip(requests, queenOf) {
+  const list = [...requests];
+  const fromQueen = list.filter(r => r.requesterSessionId && [r.queenSessionId, queenOf(r)].includes(r.requesterSessionId)).length;
+  const who = fromQueen === list.length ? 'the queen' : fromQueen ? 'the queen or the session that asked' : 'the session that asked';
+  return `${list.length} answered: waiting for ${who} to pick up`;
 }
 
 export function requestSubjectText(r) {

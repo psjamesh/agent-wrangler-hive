@@ -3,7 +3,7 @@ import { workActivity } from './work-activity.js';
 import { schedulesForCell } from './routines.js';
 import { liveClaimant } from './tracking.js';
 import { capacity, capacitySlots } from './admission.js';
-import { needsHuman } from './requests.js';
+import { needsHuman, awaitingPickup, unsettledForHuman } from './requests.js';
 import { waitingProjection } from './waiting.js';
 import { slimBead } from './bead-detail.js';
 import { indexBeadHistory } from './bead-history.js';
@@ -79,7 +79,7 @@ function projectConversation(doc, cellId) {
   return {
     requests,
     conversationRevision: doc.conversationRevision,
-    requestCounts: { human: Object.values(requests).filter(needsHuman).length, queen: 0 },
+    requestCounts: { human: Object.values(requests).filter(needsHuman).length, pickup: Object.values(requests).filter(awaitingPickup).length, queen: 0 },
     threads: shown.map((t) => ({ ...threadSummary(t, index.get(t.id)), windowFrom: from.get(t.id) || null })),
     messages: list.filter((m, i) => keep.has(i)),
     threadsTruncated: shown.length < all.length,
@@ -92,7 +92,7 @@ function projectConversation(doc, cellId) {
 // inboxes, open requests and the human's unanswered messages, each open
 // topic's newest awaiting message, and what those quote.
 function pinnedMessages(list, inboxIds, requests, newest) {
-  const listed = new Set([...inboxIds, ...Object.values(requests).filter(r => r.state === 'open' || needsHuman(r)).map(r => r.messageId)]);
+  const listed = new Set([...inboxIds, ...Object.values(requests).filter(r => r.state === 'open' || unsettledForHuman(r)).map(r => r.messageId)]);
   const unanswered = (m) => m.author === 'human' && !m.acknowledgedAt;
   const open = new Set(list.filter((m) => unanswered(m) || listed.has(m.id)).map((m) => m.threadId));
   const first = new Set([...listed, ...[...open].flatMap((id) => ['human', 'queen'].map((k) => newest(id, k))).filter(Boolean)]);
@@ -250,7 +250,7 @@ export function compactCell(cell) {
   const messages = cell.messages.filter(pinned);
   const shown = new Set(messages.map((m) => m.id));
   const all = Object.entries(cell.requests || {});
-  const kept = ([, r]) => needsHuman(r) || shown.has(r.messageId);
+  const kept = ([, r]) => unsettledForHuman(r) || shown.has(r.messageId);
   const requests = Object.fromEntries(all.filter(kept));
   const requestMarks = Object.fromEntries(all.filter((e) => !kept(e)).map(([id, r]) => [id, requestMark(r)]));
   return {

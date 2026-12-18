@@ -255,6 +255,12 @@ const LUCIDE = {
     ['circle', { cx: '12', cy: '7', r: '4' }],
     ['path', { d: 'M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2' }],
   ],
+  coronet: [
+    ['path', { d: 'M5 20h14' }],
+    ['path', { d: 'M6 16h12' }],
+    ['path', { d: 'M6 16 2.8 9.2M9 16 7.4 6.6M12 16V4.8M15 16l1.6-9.4M18 16l3.2-6.8' }],
+    ...[[2.5, 8.5], [7.2, 5.6], [12, 3.8], [16.8, 5.6], [21.5, 8.5]].map(([cx, cy]) => ['circle', { cx: String(cx), cy: String(cy), r: '0.8', fill: 'currentColor' }]),
+  ],
 };
 const PRIMARY_SHAPES = {
   external: [
@@ -309,10 +315,19 @@ function tileCounters(counters, y, maxWidth = Infinity) {
     left += (c.width + gap) * scale;
     return h('svg:g', { class: `hive-counter hive-counter-${c.kind}`, dataset: { counter: c.kind }, transform: `translate(${x.toFixed(2)} 0)${scale < 1 ? ` scale(${scale.toFixed(4)})` : ''}` },
       h('svg:title', {}, c.tooltip || `${c.label}: ${c.count}`),
-      c.kind === 'pr' ? primaryMark('pr', c.tooltip || `${c.label}: ${c.count}`, 0, 0, 0.72) : c.kind === 'needs' ? markShapes('person') : c.kind === 'held' ? markShapes('deferred') : h('svg:path', { class: 'hive-counter-glyph', d: COUNTER_SHAPES[c.kind] }),
+      c.kind === 'pr' ? primaryMark('pr', c.tooltip || `${c.label}: ${c.count}`, 0, 0, 0.72) : c.kind === 'needs' ? markShapes('person') : c.kind === 'answered' ? markShapes('coronet') : c.kind === 'held' ? markShapes('deferred') : h('svg:path', { class: 'hive-counter-glyph', d: COUNTER_SHAPES[c.kind] }),
       h('svg:text', { x: '9', y: '3.5', class: 'hive-counter-value' }, c.value));
   }));
   return { el };
+}
+
+function pickupIcon() {
+  return h('svg:svg', { class: 'hive-answered-icon', viewBox: '0 0 24 24', width: '14', height: '14', fill: 'none', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true', focusable: 'false' },
+    LUCIDE.coronet.map(([tag, attrs]) => h(`svg:${tag}`, attrs)));
+}
+
+export function pickupBadge(count, title) {
+  return h('span', { class: 'hive-answered', role: 'img', title, 'aria-label': title }, pickupIcon(), String(count));
 }
 
 export function primaryMark(kind, title, x = 0, y = 0, scale = 1) {

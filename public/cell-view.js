@@ -17,7 +17,7 @@ import { waitingItems, waitingSection, openWaitingMenu } from './waiting-view.js
 import { isPrReviewWait, isMergeWait, mergeApproved } from './waiting-model.js';
 import { prSummary, pullRequestsSection } from './pr-view.js';
 import { h, syncChildren, markdown, safeHref, relativeTime } from './dom.js';
-import { hexPath, primaryMark, fitLines } from './hex-grid.js';
+import { hexPath, primaryMark, fitLines, pickupBadge } from './hex-grid.js';
 import {
   sessionLabel, sessionNode, statusDot, STATUS_TEXT, childrenMap, agentSummary, capturedAgentSummary, cellBeadIds, waitingOn, workCounts, countsSentence, closedLabel, isDone, displayStatus, recordedWait, STATUS_LABEL, shortBeadId,
 } from './model.js';
@@ -583,6 +583,7 @@ function cellHeader(ctx, cell, root) {
         metrics.needs ? (cell.snapshot ? h('span', { class: 'hive-queen-pill hive-waiting', title: 'Captured requests awaiting input' },
           h('span', { class: 'hive-dot-inline hive-dot-needs', 'aria-hidden': 'true' }), `${metrics.needs} need you`) : h('button', { type: 'button', class: 'hive-queen-pill hive-waiting', 'aria-haspopup': 'dialog', 'data-focus-key': 'waiting-header', onclick: event => openWaitingMenu(ctx, waiting, event.currentTarget, { cellId: cell.id }) },
           h('span', { class: 'hive-dot-inline hive-dot-needs', 'aria-hidden': 'true' }), `${metrics.needs} need you`)) : null,
+        metrics.pickup ? pickupBadge(metrics.pickup, metrics.pickupTooltip) : null,
         queenPill(ctx, cell, event => openQueenPopover(ctx, cell, event.currentTarget))),
       h('div', { class: 'hive-head-actions' },
         isRetired(cell) ? h('button', { type: 'button', class: 'hive-btn hive-btn-primary', onclick: () => openReopen(ctx, cell), 'data-focus-key': `reopen-open:${cell.id}` }, 'Reopen hive…') : (cell.enabled || cell.snapshot ? null : h('button', { type: 'button', class: 'hive-btn hive-btn-primary', onclick: () => send({ type: 'hive-cell-enable', cellId: cell.id }) }, 'Turn on')),
