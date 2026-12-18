@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createRequestNotifications, requestNotificationText, requestSubtitle } from './requests.js';
+import { createRequestNotifications, requestNotificationText, withHiveName } from './requests.js';
 import { hiveTitle } from './model.js';
 const request = (id, extra = {}) => ({ id, cellId: 'cell', threadId: 'topic', messageId: 'message', title: 'API decision', state: 'open', audience: 'human', routeRevision: 1, revision: 1, ...extra });
 const graph = (...items) => ({ cells: { cell: { requests: Object.fromEntries(items.map(r => [r.id, r])) } } });
@@ -175,7 +175,7 @@ for (const state of ['open', 'answered']) test(`${state} notifications preserve 
   assert.equal(notificationFor(extra).body, 'Hive request needs you');
 });
 
-test('a notification keeps its title and names the Hive and topic on the body\'s first line', async () => {
+test('a notification keeps its title and starts its body with the Hive name', async () => {
   const shown = [], opened = [];
   let action;
   const api = { settings: () => ({}), ui: { notify: args => { shown.push(args); return new Promise(r => { action = r; }); } } };
@@ -184,22 +184,22 @@ test('a notification keeps its title and names the Hive and topic on the body\'s
   notify(hive());
   notify(hive(request('named', { forwarded: { title: 'Pick a release date', body: 'Two dates work.' } })));
   assert.equal(shown[0].title, 'Pick a release date');
-  assert.equal(shown[0].body, 'Example Hive · Release plan\nTwo dates work.');
+  assert.equal(shown[0].body, 'Example Hive · Two dates work.');
   action('open');
   await new Promise(setImmediate);
   assert.deepEqual(opened, ['#view=ext:hive:overview&hive=cell&topic=topic']);
 });
 
-test('the subtitle leaves out a topic that repeats the title or is not projected', () => {
-  assert.equal(requestNotificationText(request('same'), { hive: 'Example Hive', topic: 'API decision' }).body, 'Example Hive\nHive request needs you');
-  assert.equal(requestNotificationText(request('none'), { hive: 'Example Hive' }).body, 'Example Hive\nHive request needs you');
+test('the Hive name prefix fits within the body limit and is left out without a name', () => {
+  assert.equal(requestNotificationText(request('plain'), { hive: 'Example Hive' }).body, 'Example Hive · Hive request needs you');
   assert.equal(requestNotificationText(request('bare')).body, 'Hive request needs you');
-  const repair = requestNotificationText(request('repair', { state: 'answered', delivery: { state: 'failed' } }), { hive: 'Example Hive', topic: 'Release plan' });
+  const repair = requestNotificationText(request('repair', { state: 'answered', delivery: { state: 'failed' } }), { hive: 'Example Hive' });
   assert.equal(repair.title, 'Hive answer needs delivery repair');
-  assert.equal(repair.body, 'Example Hive · Release plan\nHive request needs you');
-  const long = requestSubtitle({ hive: 'H'.repeat(60), topic: `${'t'.repeat(70)} end` });
-  assert.ok(long.length <= 40 + 3 + 60);
-  assert.match(long, /^H{39}… · t+…$/);
+  assert.equal(repair.body, 'Example Hive · Hive request needs you');
+  const long = requestNotificationText(request('long', { forwarded: { title: 'T', body: 'word '.repeat(60) } }), { hive: 'H'.repeat(60) });
+  assert.ok(Array.from(long.body).length <= 120);
+  assert.match(long.body, /^H{39}… · word word .*…$/);
+  assert.equal(withHiveName('Example Hive', 'Short', 120), 'Example Hive · Short');
 });
 
 test('hiveTitle uses the task name, then the snapshot name, then the hive goal', () => {

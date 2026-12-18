@@ -1,6 +1,6 @@
 import { hiveLink, openHiveLink } from './deep-links.js';
 import { requestHiveTitle } from './model.js';
-import { requestSubtitle } from './request-state.js';
+import { withHiveName } from './request-state.js';
 
 export const TIMEOUT_TEXT = 'No reply from the server yet. The action may still complete; check before repeating it.';
 
@@ -48,11 +48,6 @@ function findRequest(hive, id) {
   return null;
 }
 
-function requestCardSubtitle(graph, hive, r) {
-  if (!r) return '';
-  const topic = (hive?.cells?.[r.cellId]?.threads || []).find(t => t.id === r.threadId)?.title;
-  return requestSubtitle({ hive: requestHiveTitle(graph, r, hive), topic, title: r.forwarded?.title || r.title });
-}
 
 export function pendingLink(ids = {}, hive = null) {
   const cellId = ids.cellId || null;
@@ -93,9 +88,9 @@ export function createPendingActions(getApi, { toast, getHive = () => null, getG
       const link = pendingLink(metadata.ids, getHive());
       const title = `${words.doing} is taking longer than usual`;
       const requestRef = REQUEST_ACTIONS.has(metadata.action) ? metadata.ids?.request_id || null : null;
-      const subtitle = requestRef ? requestCardSubtitle(getGraph(), getHive(), findRequest(getHive(), requestRef)) : '';
+      const hiveName = requestRef ? requestHiveTitle(getGraph(), findRequest(getHive(), requestRef), getHive()) : null;
       const message = `Hive has not replied yet. It may still finish, so check${link ? ' it' : ''} before trying again. This closes when Hive replies.`;
-      const body = subtitle ? `${subtitle}\n${message}` : message;
+      const body = hiveName ? withHiveName(hiveName, message, 400) : message;
       const entry = { words, link, card: false, request: requestRef ? { id: requestRef, action: metadata.action, mark: requestMark(findRequest(getHive(), requestRef)) } : null };
       if (typeof api?.ui?.notify === 'function') {
         try {

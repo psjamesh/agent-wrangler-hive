@@ -48,9 +48,9 @@ export function notificationExcerpt(value, limit) {
   return `${excerpt.length ? excerpt.join(' ') : characters.slice(0, limit - 1).join('')}…`;
 }
 
-export function requestSubtitle({ hive = null, topic = null, title = null } = {}) {
+export function withHiveName(hive, text, limit) {
   const name = notificationExcerpt(hive, 40);
-  const plainTopic = notificationExcerpt(topic, 200);
-  const where = plainTopic && plainTopic !== notificationExcerpt(title, 200) ? notificationExcerpt(plainTopic, 60) : '';
-  return [name, where].filter(Boolean).join(' · ');
+  if (!name) return notificationExcerpt(text, limit);
+  const prefix = `${name} · `;
+  return `${prefix}${notificationExcerpt(text, Math.max(20, limit - Array.from(prefix).length))}`;
 }

@@ -1,9 +1,9 @@
-import { isHumanRequest as visibleToHuman, needsHuman, requestSubjectText, requestDisplay, isRecommended, recommendedLabel, questionCount, notificationExcerpt, requestSubtitle } from './request-state.js';
+import { isHumanRequest as visibleToHuman, needsHuman, requestSubjectText, requestDisplay, isRecommended, recommendedLabel, questionCount, notificationExcerpt, withHiveName } from './request-state.js';
 import { h, markdown, relativeTime, sessionReference, linkBeads } from './dom.js';
 import { beadLinkOptions } from './bead-links.js';
 import { messageImages, imageComposer, imageDraft } from './attachments.js';
 import { hiveLink, openHiveLink } from './deep-links.js';
-export { needsHuman, requestSubtitle } from './request-state.js';
+export { needsHuman, withHiveName } from './request-state.js';
 
 const forms = new WeakMap();
 function formFor(ui, r) {
@@ -297,13 +297,12 @@ export function requestList({ cell, kind, scope = null, all = true, ...ctx }) {
   return list;
 }
 
-export function requestNotificationText(r, { hive = null, topic = null } = {}) {
+export function requestNotificationText(r, { hive = null } = {}) {
   const display = requestDisplay(r);
-  const subtitle = requestSubtitle({ hive, topic, title: display.title });
-  const detail = notificationExcerpt(display.questions && r.state !== 'answered' ? `${questionCount(r)}: ${display.questions.map(q => q.title).join(' · ')}` : display.rewritten ? display.body : r.warning || 'Hive request needs you', 120);
+  const detail = display.questions && r.state !== 'answered' ? `${questionCount(r)}: ${display.questions.map(q => q.title).join(' · ')}` : display.rewritten ? display.body : r.warning || 'Hive request needs you';
   return {
     title: notificationExcerpt(r.state === 'answered' ? 'Hive answer needs delivery repair' : display.title, 80),
-    body: subtitle ? `${subtitle}\n${detail}` : detail,
+    body: withHiveName(hive, detail, 120),
   };
 }
 
@@ -328,7 +327,7 @@ export function createRequestNotifications(api, { read = () => null, write = () 
       seen.add(episode); shown.set(episode, token);
       const options = r.state === 'open' && answer && r.options?.length <= 2 ? r.options || [] : [];
       const actions = [...options.map(o => ({ id: `option:${o.id}`, label: o.label, primary: /\(Recommended\)/i.test(o.label) })), { id: 'open', label: 'View request', primary: !options.length }];
-      const text = requestNotificationText(r, { hive: hiveTitle(cell, hive), topic: (cell.threads || []).find(t => t.id === r.threadId)?.title });
+      const text = requestNotificationText(r, { hive: hiveTitle(cell, hive) });
       try {
         Promise.resolve(api.ui?.notify?.({ id: `native:${episode}`, ...text, actions })).then(action => {
           if (shown.get(episode) !== token || token.consumed || api.settings?.()?.requestNotifications === false) return;
