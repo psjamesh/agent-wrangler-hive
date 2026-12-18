@@ -33,16 +33,28 @@ function hubFixture(sizes = [3, 4, 2, 5, 3]) {
   return beads;
 }
 
-function assertHub(layout) {
+function contacts(layout) {
   const ids = layout.order.filter((id) => layout.positions[id]);
   const heads = new Set(layout.groupHeads);
-  assert.equal(new Set(ids.map((id) => at(layout.positions[id]))).size, ids.length, 'every cell has its own hex');
+  const out = [];
   for (const a of ids) for (const b of ids) {
     if (a >= b || layout.parentHead[a] === layout.parentHead[b]) continue;
-    if (!touching(layout.positions[a], layout.positions[b])) continue;
-    assert.ok(heads.has(a) && heads.has(b), `${a} and ${b} are in different groups and touch, but only cluster heads may`);
+    if (touching(layout.positions[a], layout.positions[b]) && !(heads.has(a) && heads.has(b))) out.push([a, b]);
   }
+  return out;
 }
+
+function assertHub(layout) {
+  const ids = layout.order.filter((id) => layout.positions[id]);
+  assert.equal(new Set(ids.map((id) => at(layout.positions[id]))).size, ids.length, 'every cell has its own hex');
+  for (const [a, b] of contacts(layout)) assert.fail(`${a} and ${b} are in different groups and touch, but only cluster heads may`);
+}
+
+const hex = (p) => ({ q: p.q, r: p.r, s: -p.q - p.r });
+const apart = (a, b) => Math.max(Math.abs(a.q - b.q), Math.abs(a.r - b.r), Math.abs(a.q + a.r - b.q - b.r));
+const inLine = (ps) => ['q', 'r', 's'].some((axis) => new Set(ps.map((p) => hex(p)[axis])).size === 1);
+const spokes = (layout, hub) => layout.groupHeads.filter((h) => layout.regionParents[h] === hub)
+  .map((h) => [h, ...layout.order.filter((id) => id !== h && layout.parentHead[id] === h)].map((id) => layout.positions[id]));
 
 test('hub and spokes puts sub-clusters around their cluster and keeps groups apart', () => {
   const layout = layoutCell({ kids: kidsOf(hubFixture()), rootId: 'root', style: 'hub' });
@@ -100,9 +112,24 @@ test('hub: new cells join a pinned map without moving anything and without touch
   const layout = layoutCell({ kids: kidsOf(more), rootId: 'root', saved, style: 'hub' });
   for (const [id, p] of Object.entries(saved)) assert.deepEqual(layout.positions[id], p, `${id} did not move`);
   assert.ok(['Y1-new', 'Y9', 'Y9-0', 'Y9-1'].every((id) => layout.positions[id]));
-  assertHub(layout);
+  const touches = contacts(layout);
+  assert.ok(touches.every((pair) => pair.includes('Y9')), 'only the new sub-cluster’s head may touch another group');
+  assert.ok(touches.length <= 1, 'it touches as few other cells as it can');
   assert.equal(layout.attachments.Y9.status, 'direct');
 });
+
+for (const sizes of [[2, 2, 4, 2], [2, 2, 2], [3, 3, 3]]) {
+  test(`hub: spokes of ${sizes.join(', ')} cells grow wide and round, not in lines, with a gap between them`, () => {
+    const layout = layoutCell({ kids: kidsOf(hubFixture(sizes)), rootId: 'root', style: 'hub' });
+    assertHub(layout);
+    for (const spoke of spokes(layout, 'X')) {
+      const [head] = spoke;
+      if (spoke.length === 3) assert.ok(spoke.every((a) => spoke.every((b) => a === b || touching(a, b))), `a three-cell spoke is a triangle: ${JSON.stringify(spoke)}`);
+      if (spoke.length >= 3) assert.ok(!inLine(spoke), `spoke ${JSON.stringify(spoke)} is not a straight line`);
+      assert.ok(spoke.every((p) => apart(p, head) <= (spoke.length <= 3 ? 1 : 2)), `spoke ${JSON.stringify(spoke)} stays close to its head`);
+    }
+  });
+}
 
 test('hub: a crowded hub still places new work, attached, without moving anything', () => {
   const beads = hubFixture([3, 4, 2, 5, 3, 4]);

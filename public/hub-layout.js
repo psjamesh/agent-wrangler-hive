@@ -16,14 +16,14 @@ const DISC = (() => {
 })();
 
 // Hub and spokes. Every cell of one top-level cluster that has no saved hex is
-// placed here: each cluster's head first, beside its parent cluster's head,
-// then its cells around that head and away from the hub. A cell never touches
-// another cluster's hexes; heads may touch only other heads. A sub-cluster's
-// cells also keep off the free hexes around their parent's head, so a later
-// sub-cluster still finds a place there. Saved hexes are never moved, so when
-// the rule cannot be met the cell goes where it still touches its own group
-// (a head where it touches the fewest other cells), or else on the nearest
-// free hex.
+// placed here: each cluster's head first, beside its parent cluster's head and
+// as far from other heads as it can, then its cells in a round, wide group
+// around that head, away from the hub. A cell never touches another cluster's
+// hexes; heads may touch only other heads. Wide spokes use the hexes beside
+// the hub that a later sub-cluster would need, so one added later may have its
+// head touch the fewest cells it can. Saved hexes are never moved, so when the
+// rule cannot be met the cell goes where it still touches its own group, or
+// else on the nearest free hex.
 export function placeHubFamily({ family, parents, group, positions, occ, skip, aspect }) {
   const owner = new Map();
   for (const [id, p] of Object.entries(positions)) owner.set(key(p), group[id] || id);
@@ -54,11 +54,12 @@ export function placeHubFamily({ family, parents, group, positions, occ, skip, a
     }
     return n;
   };
+  const crowd = (g, p) => ring(p).filter((n) => { const o = owner.get(key(n)); return o !== undefined && o !== g && o !== parents[g]; }).length;
   const pick = (options, from, g) => {
-    let best = null, bestRoom = -1, bestDist = Infinity;
+    let best = null, bestRoom = -1, bestDist = Infinity, bestCrowd = Infinity;
     for (const p of options) {
-      const d = from ? dist(p, from) : 0, r = room(g, p, from);
-      if (d < bestDist || (d === bestDist && r > bestRoom)) { best = p; bestRoom = r; bestDist = d; }
+      const d = from ? dist(p, from) : 0, c = crowd(g, p), r = room(g, p, from);
+      if (d < bestDist || (d === bestDist && (c < bestCrowd || (c === bestCrowd && r > bestRoom)))) { best = p; bestRoom = r; bestDist = d; bestCrowd = c; }
     }
     return best;
   };
@@ -111,25 +112,28 @@ export function placeHubFamily({ family, parents, group, positions, occ, skip, a
     const ray = away ? (() => { const a = pixel(away), b = pixel(h); const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1; return { b, dx: dx / len, dy: dy / len }; })() : null;
     const offRay = (p) => { if (!ray) return 0; const c = pixel(p); return Math.abs((c.x - ray.b.x) * ray.dy - (c.y - ray.b.y) * ray.dx); };
     const spread = (p) => 3 * ((p.q - h.q + (p.r - h.r) / 2) / aspect) ** 2 + 2.25 * (p.r - h.r) ** 2;
+    const hubAt = parents[g] ? positions[parents[g]] : null;
+    const reserved = (p) => (hubAt && ring(p).some((n) => dist(n, hubAt) === 1 && !owner.has(key(n))) ? 1 : 0);
+    const mine = (p) => ring(p).filter((n) => owner.get(key(n)) === g).length;
+    const near = (p) => DISC.filter((o) => span(o) === 2).filter((o) => { const x = owner.get(key({ q: p.q + o.q, r: p.r + o.r })); return x !== undefined && x !== g; }).length;
     const rank = (a, b) => dist(a, h) - dist(b, h)
+      || mine(b) - mine(a)
       || (away ? dist(b, away) - dist(a, away) : 0)
+      || near(a) - near(b)
+      || reserved(a) - reserved(b)
       || (away ? offRay(a) - offRay(b) : spread(a) - spread(b))
       || a.r - b.r || a.q - b.q;
-    const hubAt = parents[g] ? positions[parents[g]] : null;
-    const reserved = (p) => Boolean(hubAt) && ring(p).some((n) => dist(n, hubAt) === 1 && !owner.has(key(n)));
-    growers.push({ g, h, members, todo, rank, reserved });
+    growers.push({ g, h, members, todo, rank });
   }
   // One cell per group in turn, so every spoke starts before any grows wide.
   while (growers.some((w) => w.todo.length)) {
-    for (const { g, h, members, todo, rank, reserved } of growers) {
+    for (const { g, h, members, todo, rank } of growers) {
       const id = todo.shift();
       if (!id) continue;
       const own = new Set(members.filter((m) => positions[m]).map((m) => key(positions[m])));
       const frontier = new Map();
       for (const k of own) for (const p of ring(parse(k))) if (inRange(p) && !owner.has(key(p))) frontier.set(key(p), p);
-      const apart = [...frontier.values()].filter((p) => clear(id, g, p, false));
-      let options = apart.filter((p) => !reserved(p));
-      if (!options.length) options = apart;
+      let options = [...frontier.values()].filter((p) => clear(id, g, p, false));
       if (!options.length) options = [...frontier.values()].filter((p) => !occ.taken(id).has(key(p)));
       const spot = options.sort(rank)[0] || nearestFreeLandscape(h, occ.taken(id), aspect);
       put(id, g, spot);
