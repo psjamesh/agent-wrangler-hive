@@ -950,7 +950,6 @@ body.light .hive-root { --hive-region-pattern: 0.24; }
 .hive-bead.has-ws.hive-status-closed .hive-hex-shape,
 .hive-bead.has-ws.is-top.hive-status-closed .hive-hex-shape { fill: var(--hive-done-fill); }
 .hive-bead.hive-status-closed .hive-hex-text { fill: var(--fg); }
-.hive-bead.has-ws .hive-hex-sub { fill: color-mix(in srgb, var(--ws) 50%, var(--fg)); }
 
 .hive-group-outline {
   fill: none;
@@ -1036,8 +1035,6 @@ body.light .hive-root { --hive-region-pattern: 0.24; }
 .hive-setup-pill.is-snapshot { border-color: var(--border); color: var(--fg-muted, var(--fg)); }
 
 .hive-form-sub { margin: 6px 0 0; font-size: 13.5px; font-weight: 600; }
-
-.hive-bead.is-head .hive-hex-sub { font-weight: 700; }
 
 .hive-hex-ring { fill: none; stroke: none; pointer-events: none; }
 .hive-hex.is-focus .hive-hex-ring { stroke: var(--fg); stroke-width: 2; }

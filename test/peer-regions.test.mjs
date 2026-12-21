@@ -108,12 +108,16 @@ test('region hiding counts closed direct work', async () => {
   assert.equal(counts.get('parent'), 1);
 });
 
-test('nested heading tiles identify their logical parent visibly', async () => {
+test('nested heading tiles name their parent in the tooltip and label, not a banner on the tile', async () => {
   const { beadTile } = await import('../public/cell-view.js');
   const f = fixture();
   const ctx = { hive: { beads, edges: [], cells: { cell: { bindings: [] } } }, graph: { sessions: [] } };
-  const tile = beadTile(ctx, beads.child, { cellId: 'cell', layout: f.layout, local: saved.child, x: 0, y: 0 }, f.kids);
-  assert.match(tile.sub?.join(' ') || '', /parent/);
+  const render = id => beadTile(ctx, beads[id], { cellId: 'cell', layout: f.layout, local: saved[id], x: 0, y: 0 }, f.kids);
+  const tile = render('child');
+  assert.equal(tile.sub, undefined);
+  assert.equal(tile.titleLines, render('parent').titleLines);
+  assert.match(tile.title, /\nIn parent\n/);
+  assert.match(tile.ariaLabel, /In parent\./);
   assert.match(tile.ariaLabel, /this cluster and its descendants/);
 });
 

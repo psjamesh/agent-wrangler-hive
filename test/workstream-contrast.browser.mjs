@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 
-const html = `<!doctype html><html><head><link rel="stylesheet" href="/public/styles.css"><style>*{transition:none!important}</style></head><body><svg class="hive-root"><g id="tile" class="hive-hex hive-bead has-ws"><rect class="hive-hex-shape" width="100" height="100"/><g class="hive-hex-pattern"><rect class="hive-pattern-mark" width="100" height="100"/></g><text class="hive-hex-text">Heading</text><text class="hive-hex-sub">In parent</text></g></svg><script type="module">
+const html = `<!doctype html><html><head><link rel="stylesheet" href="/public/styles.css"><style>*{transition:none!important}</style></head><body><svg class="hive-root"><g id="tile" class="hive-hex hive-bead has-ws"><rect class="hive-hex-shape" width="100" height="100"/><g class="hive-hex-pattern"><rect class="hive-pattern-mark" width="100" height="100"/></g><text class="hive-hex-text">Heading</text></g></svg><script type="module">
 import {workstreamClasses,WORKSTREAM_COLOURS} from '/public/workstream-colours.js';
 window.measure=dark=>{
  document.body.className=dark?'':'light';
@@ -20,7 +20,7 @@ window.measure=dark=>{
    const overlay=getComputedStyle(tile.querySelector('.hive-hex-pattern'));
    const mark=getComputedStyle(tile.querySelector('.hive-pattern-mark')).fill;
    const background=overlay.display==='none'?luminance(shape):luminance(shape,mark,Number(overlay.opacity));
-   for(const selector of ['.hive-hex-text','.hive-hex-sub']){
+   for(const selector of ['.hive-hex-text']){
     const fill=getComputedStyle(tile.querySelector(selector)).fill,foreground=luminance(fill);
     samples.push({palette,shade,kind,pattern,selector,fill,bg:shape,ratio:(Math.max(background,foreground)+0.05)/(Math.min(background,foreground)+0.05)});
    }
@@ -30,7 +30,7 @@ window.measure=dark=>{
 };
 </script></body></html>`;
 
-test('all nested heading and parent labels exceed 4.5:1 across both themes, every palette/shade and with sub-cluster patterns on or off', { skip: !process.env.HIVE_TEST_CHROME ? 'Set HIVE_TEST_CHROME to a Chrome binary' : !process.env.HIVE_TEST_CDP ? 'Set HIVE_TEST_CDP to an isolated Chrome port' : false }, async t => {
+test('all nested heading and member labels exceed 4.5:1 across both themes, every palette/shade and with sub-cluster patterns on or off', { skip: !process.env.HIVE_TEST_CHROME ? 'Set HIVE_TEST_CHROME to a Chrome binary' : !process.env.HIVE_TEST_CDP ? 'Set HIVE_TEST_CDP to an isolated Chrome port' : false }, async t => {
   const port = Number(process.env.HIVE_TEST_CDP);
   assert.ok(Number.isInteger(port) && port > 0 && port !== 7777, 'Set HIVE_TEST_CDP to an explicitly allocated isolated headless Chrome port');
   const server = http.createServer(async (req, res) => {
@@ -66,7 +66,7 @@ test('all nested heading and parent labels exceed 4.5:1 across both themes, ever
   const result = await call('Runtime.evaluate', { expression: `new Promise((resolve,reject)=>{const deadline=Date.now()+5000;const check=()=>{if(window.measure)resolve([window.measure(false),window.measure(true)]);else if(Date.now()>deadline)reject(Error('Preview did not load'));else setTimeout(check,25)};check()})`, awaitPromise: true, returnByValue: true });
   assert.equal(result.exceptionDetails, undefined);
   for (const [index, samples] of result.result.value.entries()) {
-    assert.equal(samples.length, 400);
+    assert.equal(samples.length, 200);
     for (const sample of samples) assert.ok(sample.ratio >= 4.5, `${index ? 'dark' : 'light'} ${JSON.stringify(sample)}`);
     t.diagnostic(`${index ? 'dark' : 'light'} minimum contrast ${Math.min(...samples.map(s => s.ratio)).toFixed(2)}:1`);
   }
