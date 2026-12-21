@@ -50,7 +50,8 @@ function submitRequest(ui, r, ctx, type, extra = {}) {
       if (type === 'hive-request-answer') { ui.clearDraftIf(key, draftRev); files.clear(sentFiles); }
       if (extra.answers) { form.sent = extra.answers; for (const q of r.questions || []) ui.setDraftFor(questionKey(r, q), ''); clearSteps(ui, r); }
       if (type === 'hive-request-retry') form.retried = deliveryMark(r);
-      if (!late && ctx.confirmByToast) ctx.notice(type === 'hive-request-dismiss' ? 'Request dismissed.' : type === 'hive-request-retry' ? 'Delivery retried.' : 'Answer saved.', { severity: 'success' });
+      ctx.saved?.(SAVED[type]);
+      if (!late && ctx.confirmByToast) ctx.notice(SAVED[type], { severity: 'success' });
     } else {
       form.error = frame.error || 'Could not update request. Review its current state before retrying.';
       optimistic?.rollbackRequest(r.id);
@@ -66,6 +67,7 @@ function submitRequest(ui, r, ctx, type, extra = {}) {
   ui.setForm(`request-update:${r.id}`, Date.now());
   return true;
 }
+const SAVED = { 'hive-request-answer': 'Answer saved.', 'hive-request-dismiss': 'Request dismissed.', 'hive-request-retry': 'Delivery retried.' };
 const SENDING = { 'hive-request-answer': 'Sending your answer…', 'hive-request-dismiss': 'Dismissing the request…', 'hive-request-retry': 'Sending the answer again…' };
 const WAITING = { 'hive-request-answer': 'Hive has not replied yet. Your answer may still be saved; this card updates when Hive replies.', 'hive-request-dismiss': 'Hive has not replied yet. The request may still be dismissed; this card updates when Hive replies.', 'hive-request-retry': 'Hive has not replied yet. The answer may still be sent; this card updates when Hive replies.' };
 function submitStatus(form) {

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { beadTile, primaryKind, markWords, legend } from '../public/cell-view.js';
 import { cellMetrics } from '../public/cell-metrics.js';
 import { primaryMark, renderHexMap } from '../public/hex-grid.js';
-import { refreshWaitingMenu } from '../public/waiting-view.js';
+import { refreshWaitingMenu, waitingSection } from '../public/waiting-view.js';
 import { childrenMap } from '../public/model.js';
 import { installDom, walk, fire } from './helpers/dom.mjs';
 
@@ -87,17 +87,14 @@ test('the merge mark is a filled red rocket and both rockets are in the legend',
 });
 
 test('clicking the merge mark answers the pending approval in place', t => {
-  const doc = installDom(t);
-  const proto = Object.getPrototypeOf(doc.body);
-  proto.getBoundingClientRect ||= () => ({ left: 0, top: 0, right: 10, bottom: 10, width: 10, height: 10 });
+  dialogSetup(t);
   const previous = globalThis.requestAnimationFrame;
   globalThis.requestAnimationFrame = () => 1;
   t.after(() => { globalThis.requestAnimationFrame = previous; });
-  const globals = { window: globalThis.window, CSS: globalThis.CSS };
-  t.after(() => Object.assign(globalThis, globals));
-  globalThis.window ||= { innerWidth: 1000, innerHeight: 800 };
-  globalThis.CSS ||= { escape: String };
   const f = fixture();
+  const forms = new Map(), notices = [];
+  Object.assign(f.ctx.ui, { form: k => forms.get(k) ?? null, setForm: (k, v) => forms.set(k, v), dropForm: k => forms.delete(k) });
+  f.ctx.notice = (text, opts) => notices.push({ text, ...opts });
   f.ask();
   const map = renderHexMap({ viewKey: 'merge-click', size: 90, items: [f.tile()], bounds: { x: -90, y: -90, w: 180, h: 180 } }).el;
   document.body.append(map);
@@ -116,9 +113,39 @@ test('clicking the merge mark answers the pending approval in place', t => {
   assert.equal(f.sent[0].frame.type, 'hive-request-answer');
   assert.equal(f.sent[0].frame.request_id, 'merge');
   assert.equal(f.sent[0].frame.option_id, 'merge');
+  f.sent[0].opts.onReply({ ok: true });
+  assert.deepEqual(notices, [], 'no success toast');
   f.cell.requests.merge = { ...f.cell.requests.merge, state: 'answered', delivery: { state: 'delivered' }, revision: 2 };
   refreshWaitingMenu({ ...f.ctx, hive: { ...f.ctx.hive } });
-  assert.equal(dialog.open, false, 'answered merge approval closes the dialog');
+  assert.equal(dialog.open, true, 'the last answered item leaves its result in the dialog');
+  const status = walk(dialog).find(n => n.attributes?.class === 'hive-muted hive-waiting-result');
+  assert.equal(status.attributes.role, 'status');
+  assert.equal(status.textContent, 'Answer saved.');
+  assert.ok(!/Merge PR #7\?/.test(dialog.textContent), 'the answered request has left the list');
+  forms.set('waiting-result:menu', { text: 'Answer saved.', at: Date.now() - 3 * 60 * 1000 });
+  refreshWaitingMenu({ ...f.ctx, hive: { ...f.ctx.hive } });
+  assert.equal(dialog.open, false, 'once the result is stale, the empty dialog closes');
+});
+
+test('the Details waiting section keeps a merge answer\'s result after the request leaves it', t => {
+  installDom(t);
+  const f = fixture();
+  const forms = new Map(), notices = [];
+  Object.assign(f.ctx.ui, { form: k => forms.get(k) ?? null, setForm: (k, v) => forms.set(k, v) });
+  f.ctx.notice = (text, opts) => notices.push({ text, ...opts });
+  f.ask();
+  const section = () => waitingSection({ ...f.ctx }, f.bead);
+  const dismiss = walk(section()).find(n => n.tagName === 'button' && n.attributes['data-focus-key'] === 'request-dismiss:merge');
+  fire(dismiss, 'click');
+  f.sent[0].opts.onReply({ ok: true });
+  f.cell.requests.merge = { ...f.cell.requests.merge, state: 'resolved', resolution: { reason: 'dismissed', by: 'human' }, revision: 2 };
+  const after = section();
+  assert.ok(after, 'the section stays to say what happened');
+  assert.match(after.textContent, /Waiting for you \(0\)/);
+  assert.equal(walk(after).find(n => n.attributes?.class === 'hive-muted hive-waiting-result').textContent, 'Request dismissed.');
+  assert.deepEqual(notices, []);
+  forms.set('waiting-result:bead:work', { text: 'Request dismissed.', at: Date.now() - 3 * 60 * 1000 });
+  assert.equal(section(), null);
 });
 
 function dialogSetup(t) {

@@ -69,6 +69,9 @@ export function pendingLink(ids = {}, hive = null) {
 }
 
 const REQUEST_ACTIONS = new Set(['hive-request-answer', 'hive-request-dismiss', 'hive-request-retry']);
+// Actions whose success shows where the human acted: the request card or the
+// topic. Withdrawing their still-open pending card is confirmation enough.
+const SHOWN_IN_PLACE = new Set([...REQUEST_ACTIONS, 'hive-send']);
 
 // What the graph shows once a request action has happened: an answer or
 // dismissal closes the request, and a retry starts a new delivery attempt or
@@ -80,7 +83,8 @@ function requestMark(r) {
 // A Hive action the server has not answered within the client's wait gets
 // one card that names it and links to where its result shows. The card is
 // withdrawn when the late reply arrives, or when the graph already shows a
-// request action done, and the outcome is then shown once.
+// request action done. The outcome is then shown once: as a toast, except
+// for a success shown in place whose card was still open.
 export function createPendingActions(getApi, { toast, getHive = () => null, getGraph = () => null, open = href => openHiveLink(globalThis.window, href) } = {}) {
   const cards = new Map();
   const cardId = requestId => `pending:${requestId}`;
@@ -95,7 +99,7 @@ export function createPendingActions(getApi, { toast, getHive = () => null, getG
       const hiveName = requestRef ? requestHiveTitle(getGraph(), findRequest(getHive(), requestRef), getHive()) : null;
       const message = `Hive has not replied yet. It may still finish, so check${link ? ' it' : ''} before trying again. This closes when Hive replies.`;
       const body = hiveName ? withHiveName(hiveName, message, 400) : message;
-      const entry = { words, link, card: false, request: requestRef ? { id: requestRef, action: metadata.action, mark: requestMark(findRequest(getHive(), requestRef)) } : null };
+      const entry = { action: metadata.action, words, link, card: false, request: requestRef ? { id: requestRef, action: metadata.action, mark: requestMark(findRequest(getHive(), requestRef)) } : null };
       if (typeof api?.ui?.notify === 'function') {
         try {
           entry.card = true;
@@ -127,11 +131,12 @@ export function createPendingActions(getApi, { toast, getHive = () => null, getG
       const entry = cards.get(requestId);
       if (!entry) return false;
       cards.delete(requestId);
+      const inPlace = entry.card && SHOWN_IN_PLACE.has(entry.action);
       if (entry.card) getApi()?.ui?.withdraw?.(cardId(requestId));
       const actions = entry.link ? [{ label: entry.link.label, onClick: () => open(entry.link.href) }] : undefined;
       if (frame?.ok && frame.delivery?.state === 'failed') toast(`Saved, but not delivered: ${String(frame.delivery.error || 'delivery failed').replace(/\.$/, '')}.`, { severity: 'error', ...(actions ? { actions } : {}) });
       else if (frame?.ok && frame.ackSettled === false) toast('Sent. The message you replied to changed since you saw it, so it was not marked answered.', { severity: 'warning', ...(actions ? { actions } : {}) });
-      else if (frame?.ok) toast(`${entry.words.done}.`, { severity: 'success', ...(actions ? { actions } : {}) });
+      else if (frame?.ok) { if (!inPlace) toast(`${entry.words.done}.`, { severity: 'success', ...(actions ? { actions } : {}) }); }
       else toast(`${entry.words.doing} failed: ${frame?.error || 'The action failed.'}`, { severity: 'error', ...(actions ? { actions } : {}) });
       return true;
     },

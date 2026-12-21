@@ -33,6 +33,38 @@ test('choosing the card\'s link opens it, and a closed card still gets the outco
   assert.equal(pending.settled('r1', { ok: true }), false);
 });
 
+test('a request action or send that succeeds while its card is open closes the card without a success toast', () => {
+  for (const action of ['hive-request-answer', 'hive-request-dismiss', 'hive-request-retry', 'hive-send']) {
+    const toasts = [], withdrawn = [];
+    const api = { ui: { notify: () => new Promise(() => {}), withdraw: id => withdrawn.push(id) } };
+    const pending = createPendingActions(() => api, { toast: (text, opts) => { toasts.push({ text, ...opts }); return true; } });
+    pending.timedOut('r1', { action, ids: { request_id: 'hreq_000000000001', cellId: 'c1', threadId: 't1' } });
+    assert.equal(pending.settled('r1', { ok: true }), true);
+    assert.deepEqual(withdrawn, ['pending:r1'], action);
+    assert.deepEqual(toasts, [], action);
+  }
+});
+
+test('in-place actions still toast errors, undelivered saves, and successes after a fallback toast', () => {
+  const make = (notify = true) => {
+    const toasts = [];
+    const api = notify ? { ui: { notify: () => new Promise(() => {}), withdraw() {} } } : { ui: {} };
+    const pending = createPendingActions(() => api, { toast: (text, opts) => { toasts.push({ text, ...opts }); return true; } });
+    pending.timedOut('r1', { action: 'hive-request-answer', ids: { request_id: 'hreq_000000000001' } });
+    return { pending, toasts };
+  };
+  let f = make();
+  f.pending.settled('r1', { ok: false, error: 'Request changed.' });
+  assert.deepEqual(f.toasts.map(x => [x.text, x.severity]), [['Saving your answer failed: Request changed.', 'error']]);
+  f = make();
+  f.pending.settled('r1', { ok: true, delivery: { state: 'failed', error: 'Not reachable.' } });
+  assert.deepEqual(f.toasts.map(x => x.severity), ['error']);
+  f = make(false);
+  assert.equal(f.toasts[0].severity, 'warning', 'without cards the wait is a toast');
+  f.pending.settled('r1', { ok: true });
+  assert.deepEqual(f.toasts.slice(1).map(x => [x.text, x.severity]), [['Your answer was saved.', 'success']], 'a success replaces the warning toast');
+});
+
 test('dispose withdraws cards still waiting', () => {
   const withdrawn = [];
   const api = { ui: { notify: () => new Promise(() => {}), withdraw: id => withdrawn.push(id) } };
@@ -58,9 +90,9 @@ test('a pending answer card closes when the graph shows the human answer, and th
   assert.deepEqual(f.withdrawn, [], 'a queen answer is not the human\'s');
   f.show({ ...open, state: 'answered', answer: { author: 'human' } });
   assert.deepEqual(f.withdrawn, ['pending:r1']);
-  assert.deepEqual(f.toasts.map(n => n.text), ['Your answer was saved.']);
+  assert.deepEqual(f.toasts, [], 'the card shows the answer, so no success toast');
   assert.equal(f.pending.settled('r1', { ok: true }), false);
-  assert.equal(f.toasts.length, 1);
+  assert.deepEqual(f.toasts, []);
 });
 
 test('pending dismiss and retry cards close on their own graph change', () => {
