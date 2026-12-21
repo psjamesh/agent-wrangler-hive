@@ -378,7 +378,7 @@ test('an unavailable chosen topic falls back visibly to the own topic; deleting 
   let state = routineState(f.rt, f.rt.metadata.read().routines[schedule_id]);
   assert.equal(state.targetThreadId, null);
   assert.equal(state.topicUnavailable.threadId, topic);
-  assert.equal(state.topicUnavailable.title, 'Weekly planning');
+  assert.equal(state.topicUnavailable.title, null, 'a hidden topic title is not kept');
   assert.notEqual(state.threadId, topic);
   assert.equal(f.rt.metadata.read().conversation[f.cell.id][0].threadId, state.threadId);
   assert.equal(f.rt.metadata.read().threads[f.cell.id][topic].count, 0, 'nothing leaks into the hidden topic');
@@ -404,4 +404,20 @@ test('a chosen topic that disappears is replaced at fire time, and a stale targe
   assert.equal(paused.schedule.targetThreadId, null);
   await setRoutine(f.rt, f.host, f.actor, { schedule_id, action: 'run-now' });
   assert.equal(f.sent.length, 1);
+});
+
+test('schedule state shows only the human-visible title of a chosen request topic', async t => {
+  const f = fixture(t);
+  const topic = humanTopic(f, 'thr_cccccccccccc', { origin: 'request', publicHistory: true, title: 'PRIVATE QUEEN TITLE', titleBy: 'queen', titleScopeId: 'unavailable' });
+  const { schedule_id, schedule } = await f.create({ targetThreadId: topic });
+  assert.notEqual(schedule.topicTitle, 'PRIVATE QUEEN TITLE');
+  const queen = queenOf(f);
+  const out = await setRoutine(f.rt, f.host, queen, { schedule_id, action: 'pause' });
+  assert.notEqual(out.schedule.topicTitle, 'PRIVATE QUEEN TITLE');
+  f.rt.paths = {};
+  const graph = projectForGraph({ runtime: f.rt, snapshot: f.rt.snapshots.current });
+  assert.ok(!JSON.stringify(graph.cells[f.cell.id].schedules).includes('PRIVATE QUEEN TITLE'));
+  f.rt.metadata.mutate(d => { d.threads[f.cell.id][topic].publicHistory = false; });
+  await setRoutine(f.rt, f.host, f.actor, { schedule_id, action: 'run-now' });
+  assert.ok(!JSON.stringify(f.rt.metadata.read().routines[schedule_id]).includes('PRIVATE QUEEN TITLE'));
 });

@@ -3,7 +3,7 @@ import { nextRunAt } from './schedule-time.js';
 import { newId } from './metadata-store.js';
 import { requireQueen } from './access.js';
 import { HiveError, withLocks, refuseSnapshot } from './ops.js';
-import { appendScheduledInput, deliver, scheduleTopic, scheduleTarget, threadRecords } from './conversation.js';
+import { appendScheduledInput, audienceConversationDoc, deliver, scheduleTopic, scheduleTarget } from './conversation.js';
 import { removeAttachmentBatch } from './attachments.js';
 import { assertCurrent, isCurrent, runtimeKey } from './lifetime.js';
 
@@ -15,17 +15,22 @@ const recordOf = (doc, id, cellId) => {
   try { validateSchedule(r); return r; } catch { return null; }
 };
 
-export function routineState(rt, record) {
+const humanTitle = (doc, cellId, threadId, topics = audienceConversationDoc(doc, cellId).threads[cellId]) => topics?.[threadId]?.title ?? null;
+
+export function routineState(rt, record, topics) {
   if (!recordOf(rt.metadata.read(), record?.id, record?.cellId)) return null;
   const doc = rt.metadata.read();
   const message = (doc.conversation?.[record.cellId] || []).find(m => m.id === record.lastMessageId);
-  return { ...record, targetThreadId: record.targetThreadId ?? null, topicTitle: threadRecords(doc, record.cellId)[record.threadId]?.title ?? null, lastRunAt: record.lastRunAt ?? null, lastOutcome: message?.delivery?.state ?? record.lastOutcome ?? null,
+  return { ...record, targetThreadId: record.targetThreadId ?? null, topicTitle: humanTitle(doc, record.cellId, record.threadId, topics), lastRunAt: record.lastRunAt ?? null, lastOutcome: message?.delivery?.state ?? record.lastOutcome ?? null,
     lastMessageId: record.lastMessageId ?? null, nextRunAt: record.enabled ? record.nextRunAt ?? null : null };
 }
 
 export function schedulesForCell(rt, cellId) {
-  return Object.keys(rt.metadata.read().routines || {}).map(id => recordOf(rt.metadata.read(), id, cellId))
-    .filter(Boolean).map(r => routineState(rt, r));
+  const doc = rt.metadata.read();
+  const records = Object.keys(doc.routines || {}).map(id => recordOf(doc, id, cellId)).filter(Boolean);
+  if (!records.length) return [];
+  const topics = audienceConversationDoc(doc, cellId).threads[cellId];
+  return records.map(r => routineState(rt, r, topics));
 }
 
 function checked(input) {
@@ -89,7 +94,7 @@ export async function setRoutine(rt, host, actor, input) {
   });
 }
 
-const unavailable = (d, cellId, threadId, at) => ({ threadId, title: threadRecords(d, cellId)[threadId]?.title ?? null, at });
+const unavailable = (d, cellId, threadId, at) => ({ threadId, title: humanTitle(d, cellId, threadId), at });
 
 function fireTopic(d, cellId, schedule, at) {
   if (schedule.targetThreadId) {
