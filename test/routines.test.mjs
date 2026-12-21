@@ -8,7 +8,7 @@ import { validateSchedule } from '../public/schedule.js';
 import { MetadataStore } from '../server/metadata-store.js';
 import { buildGraph } from '../server/bead-model.js';
 import { setRoutine, runRoutines, routineState } from '../server/routines.js';
-import { awaitingQueen, publish } from '../server/conversation.js';
+import { awaitingQueen, publish, updateThread } from '../server/conversation.js';
 import { projectForGraph } from '../server/projection.js';
 import { missedInput } from '../server/missed-input.js';
 
@@ -16,8 +16,10 @@ const config = { name: 'Daily check-in', days: [1, 2, 3, 4, 5], time: '09:00', t
 const iso = n => new Date(n).toISOString();
 
 test('validation rejects malformed schedules and preserves a normalized IANA schedule', () => {
-  assert.deepEqual(validateSchedule({ ...config, name: ' Daily check-in ', days: [5, 1] }), { ...config, days: [1, 5], enabled: true });
-  for (const patch of [{ days: [] }, { days: [1, 1] }, { days: [7] }, { days: ['1'] }, { time: '9:00' }, { time: '24:00' }, { timeZone: 'Invalid/Zone' }, { timeZone: '+01:00' }, { message: '' }, { name: '' }, { enabled: 'yes' }]) assert.throws(() => validateSchedule({ ...config, ...patch }));
+  assert.deepEqual(validateSchedule({ ...config, name: ' Daily check-in ', days: [5, 1] }), { ...config, days: [1, 5], enabled: true, targetThreadId: null });
+  assert.equal(validateSchedule({ ...config, targetThreadId: 'thr_0123456789ab' }).targetThreadId, 'thr_0123456789ab');
+  assert.equal(validateSchedule({ ...config, targetThreadId: '' }).targetThreadId, null);
+  for (const patch of [{ targetThreadId: 'general' }, { targetThreadId: 7 }, { days: [] }, { days: [1, 1] }, { days: [7] }, { days: ['1'] }, { time: '9:00' }, { time: '24:00' }, { timeZone: 'Invalid/Zone' }, { timeZone: '+01:00' }, { message: '' }, { name: '' }, { enabled: 'yes' }]) assert.throws(() => validateSchedule({ ...config, ...patch }));
 });
 
 test('next run obeys weekdays, a strict boundary and fractional-offset time zones', () => {
@@ -290,4 +292,110 @@ test('scheduled input keeps landing in its own routine topic while posts need a 
   await assert.rejects(publish(f.rt, queen, { text: 'Done.' }), /No destination given/);
   await publish(f.rt, queen, { text: 'Done.', reply_to: list[0].id });
   assert.equal(awaitingQueen(f.rt.metadata.read().conversation[f.cell.id][0]), false);
+});
+
+const HUMAN_TOPIC = 'thr_aaaaaaaaaaaa';
+function humanTopic(f, id = HUMAN_TOPIC, patch = {}) {
+  f.rt.metadata.mutate(d => {
+    d.threads[f.cell.id] ||= {};
+    d.threads[f.cell.id][id] = { id, cellId: f.cell.id, title: 'Weekly planning', titleBy: 'hive', beadId: null, createdAt: 1, createdBy: 'human', lastAt: 1, lastMessageId: null, count: 0, earlierRemoved: false, origin: 'human', ...patch };
+  });
+  return id;
+}
+const queenOf = f => ({ role: 'queen', sessionId: 'queen', cell: f.rt.metadata.cell(f.cell.id), cells: [{ cell: f.cell, role: 'queen' }] });
+
+test('a schedule can post into an existing topic without renaming, owning or anchoring it', async t => {
+  const f = fixture(t);
+  const topic = humanTopic(f);
+  const { schedule_id, schedule } = await f.create({ targetThreadId: topic });
+  assert.equal(schedule.threadId, topic);
+  assert.equal(schedule.targetThreadId, topic);
+  assert.equal(schedule.topicTitle, 'Weekly planning');
+  assert.deepEqual(Object.keys(f.rt.metadata.read().threads[f.cell.id]), [topic], 'no own topic is created');
+  await setRoutine(f.rt, f.host, f.actor, { schedule_id, action: 'update', schedule: { name: 'Renamed' } });
+  await setRoutine(f.rt, f.host, f.actor, { schedule_id, action: 'run-now' });
+  await setRoutine(f.rt, f.host, f.actor, { schedule_id, action: 'run-now' });
+  const doc = f.rt.metadata.read();
+  const t0 = doc.threads[f.cell.id][topic];
+  assert.equal(t0.title, 'Weekly planning');
+  assert.equal(t0.scheduleId, undefined);
+  assert.equal(t0.count, 2);
+  assert.deepEqual(doc.conversation[f.cell.id].map(m => [m.threadId, m.n]), [[topic, 1], [topic, 2]]);
+  assert.equal(f.sent.length, 2);
+  f.raws.item = { id: 'item', title: 'Item', status: 'open', metadata: {}, dependencies: [{ type: 'parent-child', issue_id: 'item', depends_on_id: 'root' }] };
+  await f.rt.snapshots.refresh();
+  await updateThread(f.rt, queenOf(f), { thread_id: topic, bead_id: 'item' });
+  assert.equal(f.rt.metadata.read().threads[f.cell.id][topic].beadId, 'item');
+  await publish(f.rt, queenOf(f), { text: 'Done.', reply_to: doc.conversation[f.cell.id][1].id });
+  assert.equal(awaitingQueen(f.rt.metadata.read().conversation[f.cell.id][1]), false);
+});
+
+test('the queen tool field thread_id sets and clears the destination, reusing the schedule own topic', async t => {
+  const f = fixture(t);
+  const topic = humanTopic(f);
+  const { schedule_id, schedule } = await f.create();
+  const own = schedule.threadId;
+  const queen = queenOf(f);
+  let out = await setRoutine(f.rt, f.host, queen, { schedule_id, schedule: { thread_id: topic } });
+  assert.equal(out.schedule.threadId, topic);
+  out = await setRoutine(f.rt, f.host, queen, { schedule_id, schedule: { name: 'Still there' } });
+  assert.equal(out.schedule.threadId, topic, 'omitting thread_id keeps the destination');
+  out = await setRoutine(f.rt, f.host, queen, { schedule_id, schedule: { thread_id: null } });
+  assert.equal(out.schedule.threadId, own);
+  assert.equal(out.schedule.targetThreadId, null);
+  out = await setRoutine(f.rt, f.host, queen, { schedule_id, schedule: { thread_id: own } });
+  assert.equal(out.schedule.targetThreadId, null, 'choosing its own topic is the default');
+  const threads = f.rt.metadata.read().threads[f.cell.id];
+  assert.equal(threads[topic].scheduleId, undefined);
+  assert.equal(threads[topic].title, 'Weekly planning');
+  assert.equal(threads[own].title, 'Scheduled: Still there');
+});
+
+test('unknown, hidden, other-hive and other-schedule topics are refused', async t => {
+  const f = fixture(t);
+  const hidden = humanTopic(f, 'thr_bbbbbbbbbbbb', { origin: 'request', titleBy: 'req' });
+  const other = await f.create({ name: 'Other' });
+  f.rt.metadata.mutate(d => { d.cells.other = { ...f.cell, id: 'other' }; d.threads.other = { thr_cccccccccccc: { id: 'thr_cccccccccccc', cellId: 'other', title: 'Elsewhere', titleBy: 'hive', origin: 'human', count: 0 } }; });
+  for (const [target, pattern] of [['thr_dddddddddddd', /Unknown topic/], [hidden, /not visible/], ['thr_cccccccccccc', /Unknown topic/], [other.schedule.threadId, /another schedule/]]) {
+    await assert.rejects(f.create({ targetThreadId: target }), pattern);
+  }
+  assert.equal(Object.keys(f.rt.metadata.read().routines).length, 1);
+});
+
+test('an unavailable chosen topic falls back visibly to the own topic; deleting the schedule leaves the chosen topic', async t => {
+  const f = fixture(t);
+  const topic = humanTopic(f);
+  const { schedule_id } = await f.create({ targetThreadId: topic });
+  await setRoutine(f.rt, f.host, f.actor, { schedule_id, action: 'pause' });
+  f.rt.metadata.mutate(d => { d.threads[f.cell.id][topic].origin = 'request'; });
+  await setRoutine(f.rt, f.host, f.actor, { schedule_id, action: 'run-now' });
+  let state = routineState(f.rt, f.rt.metadata.read().routines[schedule_id]);
+  assert.equal(state.targetThreadId, null);
+  assert.equal(state.topicUnavailable.threadId, topic);
+  assert.equal(state.topicUnavailable.title, 'Weekly planning');
+  assert.notEqual(state.threadId, topic);
+  assert.equal(f.rt.metadata.read().conversation[f.cell.id][0].threadId, state.threadId);
+  assert.equal(f.rt.metadata.read().threads[f.cell.id][topic].count, 0, 'nothing leaks into the hidden topic');
+  await setRoutine(f.rt, f.host, f.actor, { schedule_id, action: 'update', schedule: { message: 'Seen it.' } });
+  assert.equal(f.rt.metadata.read().routines[schedule_id].topicUnavailable, undefined);
+  f.rt.metadata.mutate(d => { d.threads[f.cell.id][topic].origin = 'human'; });
+  await setRoutine(f.rt, f.host, f.actor, { schedule_id, action: 'update', schedule: { targetThreadId: topic } });
+  await setRoutine(f.rt, f.host, f.actor, { schedule_id, action: 'run-now' });
+  await setRoutine(f.rt, f.host, f.actor, { schedule_id, action: 'delete' });
+  const after = f.rt.metadata.read();
+  assert.equal(after.threads[f.cell.id][topic].title, 'Weekly planning');
+  assert.equal(after.conversation[f.cell.id].filter(m => m.threadId === topic).length, 1);
+});
+
+test('a chosen topic that disappears is replaced at fire time, and a stale target does not block pause', async t => {
+  const f = fixture(t);
+  const topic = humanTopic(f);
+  const { schedule_id } = await f.create({ targetThreadId: topic });
+  f.rt.metadata.mutate(d => { delete d.threads[f.cell.id][topic]; });
+  const paused = await setRoutine(f.rt, f.host, f.actor, { schedule_id, action: 'pause' });
+  assert.equal(paused.schedule.topicUnavailable.threadId, topic);
+  assert.equal(paused.schedule.topicUnavailable.title, null);
+  assert.equal(paused.schedule.targetThreadId, null);
+  await setRoutine(f.rt, f.host, f.actor, { schedule_id, action: 'run-now' });
+  assert.equal(f.sent.length, 1);
 });

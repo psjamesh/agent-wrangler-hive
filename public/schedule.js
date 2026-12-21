@@ -13,5 +13,7 @@ export function validateSchedule(input) {
   const message = typeof input.message === 'string' ? input.message.trim() : '';
   if (!message || message.length > 19780) throw new Error('Message must contain 1–19780 characters.');
   if (input.enabled !== undefined && typeof input.enabled !== 'boolean') throw new Error('Enabled must be true or false.');
-  return { name, days: [...days].sort(), time: input.time, timeZone, message, enabled: input.enabled ?? true };
+  const target = input.targetThreadId ?? null;
+  if (target !== null && target !== '' && (typeof target !== 'string' || !/^thr_[0-9a-f]{12}$/.test(target))) throw new Error('The topic must be a topic id (thr_…).');
+  return { name, days: [...days].sort(), time: input.time, timeZone, message, enabled: input.enabled ?? true, targetThreadId: target || null };
 }

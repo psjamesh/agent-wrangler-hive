@@ -80,3 +80,33 @@ test('Schedules view lists records and opens their topics, with no mutating cont
   }
   assert.equal(messageAuthor({}, cell, { author: 'human', scheduled: { scheduleId: schedule.id } }), 'Schedule');
 });
+
+test('the topic picker defaults to the own topic, lists existing topics and keeps an off-page target', t => {
+  const f = fixture(t);
+  const topics = [{ id: 'thr_aaaaaaaaaaaa', title: 'Weekly planning', context: 'Hive-wide' }, { id: 'thr_eeeeeeeeeeee', title: 'Scheduled: Other', scheduleId: 'sched_other', context: 'Schedule' }];
+  openNewRoutine(f.ctx, cell);
+  const key = newRoutineKey(cell.id);
+  f.ui.patchForm(key, { ...config });
+  let select = byTag(schedulesView(f.ctx, cell, () => {}, topics), 'select')[0];
+  assert.deepEqual(byTag(select, 'option').map(o => o.textContent), ['Its own topic (Scheduled: Check-in)', 'Weekly planning · Hive-wide']);
+  select.value = 'thr_aaaaaaaaaaaa';
+  fire(select, 'change');
+  fire(byTag(schedulesView(f.ctx, cell, () => {}, topics), 'form')[0], 'submit');
+  assert.equal(f.sent[0][0].schedule.targetThreadId, 'thr_aaaaaaaaaaaa');
+  const targeted = { ...schedule, threadId: 'thr_ffffffffffff', targetThreadId: 'thr_ffffffffffff', topicTitle: 'Older topic' };
+  assert.match(scheduleCard(f.ctx, cell, targeted, () => {}, topics).textContent, /Posts to: Older topic/);
+  button(scheduleCard(f.ctx, cell, targeted, () => {}, topics), 'Edit schedule').click();
+  const card = scheduleCard(f.ctx, cell, targeted, () => {}, topics);
+  select = byTag(card, 'select')[0];
+  const options = byTag(select, 'option');
+  assert.equal(options.find(o => o.getAttribute('selected') !== null).textContent, 'Older topic');
+  fire(byTag(card, 'form')[0], 'submit');
+  assert.equal(f.sent[1][0].schedule.targetThreadId, 'thr_ffffffffffff');
+});
+
+test('a schedule card says when its chosen topic became unavailable', t => {
+  const f = fixture(t);
+  const text = scheduleCard(f.ctx, cell, { ...schedule, targetThreadId: null, topicUnavailable: { threadId: 'thr_aaaaaaaaaaaa', title: 'Weekly planning', at: 1 } }).textContent;
+  assert.match(text, /Posts to its own topic/);
+  assert.match(text, /“Weekly planning” is no longer available, so this schedule now posts to its own topic/);
+});
