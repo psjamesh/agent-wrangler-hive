@@ -28,6 +28,7 @@ function submitRequest(ui, r, ctx, type, extra = {}) {
   form.sending = { type, optionId: extra.option_id || null };
   form.waiting = null;
   form.error = null;
+  form.retried = null;
   const sentFiles = files ? files.snapshot() : [];
   const images = files ? files.frames() : [];
   if (type === 'hive-request-answer') ctx.optimistic?.answer(r, extra);
@@ -48,7 +49,8 @@ function submitRequest(ui, r, ctx, type, extra = {}) {
       optimistic?.requestSaved(r.id);
       if (type === 'hive-request-answer') { ui.clearDraftIf(key, draftRev); files.clear(sentFiles); }
       if (extra.answers) { form.sent = extra.answers; for (const q of r.questions || []) ui.setDraftFor(questionKey(r, q), ''); clearSteps(ui, r); }
-      if (!late) ctx.notice(type === 'hive-request-dismiss' ? 'Request dismissed.' : type === 'hive-request-retry' ? 'Delivery retried.' : 'Answer saved.', { severity: 'success' });
+      if (type === 'hive-request-retry') form.retried = deliveryMark(r);
+      if (!late && ctx.confirmByToast) ctx.notice(type === 'hive-request-dismiss' ? 'Request dismissed.' : type === 'hive-request-retry' ? 'Delivery retried.' : 'Answer saved.', { severity: 'success' });
     } else {
       form.error = frame.error || 'Could not update request. Review its current state before retrying.';
       optimistic?.rollbackRequest(r.id);
@@ -80,7 +82,10 @@ function optimisticStatus(r, form) {
   return h('p', { class: 'hive-muted hive-request-status', role: 'status', 'aria-live': 'polite' }, text);
 }
 const DELIVERY_FRESH_MS = 60000;
-function deliveryNote(r) {
+const deliveryMark = r => `${r.delivery?.attempts?.at(-1)?.id || ''}:${r.delivery?.state || ''}`;
+function deliveryNote(r, form) {
+  if (form.retried != null && form.retried !== deliveryMark(r)) form.retried = null;
+  if (form.retried != null) return h('p', { class: 'hive-muted hive-request-status', role: 'status', 'aria-live': 'polite' }, 'Sent again. Hive is delivering it to the requester.');
   const d = r.delivery || {};
   if (d.state === 'failed') return h('p', { class: 'hive-warning' }, 'The answer is saved but was not delivered. Send it again, or dismiss the request.');
   if (d.state === 'pending' && Date.now() - (d.attempts?.at(-1)?.at || 0) < DELIVERY_FRESH_MS) return h('p', { class: 'hive-muted', role: 'status' }, 'The answer is saved. Hive is delivering it to the requester.');
@@ -295,7 +300,7 @@ export function requestCard(r, { cell, graph, api, ui, ctx, links = null }) {
     return out;
   }
   if (r.state === 'answered' && r.delivery?.state !== 'delivered') {
-    out.append(deliveryNote(r),
+    out.append(deliveryNote(r, formFor(ui, r)),
       h('div', { class: 'hive-request-actions' },
         h('button', { type: 'button', class: 'hive-btn', disabled: busy, 'data-focus-key': `request-retry:${r.id}`, dataset: focusFallback, onclick: () => submit('hive-request-retry', { confirm_uncertain: true }) }, 'Send answer again'),
         h('button', { type: 'button', class: 'hive-quiet-btn', disabled: busy, 'data-focus-key': `request-dismiss:${r.id}`, dataset: focusFallback, onclick: () => submit('hive-request-dismiss') }, 'Dismiss')));

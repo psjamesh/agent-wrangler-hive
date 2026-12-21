@@ -211,6 +211,17 @@ function messageItem({ m, cell, hive, beads, graph, api, ui, ctx, target, replyK
 const inlineReplies = new WeakMap();
 
 export const inlineReplyKey = key => `${key}:inline`;
+const inlineSentKey = key => `inline-sent:${key}`;
+const INLINE_SENT_MS = 2 * 60 * 1000;
+
+// A sent inline reply joins the end of the topic, which may be out of view,
+// so the message it answers says so and links to it.
+function inlineSent({ cell, t, key, target, ui }) {
+  const sent = ui.form(inlineSentKey(key));
+  if (!sent || sent.targetId !== target.id || Date.now() - sent.at > INLINE_SENT_MS) return null;
+  const show = sent.messageId ? h('button', { type: 'button', class: 'hive-link-btn', onclick: () => { ui.setForm(inlineSentKey(key), null); openHiveLink(globalThis.window, hiveLink(cell.id, t.id, sent.messageId)); } }, 'Show reply') : null;
+  return h('li', { class: 'hive-inline-sent hive-muted', role: 'status', 'aria-live': 'polite', dataset: { replyTo: target.id } }, 'Reply sent.', show ? ' ' : null, show);
+}
 
 function inlineReply({ cell, t, key, target, ui, ctx, warning }) {
   const draftKey = inlineReplyKey(key);
@@ -242,8 +253,11 @@ function inlineReply({ cell, t, key, target, ui, ctx, warning }) {
     ui.holdMessages?.(key);
     sendTopicMessage({
       cell, t, ui, ctx, draftKey, raw, target, images, readThrough: null,
-      onSent: () => {},
-      sentNotice: frame => ({ text: 'Reply sent.', opts: { severity: 'success', actions: frame.messageId ? [{ label: 'Show reply', onClick: () => openHiveLink(globalThis.window, hiveLink(cell.id, t.id, frame.messageId)) }] : undefined } }),
+      onSent: frame => {
+        if (frame.delivery?.state === 'failed' || frame.ackSettled === false) return;
+        ui.setForm(inlineSentKey(key), { targetId: target.id, messageId: frame.messageId || null, at: Date.now() });
+      },
+      showReply: frame => frame.messageId ? [{ label: 'Show reply', onClick: () => openHiveLink(globalThis.window, hiveLink(cell.id, t.id, frame.messageId)) }] : undefined,
     });
   };
   textarea.onkeydown = e => {
@@ -267,7 +281,7 @@ function inlineReply({ cell, t, key, target, ui, ctx, warning }) {
 
 // The topic's one way of sending: the message composer and an inline reply
 // both post through it.
-function sendTopicMessage({ cell, t, ui, ctx, draftKey, raw, target, images = null, readThrough, onSent, sentNotice = null }) {
+function sendTopicMessage({ cell, t, ui, ctx, draftKey, raw, target, images = null, readThrough, onSent, showReply = null }) {
   ui.setDraftFor(draftKey, raw);
   const rev = ui.draftRev(draftKey);
   const sentImages = images ? images.snapshot() : [];
@@ -290,10 +304,9 @@ function sendTopicMessage({ cell, t, ui, ctx, draftKey, raw, target, images = nu
       ui.clearDraftIf(draftKey, rev);
       images?.clear(sentImages);
       if (late) return;
-      const done = sentNotice?.(frame);
-      if (frame.delivery?.state === 'failed') ctx.notice(`Saved, but not delivered: ${frame.delivery.error || 'delivery failed'}.`, { severity: 'error', ...(done?.opts?.actions ? { actions: done.opts.actions } : {}) });
-      else if (frame.ackSettled === false) ctx.notice('Sent. The message you replied to changed since you saw it, so it was not marked answered.', done?.opts?.actions ? { actions: done.opts.actions } : undefined);
-      else if (done) ctx.notice(done.text, done.opts);
+      const actions = showReply?.(frame);
+      if (frame.delivery?.state === 'failed') ctx.notice(`Saved, but not delivered: ${frame.delivery.error || 'delivery failed'}.`, { severity: 'error', ...(actions ? { actions } : {}) });
+      else if (frame.ackSettled === false) ctx.notice('Sent. The message you replied to changed since you saw it, so it was not marked answered.', actions ? { actions } : undefined);
     }));
 }
 
@@ -1123,12 +1136,14 @@ function threadView({ cell, hive, beads, graph, api, ui, ctx, t, window, epoch }
     const inline = cell.enabled && !cell.snapshot ? {
       open,
       toggle: () => {
+        if (!open) ui.setForm(inlineSentKey(key), null);
         ui.setReplyFor(inlineReplyKey(key), open ? null : m.id);
         if (!open) focusLater(`inline-reply:${key}`, true);
       },
     } : null;
     list.append(messageItem({ m, cell, hive, beads, graph, api, ui, ctx, target, replyKey: key, inline, jump: jumpTo }));
     if (open && inline) list.append(inlineReply({ cell, t, key, target: m, ui, ctx, warning }));
+    else if (!open) { const sent = inlineSent({ cell, t, key, target: m, ui }); if (sent) list.append(sent); }
   }
   if (!loading && searching && !visible.length) list.append(h('li', { class: 'hive-muted' }, `No messages match “${ui.searchQuery().trim()}”.`));
   if (loading) list.append(h('li', { class: 'hive-muted' }, 'Loading…'));
