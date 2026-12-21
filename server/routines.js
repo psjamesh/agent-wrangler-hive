@@ -3,7 +3,7 @@ import { nextRunAt } from './schedule-time.js';
 import { newId } from './metadata-store.js';
 import { requireQueen } from './access.js';
 import { HiveError, withLocks, refuseSnapshot } from './ops.js';
-import { appendScheduledInput, deliver, scheduleTopic } from './conversation.js';
+import { appendScheduledInput, audienceConversationDoc, deliver, scheduleTopic, scheduleTarget } from './conversation.js';
 import { removeAttachmentBatch } from './attachments.js';
 import { assertCurrent, isCurrent, runtimeKey } from './lifetime.js';
 
@@ -15,16 +15,22 @@ const recordOf = (doc, id, cellId) => {
   try { validateSchedule(r); return r; } catch { return null; }
 };
 
-export function routineState(rt, record) {
+const humanTitle = (doc, cellId, threadId, topics = audienceConversationDoc(doc, cellId).threads[cellId]) => topics?.[threadId]?.title ?? null;
+
+export function routineState(rt, record, topics) {
   if (!recordOf(rt.metadata.read(), record?.id, record?.cellId)) return null;
-  const message = (rt.metadata.read().conversation?.[record.cellId] || []).find(m => m.id === record.lastMessageId);
-  return { ...record, lastRunAt: record.lastRunAt ?? null, lastOutcome: message?.delivery?.state ?? record.lastOutcome ?? null,
+  const doc = rt.metadata.read();
+  const message = (doc.conversation?.[record.cellId] || []).find(m => m.id === record.lastMessageId);
+  return { ...record, targetThreadId: record.targetThreadId ?? null, topicTitle: humanTitle(doc, record.cellId, record.threadId, topics), lastRunAt: record.lastRunAt ?? null, lastOutcome: message?.delivery?.state ?? record.lastOutcome ?? null,
     lastMessageId: record.lastMessageId ?? null, nextRunAt: record.enabled ? record.nextRunAt ?? null : null };
 }
 
 export function schedulesForCell(rt, cellId) {
-  return Object.keys(rt.metadata.read().routines || {}).map(id => recordOf(rt.metadata.read(), id, cellId))
-    .filter(Boolean).map(r => routineState(rt, r));
+  const doc = rt.metadata.read();
+  const records = Object.keys(doc.routines || {}).map(id => recordOf(doc, id, cellId)).filter(Boolean);
+  if (!records.length) return [];
+  const topics = audienceConversationDoc(doc, cellId).threads[cellId];
+  return records.map(r => routineState(rt, r, topics));
 }
 
 function checked(input) {
@@ -49,6 +55,9 @@ export async function setRoutine(rt, host, actor, input) {
   if (!['create', 'update', 'pause', 'resume', 'delete', 'run-now'].includes(action)) throw new HiveError('Unknown schedule action.');
   if (action === 'create' && id) throw new HiveError('Create takes a new schedule, without a schedule_id.');
   if (action !== 'create' && !id) throw new HiveError('Give the schedule_id.');
+  const schedule = input.schedule && Object.hasOwn(input.schedule, 'thread_id')
+    ? (({ thread_id: threadId, ...rest }) => ({ ...rest, targetThreadId: threadId || null }))(input.schedule)
+    : input.schedule;
   return withLocks([`routines:${cell.id}`], async () => {
     assertCurrent(rt, host);
     authorize(rt, actor);
@@ -60,19 +69,41 @@ export async function setRoutine(rt, host, actor, input) {
       rt.changed();
       return { schedule_id: id, deleted: true };
     }
-    const config = checked({ ...previous, ...input.schedule, ...(action === 'pause' ? { enabled: false } : action === 'resume' ? { enabled: true } : {}) });
+    const config = checked({ ...previous, ...schedule, ...(action === 'pause' ? { enabled: false } : action === 'resume' ? { enabled: true } : {}) });
     const at = Date.now();
     const cadence = s => JSON.stringify([s.days, s.time, s.timeZone, s.enabled]);
     const keepNext = previous && cadence(config) === cadence(previous);
     const record = { ...previous, ...config, id: id || newId('sched'), cellId: cell.id,
       nextRunAt: keepNext ? previous.nextRunAt : config.enabled ? nextRunAt(config, at) : null };
+    const retargeted = record.targetThreadId !== (previous?.targetThreadId ?? null);
+    if (action === 'create' || action === 'update') delete record.topicUnavailable;
     rt.metadata.mutate(d => {
-      record.threadId = scheduleTopic(d, cell.id, record, at).id;
+      let topic = null;
+      if (record.targetThreadId) {
+        const target = scheduleTarget(d, cell.id, record.targetThreadId, record.id);
+        if (target.error && retargeted) throw new HiveError(target.error);
+        if (target.error) record.topicUnavailable = unavailable(d, cell.id, record.targetThreadId, at);
+        topic = target.topic || null;
+        if (!topic) record.targetThreadId = null;
+      }
+      record.threadId = (topic || scheduleTopic(d, cell.id, record, at)).id;
       d.routines[record.id] = record;
     });
     rt.changed();
     return { schedule_id: record.id, schedule: routineState(rt, record) };
   });
+}
+
+const unavailable = (d, cellId, threadId, at) => ({ threadId, title: humanTitle(d, cellId, threadId), at });
+
+function fireTopic(d, cellId, schedule, at) {
+  if (schedule.targetThreadId) {
+    const target = scheduleTarget(d, cellId, schedule.targetThreadId, schedule.id);
+    if (target.topic) return { topic: target.topic, patch: {} };
+    const topic = scheduleTopic(d, cellId, schedule, at);
+    return { topic, patch: { targetThreadId: null, ...(target.own ? {} : { topicUnavailable: unavailable(d, cellId, schedule.targetThreadId, at) }) } };
+  }
+  return { topic: scheduleTopic(d, cellId, schedule, at), patch: {} };
 }
 
 async function fireRoutine(rt, host, cellId, id, { manual = false, now = Date.now() } = {}) {
@@ -85,8 +116,9 @@ async function fireRoutine(rt, host, cellId, id, { manual = false, now = Date.no
   rt.metadata.mutate(d => {
     if (!activeCell(d.cells[cellId])) return;
     const cur = d.routines[id];
-    message = appendScheduledInput(rt, d, d.cells[cellId], cur, now, removed);
-    d.routines[id] = { ...cur, nextRunAt: manual ? cur.nextRunAt : nextRunAt(cur, now), lastRunAt: now, lastOutcome: 'queued', lastMessageId: message.id };
+    const { topic, patch } = fireTopic(d, cellId, cur, now);
+    message = appendScheduledInput(rt, d, d.cells[cellId], cur, topic, now, removed);
+    d.routines[id] = { ...cur, ...patch, threadId: topic.id, nextRunAt: manual ? cur.nextRunAt : nextRunAt(cur, now), lastRunAt: now, lastOutcome: 'queued', lastMessageId: message.id };
   });
   rt.changed();
   if (!message) return null;

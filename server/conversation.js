@@ -897,17 +897,35 @@ async function publishMessage(rt, host, actor, { text: body, bead_id, reply_to, 
   return result;
 }
 
+const ownScheduleTopic = (t, scheduleId) => Boolean(t) && t.origin === 'schedule' && t.scheduleId === scheduleId;
+
+// A schedule's own "Scheduled: <name>" topic. It never adopts or renames a
+// topic the schedule did not start.
 export function scheduleTopic(d, cellId, schedule, at) {
   threadCell(d, cellId);
-  const t = threadsOf(d, cellId)[schedule.threadId]
+  const threads = threadsOf(d, cellId);
+  const prior = threadIn(threads, schedule.threadId);
+  const t = (ownScheduleTopic(prior, schedule.id) ? prior : ownThreads(threads).find((x) => ownScheduleTopic(x, schedule.id)))
     || makeThread(d, cellId, { title: clip(`Scheduled: ${schedule.name}`, THREAD_TITLE_MAX), titleBy: 'hive', by: 'hive', origin: 'schedule', at });
   t.scheduleId = schedule.id;
   if (t.titleBy === 'hive') t.title = clip(`Scheduled: ${schedule.name}`, THREAD_TITLE_MAX);
   return t;
 }
 
-export function appendScheduledInput(rt, d, cell, schedule, at, removed = []) {
-  const t = scheduleTopic(d, cell.id, schedule, at);
+// An existing topic a schedule posts into: in this hive, visible to the
+// human, and not another schedule's own topic. `own` means the schedule's
+// own topic was chosen.
+export function scheduleTarget(d, cellId, threadId, scheduleId) {
+  threadCell(d, cellId);
+  const t = threadIn(threadsOf(d, cellId), threadId);
+  if (!t) return { error: `Unknown topic ${threadId} in this hive.` };
+  if (ownScheduleTopic(t, scheduleId)) return { own: true };
+  if (!audienceConversationDoc(d, cellId).threads[cellId]?.[threadId]) return { error: 'That topic is not visible to the human, so a schedule cannot post into it.' };
+  if (t.origin === 'schedule' && t.scheduleId) return { error: 'That topic belongs to another schedule.' };
+  return { topic: t };
+}
+
+export function appendScheduledInput(rt, d, cell, schedule, t, at, removed = []) {
   inboxCell(d, cell.id);
   const m = humanMessage(cell, { id: newId('msg'), text: `Scheduled: ${schedule.name}\n\n${schedule.message}`, threadId: t.id, at, context: contextFor(rt, null) });
   m.scheduled = { scheduleId: schedule.id, name: schedule.name };

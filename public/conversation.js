@@ -622,11 +622,11 @@ function renderTopics({ cell, hive, graph, api, ui, ctx }) {
   if (ui.inboxView(cell.id) === 'schedules') return {
     head: h('div', { class: 'hive-topics-head' }, conversationTotals(cell, hive, graph, ui), inboxHead(cell, hive, graph, ui)),
     list: schedulesView({ ...ctx, ui }, cell, schedule => {
-      const topic = topicIndex(cell, hive, ui).get(schedule.threadId) || { id: schedule.threadId, title: `Scheduled: ${schedule.name}`, scheduleId: schedule.id, retained: 1 };
+      const topic = topicIndex(cell, hive, ui).get(schedule.threadId) || { id: schedule.threadId, title: schedule.topicTitle || `Scheduled: ${schedule.name}`, ...(schedule.targetThreadId ? {} : { scheduleId: schedule.id }), retained: 1 };
       ui.setInboxView(cell.id, null);
       ui.setAllTopics(cell.id, true);
       openTopic(ui, ctx, cell, topic, cell.threads.some(t => t.id === topic.id), epoch);
-    }),
+    }, [...topicIndex(cell, hive, ui).values()].sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0)).map(t => ({ id: t.id, title: t.title, scheduleId: t.scheduleId || null, context: contextLabel(t, cell, beads) }))),
     composer: null, textarea: null, scrollKey: `schedules:${cell.id}`, follow: false,
   };
   const selected = ui.selectedBeadId();

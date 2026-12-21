@@ -9,11 +9,22 @@ const actionKey = id => `routine-action:${id}`;
 const writable = cell => cell.enabled && !cell.snapshot && !cell.retired;
 
 export function openNewRoutine(ctx, cell) {
-  ctx.ui.setForm(newRoutineKey(cell.id), { name: '', days: [1, 2, 3, 4, 5], time: '09:00', timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', message: '', enabled: true });
+  ctx.ui.setForm(newRoutineKey(cell.id), { name: '', days: [1, 2, 3, 4, 5], time: '09:00', timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', message: '', enabled: true, targetThreadId: null });
   globalThis.document?.querySelector('[data-focus-key="routine:new:name"]')?.focus();
 }
 
-export function routineForm(ctx, cell, key, form, scheduleId = null) {
+function topicPicker(ctx, key, form, topics, schedule, prefix) {
+  const chosen = form.targetThreadId || '';
+  const listed = topics.filter(t => !t.scheduleId);
+  const current = chosen && !listed.some(t => t.id === chosen)
+    ? [{ id: chosen, title: schedule?.targetThreadId === chosen && schedule.topicTitle || 'The chosen topic', context: null }] : [];
+  const label = t => t.context ? `${t.title} · ${t.context}` : t.title;
+  return field('Post to', h('select', { onchange: e => ctx.ui.patchForm(key, { targetThreadId: e.target.value || null }), 'data-focus-key': `routine:${prefix}:topic` },
+    h('option', { value: '', selected: !chosen }, 'Its own topic'),
+    [...current, ...listed].map(t => h('option', { value: t.id, selected: t.id === chosen }, label(t)))));
+}
+
+export function routineForm(ctx, cell, key, form, scheduleId = null, topics = [], schedule = null) {
   const patch = change => ctx.ui.patchForm(key, change);
   const submit = e => {
     e.preventDefault();
@@ -34,6 +45,7 @@ export function routineForm(ctx, cell, key, form, scheduleId = null) {
       h('label', {}, h('input', { type: 'checkbox', checked: form.days.includes(i), onchange: e => patch({ days: e.target.checked ? [...new Set([...ctx.ui.form(key).days, i])].sort() : ctx.ui.form(key).days.filter(d => d !== i) }), 'data-focus-key': `routine:${prefix}:day:${i}` }), day)))),
     field('Time (24-hour)', h('input', { type: 'time', value: form.time, oninput: e => patch({ time: e.target.value }), 'data-focus-key': `routine:${prefix}:time` })),
     field('Time zone', h('input', { value: form.timeZone, placeholder: 'Europe/London', maxlength: '100', oninput: e => patch({ timeZone: e.target.value }), 'data-focus-key': `routine:${prefix}:zone` })),
+    topicPicker(ctx, key, form, topics, schedule, prefix),
     field('Message to the queen', h('textarea', { value: form.message, maxlength: '19780', rows: '5', oninput: e => patch({ message: e.target.value }), 'data-focus-key': `routine:${prefix}:message` })),
     h('p', { class: 'hive-muted' }, 'After sleep, missed runs fire once. When clocks change, a missing local time skips that date; a repeated time runs at its first occurrence.'),
     errorNote(form.error),
@@ -58,7 +70,7 @@ function act(ctx, cell, schedule, action) {
   });
 }
 
-export function scheduleCard(ctx, cell, schedule, openTopic = () => {}) {
+export function scheduleCard(ctx, cell, schedule, openTopic = () => {}, topics = []) {
   const key = editKey(cell.id, schedule.id);
   const form = ctx.ui.form(key);
   const state = ctx.ui.form(actionKey(schedule.id));
@@ -69,7 +81,9 @@ export function scheduleCard(ctx, cell, schedule, openTopic = () => {}) {
     h('p', {}, schedule.enabled ? 'Active' : 'Paused', ` · ${schedule.days.map(d => WEEKDAYS[d]).join(', ')} at ${schedule.time} (${schedule.timeZone})`),
     h('p', { class: 'hive-routine-next' }, `Next run: ${when(schedule.nextRunAt)}`),
     h('p', { class: 'hive-routine-last' }, `Last run: ${when(schedule.lastRunAt)}${schedule.lastOutcome ? ` · ${schedule.lastOutcome}` : ''}`),
-    form && canEdit ? routineForm(ctx, cell, key, form, schedule.id) : h('p', { class: 'hive-routine-message' }, schedule.message),
+    h('p', { class: 'hive-routine-topic' }, schedule.targetThreadId ? `Posts to: ${schedule.topicTitle || 'an existing topic'}` : 'Posts to its own topic'),
+    schedule.topicUnavailable ? h('p', { class: 'hive-dialog-error', role: 'status' }, `${schedule.topicUnavailable.title ? `“${schedule.topicUnavailable.title}”` : 'The chosen topic'} is no longer available, so this schedule now posts to its own topic. Edit it to choose another.`) : null,
+    form && canEdit ? routineForm(ctx, cell, key, form, schedule.id, topics, schedule) : h('p', { class: 'hive-routine-message' }, schedule.message),
     h('div', { class: 'hive-actions' },
       canEdit ? [
         h('button', { type: 'button', class: 'hive-btn', disabled: Boolean(state?.pending), onclick: () => ctx.ui.setForm(key, { ...schedule }) }, 'Edit schedule'),
@@ -81,13 +95,13 @@ export function scheduleCard(ctx, cell, schedule, openTopic = () => {}) {
     errorNote(state?.error));
 }
 
-export function schedulesView(ctx, cell, openTopic) {
+export function schedulesView(ctx, cell, openTopic, topics = []) {
   const key = newRoutineKey(cell.id);
   const form = ctx.ui.form(key);
   const schedules = cell.schedules || [];
   return h('div', { class: 'hive-schedules', 'aria-label': 'Schedules' },
     h('div', { class: 'hive-schedules-head' }, h('h3', {}, 'Schedules'),
       writable(cell) ? h('button', { type: 'button', class: 'hive-btn', onclick: () => openNewRoutine(ctx, cell) }, 'New schedule') : null),
-    form && writable(cell) ? routineForm(ctx, cell, key, form) : null,
-    schedules.length ? schedules.map(s => scheduleCard(ctx, cell, s, openTopic)) : h('p', { class: 'hive-muted' }, 'No schedules yet. Create one to send a recurring message to the queen.'));
+    form && writable(cell) ? routineForm(ctx, cell, key, form, null, topics) : null,
+    schedules.length ? schedules.map(s => scheduleCard(ctx, cell, s, openTopic, topics)) : h('p', { class: 'hive-muted' }, 'No schedules yet. Create one to send a recurring message to the queen.'));
 }
