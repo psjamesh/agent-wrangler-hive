@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createOptimistic, LIFETIME_MS } from './optimistic.js';
 import { createRequestNotifications, needsHuman } from './requests.js';
+import { overlayDetail } from './cell-detail.js';
 
 const request = (extra = {}) => ({ id: 'hreq_1', cellId: 'cell', threadId: 'thr', messageId: 'm_req', title: 'Pick', state: 'open', audience: 'human', routeRevision: 1, revision: 1, options: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }], answer: null, delivery: null, ...extra });
 const hiveWith = (cell) => ({ cells: { cell: { id: 'cell', requests: {}, messages: [], requestCounts: { human: 1 }, ...cell } } });
@@ -45,13 +46,16 @@ test('the graph mark alone keeps the local answer until the full answer arrives'
   assert.equal(o.empty(), true);
 });
 
-test('an answer the graph only keeps as a mark is settled', () => {
+test('a mark-only notifier pass keeps the local answer for the detail render that follows', () => {
   const { o } = setup();
   const r = request();
-  o.answer(r, { option_id: 'a' });
-  const hive = hiveWith({ requestMarks: { [r.id]: { id: r.id, state: 'answered', answer: { author: 'human' } } } });
-  assert.equal(o.apply(hive), hive);
-  assert.equal(o.empty(), true);
+  o.answer(r, { option_id: 'a', text: 'Keep it' });
+  const compact = { id: 'cell', detailKey: 'new', messages: [], requests: {}, requestMarks: { [r.id]: { id: r.id, state: 'answered', answer: { author: 'human' } } } };
+  o.apply(hiveWith(compact));
+  assert.equal(o.empty(), false);
+  const stale = overlayDetail(compact, { key: 'old', messages: [], requests: { [r.id]: r } });
+  const got = o.apply(hiveWith(stale)).cells.cell.requests[r.id];
+  assert.deepEqual([got.answer.optionId, got.answer.text], ['a', 'Keep it']);
 });
 
 test('multi-question answers keep each answer by question', () => {
@@ -109,11 +113,27 @@ test('a sent message joins its topic after the newest message and goes when the 
 test('a server copy that arrives before the reply replaces the local message once', () => {
   const { o } = setup();
   const a = o.message({ cellId: 'cell', threadId: 'thr', text: 'same' });
+  o.apply(hiveWith({}));
   const b = o.message({ cellId: 'cell', threadId: 'thr', text: 'same' });
+  o.apply(hiveWith({}));
   const one = hiveWith({ messages: [{ id: 'm9', threadId: 'thr', author: 'human', text: 'same', at: 1000, n: 2 }] });
   const shown = o.apply(one).cells.cell.messages;
   assert.deepEqual(shown.map((m) => m.id), ['m9', b], 'one server copy settles one local message');
   assert.equal(shown.some((m) => m.id === a), false);
+  assert.deepEqual(o.apply(one).cells.cell.messages.map((m) => m.id), ['m9', b], 'and only one, across renders');
+});
+
+test('an earlier identical message does not stand in for a new send', () => {
+  const { o } = setup();
+  const old = { id: 'old', threadId: 'thr', author: 'human', text: 'Yes', at: 999, n: 1 };
+  const local = o.message({ cellId: 'cell', threadId: 'thr', text: 'Yes' });
+  const hive = hiveWith({ messages: [old] });
+  assert.ok(o.apply(hive).cells.cell.messages.some((m) => m.id === local));
+  assert.ok(o.apply(hive).cells.cell.messages.some((m) => m.id === local));
+  const reply = hiveWith({ messages: [old, { id: 'r1', threadId: 'thr', author: 'human', text: 'Yes', replyTo: 'x', at: 1001, n: 2 }] });
+  assert.ok(o.apply(reply).cells.cell.messages.some((m) => m.id === local), 'a reply to another message is not this send');
+  const mine = hiveWith({ messages: [old, { id: 'new', threadId: 'thr', author: 'human', text: 'Yes', at: 1001, n: 2 }] });
+  assert.equal(o.apply(mine), mine);
 });
 
 test('a failed message is rolled back', () => {

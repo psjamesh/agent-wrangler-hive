@@ -16,8 +16,8 @@ function settledRequest(cell, entry) {
   const r = serverRequest(cell, entry.requestId);
   if (!r) return false;
   if (entry.kind === 'dismiss') return r.state === 'resolved';
-  if (r.state === 'open') return false;
-  return Boolean(r.answer?.at) || !cell.requests?.[entry.requestId];
+  const full = cell.requests?.[entry.requestId];
+  return Boolean(full && full.state !== 'open' && full.answer?.at);
 }
 
 function answeredFrom(base, entry) {
@@ -45,6 +45,7 @@ export function answerFields(r, extra = {}) {
 export function createOptimistic({ now = () => Date.now(), onChange = () => {} } = {}) {
   const requests = new Map();
   const messages = new Map();
+  const consumed = new Set();
   let version = 0, seq = 0;
   const changed = (detail) => { version += 1; onChange(detail); };
 
@@ -70,12 +71,13 @@ export function createOptimistic({ now = () => Date.now(), onChange = () => {} }
     }
     const local = [];
     const list = cell.messages || [];
-    const claimed = new Set();
     for (const [id, e] of messages) {
       if (e.cellId !== cellId) continue;
-      const match = list.find((m) => !claimed.has(m.id) && (e.messageId ? m.id === e.messageId
-        : m.author === 'human' && m.threadId === e.threadId && m.text === e.text && m.at >= e.at - MATCH_SKEW_MS));
-      if (match) { claimed.add(match.id); messages.delete(id); continue; }
+      const same = (m) => m.author === 'human' && m.threadId === e.threadId && m.text === e.text && (m.replyTo || null) === e.replyTo;
+      e.baseline ||= new Set(list.filter(same).map((m) => m.id));
+      const match = list.find((m) => !consumed.has(m.id) && (m.id === e.messageId
+        || (!e.messageId && same(m) && !e.baseline.has(m.id) && m.at >= e.at - MATCH_SKEW_MS)));
+      if (match) { consumed.add(match.id); messages.delete(id); continue; }
       const n = Math.max(0, ...list.filter((m) => m.threadId === e.threadId).map((m) => m.n || 0), ...local.filter((m) => m.threadId === e.threadId).map((m) => m.n)) + 1;
       local.push({ id, cellId, author: 'human', text: e.text, replyTo: e.replyTo, threadId: e.threadId, at: e.at, n, attachments: [], local: e.saved ? 'saved' : 'sending' });
     }
@@ -105,7 +107,7 @@ export function createOptimistic({ now = () => Date.now(), onChange = () => {} }
     pendingRequest: (id) => requests.get(id) || null,
     message({ cellId, threadId, text, replyTo = null }) {
       const id = `local_${now().toString(36)}_${(seq += 1)}`;
-      messages.set(id, { cellId, threadId, text, replyTo, at: now(), messageId: null, saved: false });
+      messages.set(id, { cellId, threadId, text, replyTo: replyTo || null, at: now(), messageId: null, saved: false, baseline: null });
       changed({ messageId: id });
       return id;
     },
@@ -118,10 +120,12 @@ export function createOptimistic({ now = () => Date.now(), onChange = () => {} }
     },
     rollbackMessage(localId) {
       if (messages.delete(localId)) changed({ messageId: localId, rolledBack: true });
+      if (!messages.size) consumed.clear();
     },
     apply(hive) {
       if (!hive?.cells || (!requests.size && !messages.size)) return hive;
       lapse(requests); lapse(messages);
+      if (!messages.size) consumed.clear();
       const ids = new Set([...[...requests.values()].map((e) => e.cellId), ...[...messages.values()].map((e) => e.cellId)]);
       let cells = null;
       for (const cellId of ids) {
