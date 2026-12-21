@@ -19,7 +19,7 @@ import { waitingItems, waitingSection, openWaitingMenu } from './waiting-view.js
 import { isPrReviewWait, isMergeWait, mergeApproved } from './waiting-model.js';
 import { prSummary, pullRequestsSection } from './pr-view.js';
 import { h, syncChildren, markdown, safeHref, relativeTime } from './dom.js';
-import { hexPath, primaryMark, fitLines, pickupBadge } from './hex-grid.js';
+import { hexPath, primaryMark, pickupBadge } from './hex-grid.js';
 import {
   sessionLabel, sessionNode, statusDot, STATUS_TEXT, childrenMap, agentSummary, capturedAgentSummary, cellBeadIds, waitingOn, workCounts, countsSentence, closedLabel, isDone, displayStatus, recordedWait, STATUS_LABEL, shortBeadId,
 } from './model.js';
@@ -150,8 +150,6 @@ export function beadTile(ctx, bead, tile, kids) {
   const externalWait = waits.some(id => hive.beads[id]?.kind === 'external');
   const designWait = waits.some(id => ['decision', 'investigation'].includes(hive.beads[id]?.kind));
   let badge = designWait ? 'Waiting on design' : undefined;
-  const parentLabel = isHead && bead.parentId !== layout.rootId ? groupName : null;
-  const titleLines = parentLabel ? 4 : 5;
   let progress = null;
   let countText = '';
   const patchHead = layout.halo[bead.id] != null ? layout.patchHeads?.[layout.halo[bead.id]] : null;
@@ -211,8 +209,7 @@ export function beadTile(ctx, bead, tile, kids) {
     local: tile.local,
     titleText: bead.title,
     idText: shortBeadId(bead.id),
-    titleLines,
-    sub: parentLabel ? fitLines(`In ${parentLabel}`, { width: 80, maxLines: 1, px: TITLE_PX * 0.85 }) : [],
+    titleLines: 5,
     titlePx: TITLE_PX,
     badge,
     progress,
