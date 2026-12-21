@@ -199,7 +199,7 @@ test('a timed-out message names the action, links to its topic and suppresses th
   assert.equal(f.toasts.length, 1, 'other notices still show');
 });
 
-test('a late successful reply dismisses the pending card and confirms the action', async t => {
+test('a late successful send dismisses the pending card without a toast, since the topic shows it', async t => {
   const f = pendingClient(t);
   const requestId = send({ type: 'hive-send', cellId: 'cell_demo', threadId: 'thr_demo' }, { quiet: true, onReply() {} });
   t.mock.timers.tick(30000);
@@ -208,9 +208,18 @@ test('a late successful reply dismisses the pending card and confirms the action
   t.mock.timers.tick(19000);
   await f.reply({ ok: true, data: { ok: true, messageId: 'msg_demo' } });
   assert.deepEqual(f.withdrawn, [`pending:${requestId}`]);
+  assert.deepEqual(f.toasts, []);
+});
+
+test('a late successful action shown nowhere else dismisses the pending card and confirms by toast', async t => {
+  const f = pendingClient(t);
+  const requestId = send({ type: 'hive-thread-rename', cellId: 'cell_demo', threadId: 'thr_demo' }, { quiet: true, onReply() {} });
+  t.mock.timers.tick(49000);
+  await f.reply({ ok: true, data: { ok: true } });
+  assert.deepEqual(f.withdrawn, [`pending:${requestId}`]);
   assert.equal(f.toasts.length, 1);
   assert.equal(f.toasts[0].severity, 'success');
-  assert.equal(f.toasts[0].text, 'Your message was sent.');
+  assert.equal(f.toasts[0].text, 'The topic was renamed.');
   assert.equal(f.toasts[0].actions[0].label, 'Open topic');
 });
 

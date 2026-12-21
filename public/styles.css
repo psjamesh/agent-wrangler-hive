@@ -1160,6 +1160,7 @@ span.hive-bead-reference { text-decoration: underline dotted; text-underline-off
 .hive-message-foot { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; margin-top: 2px; font-size: 12.5px; }
 .hive-inline-reply { display: flex; flex-direction: column; gap: 6px; padding: 8px 0 10px 12px; margin-left: 4px; border-left: 3px solid var(--hive-comb); border-bottom: 1px solid var(--border-muted, var(--border)); }
 .hive-inline-reply .hive-inline-reply-input { width: 100%; min-height: 56px; resize: vertical; }
+.hive-inline-sent { padding: 2px 0 8px 12px; margin-left: 4px; font-size: 12.5px; }
 .hive-ack, .hive-reaction-reply {
   display: inline-flex;
   flex-wrap: wrap;

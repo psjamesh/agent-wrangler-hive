@@ -2975,7 +2975,7 @@ test('Reply opens one composer directly under that message and leaves the bottom
 });
 
 test('an inline reply sends through the topic send path without following the newest message', (t) => {
-  const { f, key, notices, calls, replyButton, inline, buttons } = inlineFixture(t);
+  const { f, key, notices, calls, rows, replyButton, inline, buttons } = inlineFixture(t);
   replyButton(f.draw(), 'q2').fire('click');
   let out = f.draw();
   const box = inline(out)[0];
@@ -2990,13 +2990,67 @@ test('an inline reply sends through the topic send path without following the ne
   out = f.draw();
   assert.equal(inline(out).length, 0);
   assert.equal(f.ui.draftFor(`${key}:inline`), '');
-  assert.equal(notices.at(-1).text, 'Reply sent.');
-  assert.deepEqual(notices.at(-1).opts.actions.map(a => a.label), ['Show reply']);
+  assert.deepEqual(notices, [], 'a sent reply raises no toast');
+  const sentRow = () => rows(f.draw()).find(el => (el.attributes.class || '').split(' ').includes('hive-inline-sent'));
+  const list = rows(out);
+  const confirmation = list[list.findIndex(el => el.dataset.id === 'q2') + 1];
+  assert.match(confirmation.attributes.class, /hive-inline-sent/);
+  assert.equal(confirmation.dataset.replyTo, 'q2');
+  assert.equal(confirmation.attributes.role, 'status');
+  assert.match(confirmation.textContent, /^Reply sent\./);
   const previousWindow = globalThis.window;
   t.after(() => { globalThis.window = previousWindow; });
   globalThis.window = { location: { hash: '' } };
-  notices.at(-1).opts.actions[0].onClick();
+  buttons(confirmation, 'Show reply').fire('click');
   assert.equal(globalThis.window.location.hash, hiveLink(f.cell.id, thr, 'h9'));
+  assert.equal(sentRow(), undefined, 'showing the reply clears the confirmation');
+});
+
+test('an inline reply confirmation sits under the answered message and goes when another reply opens', (t) => {
+  const { f, notices, rows, replyButton, inline, buttons } = inlineFixture(t);
+  replyButton(f.draw(), 'q2').fire('click');
+  const box = inline(f.draw())[0];
+  const input = box.querySelector('textarea');
+  input.value = 'Inline answer'; input.fire('input');
+  buttons(box, 'Send reply').fire('click');
+  f.replies.at(-1).onReply({ ok: true, messageId: 'h9', threadId: thr, delivery: { state: 'delivered' } });
+  const sent = out => rows(out).filter(el => (el.attributes.class || '').split(' ').includes('hive-inline-sent'));
+  let out = f.draw();
+  const list = rows(out);
+  assert.equal(sent(out).length, 1);
+  assert.equal(list[list.findIndex(el => el.dataset.id === 'q2') + 1], sent(out)[0]);
+  replyButton(out, 'q1').fire('click');
+  out = f.draw();
+  assert.equal(sent(out).length, 0);
+  assert.equal(inline(out).length, 1);
+  assert.deepEqual(notices, []);
+});
+
+test('an inline reply that was saved but not delivered keeps its error toast and shows no confirmation', (t) => {
+  const { f, notices, rows, replyButton, inline, buttons } = inlineFixture(t);
+  replyButton(f.draw(), 'q2').fire('click');
+  const box = inline(f.draw())[0];
+  const input = box.querySelector('textarea');
+  input.value = 'Inline answer'; input.fire('input');
+  buttons(box, 'Send reply').fire('click');
+  f.replies.at(-1).onReply({ ok: true, messageId: 'h9', threadId: thr, delivery: { state: 'failed', error: 'Queen offline' } });
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].text, 'Saved, but not delivered: Queen offline.');
+  assert.equal(notices[0].opts.severity, 'error');
+  assert.deepEqual(notices[0].opts.actions.map(a => a.label), ['Show reply']);
+  assert.equal(rows(f.draw()).filter(el => (el.attributes.class || '').split(' ').includes('hive-inline-sent')).length, 0);
+});
+
+test('an inline reply that fails keeps its error toast and shows no confirmation', (t) => {
+  const { f, notices, rows, replyButton, inline, buttons } = inlineFixture(t);
+  replyButton(f.draw(), 'q2').fire('click');
+  const box = inline(f.draw())[0];
+  const input = box.querySelector('textarea');
+  input.value = 'Inline answer'; input.fire('input');
+  buttons(box, 'Send reply').fire('click');
+  f.replies.at(-1).onReply({ ok: false, error: 'Topic closed.' });
+  assert.deepEqual(notices.map(n => [n.text, n.opts.severity]), [['Topic closed.', 'error']]);
+  assert.equal(rows(f.draw()).filter(el => (el.attributes.class || '').split(' ').includes('hive-inline-sent')).length, 0);
 });
 
 test('an inline reply attaches pasted, dropped and picked files and sends them with the reply', async (t) => {
@@ -3349,6 +3403,73 @@ test('a failed answer delivery says so on the card and offers to send it again',
   assert.match(card.textContent, /Answer delivery: failed — Not reachable\./);
   assert.match(card.textContent, /saved but was not delivered/);
   assert.deepEqual(card.querySelector('.hive-request-actions').querySelectorAll('button').map(b => b.textContent), ['Send answer again', 'Dismiss']);
+});
+
+function requestHarness(t, r, extra = {}) {
+  const f = fixture(t);
+  f.cell.requests = { [r.id]: r };
+  const sent = [], callbacks = [], notices = [];
+  const ctx = { busy: () => false, notice: (text, opts) => notices.push({ text, ...opts }), send: (frame, cb) => { sent.push(frame); callbacks.push(cb); }, ...extra };
+  const draw = () => requestCard(r, { cell: f.cell, ui: f.ui, ctx });
+  const button = label => draw().querySelectorAll('button').find(b => b.textContent === label);
+  return { f, sent, callbacks, notices, draw, button };
+}
+
+test('answering or dismissing a request confirms on the card without a success toast', (t) => {
+  for (const action of ['answer', 'dismiss']) {
+    const r = { id: `hreq_${action}`, cellId: 'cell_test', title: 'Decision', body: 'Choose', audience: 'human', state: 'open', revision: 1, routeRevision: 1, options: [{ id: 'a', label: 'A (Recommended)' }, { id: 'b', label: 'B' }] };
+    const optimistic = createOptimistic();
+    const { f, callbacks, notices } = requestHarness(t, r, { optimistic });
+    const view = () => optimistic.apply({ cells: { cell_test: f.cell } }).cells.cell_test.requests[r.id];
+    const draw = () => requestCard(view(), { cell: f.cell, ui: f.ui, ctx: { busy: () => false, notice: (text, opts) => notices.push({ text, ...opts }), send: (frame, cb) => callbacks.push(cb), optimistic } });
+    if (action === 'answer') draw().querySelectorAll('.hive-request-option')[0].fire('click');
+    else draw().querySelectorAll('button').find(b => b.textContent === 'Dismiss request').fire('click');
+    callbacks[0].onReply({ ok: true });
+    assert.deepEqual(notices, [], `${action}: no success toast`);
+    const status = draw().querySelector('.hive-request-status');
+    assert.equal(status.attributes.role, 'status');
+    assert.equal(status.textContent, action === 'answer' ? 'Your answer is saved. Hive is delivering it to the requester.' : 'Request dismissed.');
+  }
+});
+
+test('a request answer that fails still raises an error toast and an alert on the card', (t) => {
+  const r = { id: 'hreq_err', title: 'Decision', body: 'Choose', audience: 'human', state: 'open', revision: 1, routeRevision: 1, options: [{ id: 'a', label: 'A' }] };
+  const { callbacks, notices, draw } = requestHarness(t, r);
+  draw().querySelectorAll('.hive-request-option')[0].fire('click');
+  callbacks[0].onReply({ ok: false, error: 'This request changed.' });
+  assert.deepEqual(notices.map(n => [n.text, n.severity]), [['This request changed.', 'error']]);
+  assert.equal(draw().querySelector('.hive-request-status').attributes.role, 'alert');
+});
+
+test('sending an answer again confirms on the card until the delivery changes, without a success toast', (t) => {
+  const r = { id: 'hreq_retry', title: 'Decision', body: 'Choose', audience: 'human', state: 'answered', revision: 3, routeRevision: 1, answer: { author: 'human', text: 'Yes' }, delivery: { state: 'failed', error: 'Not reachable.', attempts: [{ id: 'try1', at: Date.now() }] } };
+  const { sent, callbacks, notices, draw, button } = requestHarness(t, r);
+  button('Send answer again').fire('click');
+  assert.equal(sent[0].type, 'hive-request-retry');
+  callbacks[0].onReply({ ok: true, request: r });
+  assert.deepEqual(notices, []);
+  let card = draw();
+  assert.match(card.textContent, /Sent again\. Hive is delivering it to the requester\./);
+  assert.doesNotMatch(card.textContent, /saved but was not delivered/);
+  r.delivery = { state: 'failed', error: 'Still not reachable.', attempts: [{ id: 'try1', at: 1 }, { id: 'try2', at: Date.now() }] };
+  card = draw();
+  assert.doesNotMatch(card.textContent, /Sent again/);
+  assert.match(card.textContent, /saved but was not delivered/);
+
+  button('Send answer again').fire('click');
+  callbacks[1].onReply({ ok: false, error: 'Delivery refused.' });
+  assert.deepEqual(notices.map(n => [n.text, n.severity]), [['Delivery refused.', 'error']]);
+  card = draw();
+  assert.doesNotMatch(card.textContent, /Sent again/);
+  assert.match(card.querySelectorAll('p').find(p => p.attributes.role === 'alert').textContent, /Not saved: Delivery refused/);
+});
+
+test('an answer chosen from a notification, with no card on screen, still confirms by toast', (t) => {
+  const r = { id: 'hreq_notify', title: 'Decision', body: 'Choose', audience: 'human', state: 'open', revision: 1, routeRevision: 1, options: [{ id: 'a', label: 'A' }] };
+  const { callbacks, notices, draw } = requestHarness(t, r, { confirmByToast: true });
+  draw().querySelectorAll('.hive-request-option')[0].fire('click');
+  callbacks[0].onReply({ ok: true });
+  assert.deepEqual(notices.map(n => [n.text, n.severity]), [['Answer saved.', 'success']]);
 });
 
 function scopedFixture(t) {

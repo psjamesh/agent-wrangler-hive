@@ -1525,7 +1525,7 @@ export default {
     state.watchdogNotifications = createWatchdogNotifications(state.api, { read: () => load('watchdogEpisodes', []), write: v => save('watchdogEpisodes', v) });
     state.storeNotifications?.dispose?.();
     state.storeNotifications = createStoreNotifications(state.api, { read: () => load('storeEpisodes', []), write: v => save('storeEpisodes', v), onDue: () => { state.lastSig = ''; rerender(); } });
-    state.requestNotifications = createRequestNotifications(state.api, { read: () => load('requestEpisodes', []), write: v => save('requestEpisodes', v), hiveTitle: (cell, hive) => hiveTitle(state.graph, cell, hive), answer: (r, optionId) => answerRequestOption(r, optionId, { ui: state.ui, ctx: { send, notice, optimistic, onError: () => { openHiveLink(globalThis.window, hiveLink(r.cellId, r.threadId, r.state === 'answered' ? r.messageId : null)); } } }) });
+    state.requestNotifications = createRequestNotifications(state.api, { read: () => load('requestEpisodes', []), write: v => save('requestEpisodes', v), hiveTitle: (cell, hive) => hiveTitle(state.graph, cell, hive), answer: (r, optionId) => answerRequestOption(r, optionId, { ui: state.ui, ctx: { send, notice, optimistic, confirmByToast: true, onError: () => { openHiveLink(globalThis.window, hiveLink(r.cellId, r.threadId, r.state === 'answered' ? r.messageId : null)); } } }) });
     state.ui = createUi();
     const saved = readScrollState(globalThis.window?.location?.hash);
     if (saved) { state.scrollMemo = saved.scroll; state.follow = saved.follow; }
