@@ -6,6 +6,7 @@ import { parseHiveLink, hiveLink } from './deep-links.js';
 import { requestCard, requestList } from './requests.js';
 import { cellPanels } from './cell-view.js';
 import { renderConversation, earliestWaiting, startTarget } from './conversation.js';
+import { createOptimistic } from './optimistic.js';
 
 class Element {
   constructor(tag) { this.tagName = tag; this.children = []; this.attributes = {}; this.events = {}; this.dataset = {}; this.style = {}; this.classList = { add() {}, remove() {} }; this.value = ''; }
@@ -3452,4 +3453,121 @@ test('topic list shows a crown count while an answer waits for pickup and clears
   assert.equal(pickup(), null);
   assert.equal(f.draw().head.querySelector('.hive-answered'), null);
   assert.equal(f.draw().list.querySelector('.hive-unread'), null);
+});
+
+function optimisticCard(t) {
+  const f = fixture(t), notices = [];
+  const r = { id: 'hreq_0123456789ab', cellId: f.cell.id, title: 'API?', body: 'Choose', state: 'open', audience: 'human', revision: 1, routeRevision: 1, contentRevision: 1, options: [{ id: 'keep', label: 'Keep' }, { id: 'replace', label: 'Replace' }] };
+  const optimistic = createOptimistic();
+  const ctx = { busy: () => false, send: (frame, opts) => { f.sent.push(frame); f.replies.push(opts); }, notice: (text, opts) => notices.push({ text, opts }), optimistic };
+  const draw = (server = r) => {
+    const shown = optimistic.apply({ cells: { [f.cell.id]: { ...f.cell, requests: { [r.id]: server } } } }).cells[f.cell.id];
+    return requestCard(shown.requests[r.id], { cell: shown, graph: {}, api: {}, ui: f.ui, ctx });
+  };
+  return { f, r, draw, notices };
+}
+
+test('a request answer shows as answered on the click, before the server replies', (t) => {
+  const { f, r, draw } = optimisticCard(t);
+  draw().querySelectorAll('.hive-request-option')[1].fire('click');
+  assert.equal(f.sent.length, 1);
+  let card = draw();
+  assert.match(card.textContent, /Human answer/);
+  assert.match(card.textContent, /Choice: Replace \(replace\)/);
+  assert.match(card.textContent, /Saving your answer/);
+  assert.equal(card.querySelector('.hive-request-option'), null);
+  assert.equal(card.querySelector('textarea'), null);
+  f.replies[0].onReply({ ok: true, request: { ...r, state: 'answered' } });
+  card = draw();
+  assert.match(card.textContent, /Choice: Replace/);
+  assert.match(card.textContent, /Your answer is saved/);
+  card = draw({ ...r, state: 'answered', answer: { author: 'human' }, delivery: { state: 'pending' } });
+  assert.match(card.textContent, /Choice: Replace/, 'the graph mark never empties the answer');
+  card = draw({ ...r, state: 'answered', answer: { author: 'human', optionId: 'replace', text: null, at: 5 }, delivery: { state: 'delivered' } });
+  assert.match(card.textContent, /Choice: Replace/);
+  assert.doesNotMatch(card.textContent, /Your answer is saved/);
+});
+
+test('a refused request answer rolls back to the open card with an error', (t) => {
+  const { f, draw, notices } = optimisticCard(t);
+  draw().querySelectorAll('.hive-request-option')[0].fire('click');
+  assert.match(draw().textContent, /Human answer/);
+  f.replies[0].onReply({ ok: false, error: 'This request is already answered or closed.' });
+  const card = draw();
+  assert.equal(card.querySelectorAll('.hive-request-option').length, 2);
+  assert.doesNotMatch(card.textContent, /Human answer/);
+  assert.match(card.textContent, /Not saved: This request is already answered or closed/);
+  assert.equal(notices.at(-1).opts.severity, 'error');
+});
+
+test('an unanswered request answer stays shown as saving until Hive replies late', (t) => {
+  const { f, draw, notices } = optimisticCard(t);
+  draw().querySelectorAll('.hive-request-option')[0].fire('click');
+  f.replies[0].onReply({ ok: false, timeout: true });
+  assert.match(draw().textContent, /Human answer/);
+  assert.match(draw().textContent, /Hive has not replied yet/);
+  f.replies[0].onLateReply({ ok: false, error: 'offline' });
+  assert.equal(draw().querySelectorAll('.hive-request-option').length, 2);
+  assert.equal(notices.at(-1).opts.severity, 'error');
+});
+
+test('a dismissal closes the card on the click', (t) => {
+  const { f, draw } = optimisticCard(t);
+  descendants(draw()).find(el => el.tagName === 'button' && el.textContent === 'Dismiss request').fire('click');
+  assert.equal(f.sent[0].type, 'hive-request-dismiss');
+  const card = draw();
+  assert.match(card.textContent, /Closed: dismissed by human/);
+  assert.equal(card.querySelector('textarea'), null);
+});
+
+function optimisticThread(t) {
+  const fx = inlineFixture(t);
+  const optimistic = createOptimistic();
+  fx.f.ctx.optimistic = optimistic;
+  const plain = fx.f.draw;
+  let version = 0;
+  fx.f.draw = () => {
+    fx.f.ctx.uiVersion = `o${++version}`;
+    const cell = optimistic.apply({ cells: { [fx.f.cell.id]: fx.f.cell } }).cells[fx.f.cell.id];
+    return renderConversation({ cell, hive: fx.f.hive, graph: { sessions: [] }, api: {}, ui: fx.f.ui, ctx: fx.f.ctx });
+  };
+  return { ...fx, optimistic, plain };
+}
+
+test('an inline reply shows in its topic on the click and the composer empties', (t) => {
+  const { f, replyButton, inline, buttons, rows } = optimisticThread(t);
+  replyButton(f.draw(), 'q2').fire('click');
+  const box = inline(f.draw())[0];
+  const input = box.querySelector('textarea');
+  input.value = 'On it'; input.fire('input');
+  buttons(box, 'Send reply').fire('click');
+  let out = f.draw();
+  const mine = rows(out).filter(el => (el.attributes.class || '').includes('hive-message-human'));
+  assert.equal(mine.length, 1);
+  assert.match(mine[0].textContent, /On it/);
+  assert.match(mine[0].textContent, /Sending…/);
+  assert.equal(mine[0].querySelectorAll('button').filter(b => b.textContent === 'Reply' || b.textContent === 'Withdraw').length, 0);
+  assert.equal(inline(out).length, 0, 'the sent reply closes its composer');
+  assert.equal(f.ui.draftFor(`${f.cell.id}:${thr}:inline`), '');
+  assert.equal(rows(out).filter(el => el.dataset.id).length, 4, 'no message leaves the topic');
+  f.replies.at(-1).onReply({ ok: true, messageId: 'h1', threadId: thr });
+  assert.match(rows(f.draw()).find(el => (el.attributes.class || '').includes('hive-message-human')).textContent, /Saved/);
+  f.cell.messages = [...f.cell.messages, { id: 'h1', author: 'human', text: 'On it', at: 40, n: 31, threadId: thr, replyTo: 'q2', response: { required: true, answers: [] }, delivery: { state: 'delivered' } }];
+  out = f.draw();
+  assert.deepEqual(rows(out).filter(el => el.dataset.id).map(el => el.dataset.id), ['q1', 'q2', 'q3', 'h1']);
+});
+
+test('a refused inline reply leaves the topic and returns its text to the composer', (t) => {
+  const { f, replyButton, inline, buttons, rows, notices } = optimisticThread(t);
+  replyButton(f.draw(), 'q2').fire('click');
+  const box = inline(f.draw())[0];
+  const input = box.querySelector('textarea');
+  input.value = 'Try again'; input.fire('input');
+  buttons(box, 'Send reply').fire('click');
+  assert.equal(rows(f.draw()).filter(el => (el.attributes.class || '').includes('hive-message-human')).length, 1);
+  f.replies.at(-1).onReply({ ok: false, error: 'offline' });
+  const out = f.draw();
+  assert.equal(rows(out).filter(el => (el.attributes.class || '').includes('hive-message-human')).length, 0);
+  assert.equal(inline(out)[0].querySelector('textarea').value, 'Try again');
+  assert.equal(notices.at(-1).opts.severity, 'error');
 });

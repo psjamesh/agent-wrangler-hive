@@ -14,7 +14,7 @@ import { isSessionId } from './bead-model.js';
 import { HiveError } from './ops.js';
 import { STORE_PROMPT_STATES } from './beads.js';
 import { safeDeliver } from './sessions.js';
-import { withinGrace } from './background-delivery.js';
+import { withinGrace, humanAckGrace } from './background-delivery.js';
 import { hiveLink } from '../public/deep-links.js';
 import { noteNewTopic } from './thread-drift.js';
 import { candidateTopics, refuseMissingDestination, newTopicArg, originThreadFor, refuseDuplicateTopic, requireSingleDestination, sessionBeadIds } from './destinations.js';
@@ -483,7 +483,7 @@ async function answer(rt, host, r, args, author, sessionId = null, { background 
     const delivered = await finish();
     return rt.metadata.read().requests?.[r.id] || delivered;
   }
-  const sent = await withinGrace(rt, finish, { label: `answer delivery for ${r.id}` });
+  const sent = await withinGrace(rt, finish, { label: `answer delivery for ${r.id}`, graceMs: humanAckGrace(rt) });
   return rt.metadata.read().requests?.[r.id] || (sent.pending ? saved : sent.value);
 }
 async function deliverAnswer(rt, host, r) {
@@ -527,7 +527,7 @@ export async function dismissRequest(rt, host, args) {
     x.resolution = { reason: 'dismissed', by: 'human', at: Date.now() };
     if (!x.answer) x.resolutionDelivery = { state: 'pending', attempts: [] };
   });
-  return resolved.answer ? resolved : latest(rt, old.id, await withinGrace(rt, () => notifyResolution(rt, host, old.id), { label: `resolution notice for ${old.id}` }));
+  return resolved.answer ? resolved : latest(rt, old.id, await withinGrace(rt, () => notifyResolution(rt, host, old.id), { label: `resolution notice for ${old.id}`, graceMs: humanAckGrace(rt) }));
 }
 export function listMine(rt, host, id, cellId) {
   caller(rt, host, id); reconcileRequests(rt, host);

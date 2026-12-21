@@ -128,3 +128,26 @@ test('withinGrace returns fast results, rethrows fast failures and logs late one
   assert.deepEqual(logs, ['hive: slow thing failed after Hive replied: gone']);
   assert.equal(changes, 1);
 });
+
+test('a human message, answer or dismissal replies once saved without waiting out the delivery grace', async t => {
+  const f = fixture(t);
+  f.rt.deliveryGraceMs = 60000;
+  f.slow(true);
+  const timed = async (type, msg) => { const at = Date.now(); const reply = await act(f, type, msg); return { reply, ms: Date.now() - at }; };
+  const sent = await timed('hive-send', { cellId: 'cell', newThread: { title: 'Busy queen' }, text: 'Hello' });
+  assert.equal(sent.reply.ok, true);
+  assert.equal(sent.reply.delivery.state, 'pending');
+  assert.ok(sent.ms < 1000, `hive-send replied after ${sent.ms} ms`);
+  const created = await createRequest(f.rt, f.host, queen, { title: 'Approve API?', body: 'Preserve the old API?' });
+  const answered = await timed('hive-request-answer', { request_id: created.id, revision: created.revision, route_revision: created.routeRevision, text: 'Yes', receipt: 'answer-1' });
+  assert.equal(answered.reply.request.state, 'answered');
+  assert.ok(answered.ms < 1000, `hive-request-answer replied after ${answered.ms} ms`);
+  const other = await createRequest(f.rt, f.host, queen, { title: 'Second?', body: 'Another' });
+  const dismissed = await timed('hive-request-dismiss', { request_id: other.id, revision: other.revision, route_revision: other.routeRevision, receipt: 'dismiss-1' });
+  assert.equal(dismissed.reply.request.resolution.reason, 'dismissed');
+  assert.ok(dismissed.ms < 1000, `hive-request-dismiss replied after ${dismissed.ms} ms`);
+  assert.ok(f.held.length >= 2, 'deliveries keep running after the reply');
+  for (const h of f.held) h.resolve({ mode: 'live' });
+  await flush();
+  assert.equal(f.rt.metadata.read().requests[created.id].delivery.state, 'delivered');
+});

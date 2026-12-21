@@ -13,7 +13,7 @@ const cellNames = ctx => [Object.values(ctx.hive.cells || {}).map(c => [c.id, c.
 // and the detail copy laid over them; the rest of its conversation by
 // conversationKey. A cell without those keys is digested in full instead.
 function conversationContent(cell, thread) {
-  if (cell.detailKey && cell.conversationKey) return [cell.detailKey, cell.detailShown ?? null, cell.conversationKey];
+  if (cell.detailKey && cell.conversationKey) return [cell.detailKey, cell.detailShown ?? null, cell.conversationKey, cell.optimisticKey ?? null];
   return digest([
     thread ? cell.messages.filter(m => m.threadId === thread) : cell.messages,
     thread ? cell.threads?.find(t => t.id === thread) : cell.threads,
