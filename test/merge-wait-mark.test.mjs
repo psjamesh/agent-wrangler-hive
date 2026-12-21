@@ -5,6 +5,7 @@ import { cellMetrics } from '../public/cell-metrics.js';
 import { primaryMark, renderHexMap } from '../public/hex-grid.js';
 import { refreshWaitingMenu, waitingSection } from '../public/waiting-view.js';
 import { childrenMap } from '../public/model.js';
+import { createOptimistic } from '../public/optimistic.js';
 import { installDom, walk, fire } from './helpers/dom.mjs';
 
 const URL = 'https://github.com/example/repo/pull/7';
@@ -125,6 +126,41 @@ test('clicking the merge mark answers the pending approval in place', t => {
   forms.set('waiting-result:menu', { text: 'Answer saved.', at: Date.now() - 3 * 60 * 1000 });
   refreshWaitingMenu({ ...f.ctx, hive: { ...f.ctx.hive } });
   assert.equal(dialog.open, false, 'once the result is stale, the empty dialog closes');
+});
+
+test('the last merge request keeps the dialog open from the click, through the reply, with real optimistic state', t => {
+  dialogSetup(t);
+  for (const outcome of ['saved', 'refused']) {
+    const f = fixture();
+    const forms = new Map(), notices = [];
+    Object.assign(f.ctx.ui, { form: k => forms.get(k) ?? null, setForm: (k, v) => { forms.set(k, v); refresh(); }, dropForm: k => forms.delete(k) });
+    f.ctx.notice = (text, opts) => notices.push({ text, ...opts });
+    const refresh = () => refreshWaitingMenu({ ...f.ctx, hive: optimistic.apply(f.ctx.hive) });
+    const optimistic = createOptimistic({ onChange: refresh });
+    f.ctx.optimistic = optimistic;
+    f.ask();
+    f.tile().marks[0].onMark(null);
+    const dialog = walk(document.body).filter(n => n.tagName === 'dialog').at(-1);
+    const status = () => walk(dialog).find(n => n.attributes?.class === 'hive-muted hive-waiting-result')?.textContent;
+    fire(walk(dialog).find(n => n.attributes['data-focus-key'] === 'request-option:merge:merge'), 'click');
+    assert.equal(dialog.open, true, `${outcome}: the optimistic answer does not close the dialog`);
+    assert.equal(status(), 'Sending your answer…');
+    assert.ok(!/Merge PR #7\?/.test(dialog.textContent), 'the answered request has left the list');
+    if (outcome === 'saved') {
+      f.sent[0].opts.onReply({ ok: true });
+      assert.equal(dialog.open, true);
+      assert.equal(status(), 'Answer saved.');
+      assert.deepEqual(notices, []);
+    } else {
+      f.sent[0].opts.onReply({ ok: false, error: 'This request changed.' });
+      assert.equal(dialog.open, true);
+      assert.match(dialog.textContent, /Merge PR #7\?/, 'a refused answer brings the request back');
+      assert.match(dialog.textContent, /Not saved: This request changed\./);
+      assert.equal(status(), '');
+      assert.deepEqual(notices.map(n => [n.text, n.severity]), [['This request changed.', 'error']]);
+    }
+    dialog.close();
+  }
 });
 
 test('the Details waiting section keeps a merge answer\'s result after the request leaves it', t => {

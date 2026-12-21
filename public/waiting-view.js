@@ -10,8 +10,8 @@ const MENU_RESULT = 'waiting-result:menu';
 const RESULT_MS = 2 * 60 * 1000;
 const menuSignature = (items, ui) => JSON.stringify([items, items.filter(item => item.merge).map(item => ui?.form?.(`request-update:${item.requestId}`) ?? null), result(ui, MENU_RESULT)?.text ?? null], (key, value) => key === 'stateCheckedAt' ? undefined : value);
 
-// An answered request leaves the list at once, so what came of it is said
-// where it was, even when it was the last item.
+// An answered request leaves the list on the click, so its progress and
+// outcome are said where it was, even when it was the last item.
 function result(ui, key) {
   const r = ui?.form?.(key);
   return r && Date.now() - r.at <= RESULT_MS ? r : null;
@@ -44,7 +44,7 @@ function mergeRequest(ctx, item) {
   const cell = ctx.hive.cells[item.cellId];
   const r = cell?.requests?.[item.requestId];
   const resultKey = ctx.waitingResult;
-  const cardCtx = resultKey ? { ...ctx, saved: text => ctx.ui.setForm(resultKey, { text, at: Date.now() }) } : ctx;
+  const cardCtx = resultKey ? { ...ctx, progress: text => ctx.ui.setForm(resultKey, text ? { text, at: Date.now() } : null) } : ctx;
   return h('div', { class: 'hive-merge-request' }, h('p', { class: 'hive-muted' }, 'The review approved this PR. Answering tells the queen whether to merge it now.'),
     requestCard(r, { cell, graph: ctx.graph, api: ctx.api, ui: ctx.ui, ctx: cardCtx }));
 }

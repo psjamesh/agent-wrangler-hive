@@ -31,12 +31,14 @@ function submitRequest(ui, r, ctx, type, extra = {}) {
   form.retried = null;
   const sentFiles = files ? files.snapshot() : [];
   const images = files ? files.frames() : [];
+  ctx.progress?.(SENDING[type]);
   if (type === 'hive-request-answer') ctx.optimistic?.answer(r, extra);
   else if (type === 'hive-request-dismiss') ctx.optimistic?.dismiss(r);
   const optimistic = type === 'hive-request-answer' || type === 'hive-request-dismiss' ? ctx.optimistic : null;
   const settle = (frame, late) => {
     form.pending = false;
     if (frame.timeout) {
+      ctx.progress?.(WAITING[type]);
       form.waiting = form.sending;
       form.sending = null;
       ui.setForm(`request-update:${r.id}`, Date.now());
@@ -50,11 +52,12 @@ function submitRequest(ui, r, ctx, type, extra = {}) {
       if (type === 'hive-request-answer') { ui.clearDraftIf(key, draftRev); files.clear(sentFiles); }
       if (extra.answers) { form.sent = extra.answers; for (const q of r.questions || []) ui.setDraftFor(questionKey(r, q), ''); clearSteps(ui, r); }
       if (type === 'hive-request-retry') form.retried = deliveryMark(r);
-      ctx.saved?.(SAVED[type]);
+      ctx.progress?.(SAVED[type]);
       if (!late && ctx.confirmByToast) ctx.notice(SAVED[type], { severity: 'success' });
     } else {
       form.error = frame.error || 'Could not update request. Review its current state before retrying.';
       optimistic?.rollbackRequest(r.id);
+      ctx.progress?.(null);
       ctx.notice(late ? `Not saved: ${form.error}` : form.error, { severity: 'error' });
       ctx.onError?.();
     }
