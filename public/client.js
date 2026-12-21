@@ -30,6 +30,7 @@ import { createStoreNotifications, storeAttention, storeModal, storeNeedsHuman }
 import { renderHive, disposeHiveView, menuRenderStart, menuRenderEnd, disposeMenuWatch } from './hive-view.js';
 import { reducedMotion } from './hex-grid.js';
 import { settlePlacements as settleSavedPlacements } from './placements.js';
+import { createOptimistic } from './optimistic.js';
 import {
   createBees, beeLevelOf, beeSlider, BEE_LEVEL_SETTING, BEES_SETTING,
 } from './bees.js';
@@ -1198,8 +1199,23 @@ function setView(root, view) {
 
 const cellDetails = createCellDetails({ send: (frame, opts) => send(frame, opts), onChange: () => { state.uiVersion += 1; rerender(); } });
 
+const optimistic = createOptimistic({
+  onChange: ({ requestId = null, rolledBack = false } = {}) => {
+    if (rolledBack && requestId) state.requestNotifications?.forget?.(requestId);
+    if (requestId) notifyRequests();
+    state.uiVersion += 1;
+    rerender();
+  },
+});
+
+state.optimistic = optimistic;
+
+function notifyRequests() {
+  if (state.rawHive) state.requestNotifications?.(optimistic.apply(state.rawHive));
+}
+
 function boardHive() {
-  return cellDetails.apply(state.rawHive, state.ui?.cellId?.() || null);
+  return optimistic.apply(cellDetails.apply(state.rawHive, state.ui?.cellId?.() || null));
 }
 
 export function rerender() {
@@ -1234,7 +1250,7 @@ export function rerender() {
   menuRenderStart();
   const selection = capturePanelState(root, state.panelState ||= new Map());
   const focus = captureFocus(root);
-  const ctx = { hive, graph: state.graph, boardGraph: state.boardGraph, api: state.api, send, busy, notice, ui: state.ui, uiVersion: state.uiVersion, beforeReplace: captureScroll, bees: beeControls };
+  const ctx = { hive, graph: state.graph, boardGraph: state.boardGraph, api: state.api, send, busy, notice, optimistic, ui: state.ui, uiVersion: state.uiVersion, beforeReplace: captureScroll, bees: beeControls };
   let out;
   if (setupNeeded(hive) && (hive.metadataError || !Object.values(hive.cells || {}).some(c => c.requestTotal ?? Object.keys(c.requests || {}).length))) {
     out = { top: renderSetup(ctx) };
@@ -1443,7 +1459,7 @@ const overview = {
       state.rawHive = state.api.state()?.hive;
       state.graph = { sessions: graph.sessions, tasks: graph.tasks, hive: state.rawHive };
       if ('history' in graph) state.history = graph.history || [];
-      state.requestNotifications?.(state.graph.hive);
+      state.requestNotifications?.(state.optimistic ? state.optimistic.apply(state.graph.hive) : state.graph.hive);
       state.pendingActions?.observe(state.graph.hive);
       state.watchdogNotifications?.(state.graph.hive);
       state.storeNotifications?.(state.graph.hive);
@@ -1509,7 +1525,7 @@ export default {
     state.watchdogNotifications = createWatchdogNotifications(state.api, { read: () => load('watchdogEpisodes', []), write: v => save('watchdogEpisodes', v) });
     state.storeNotifications?.dispose?.();
     state.storeNotifications = createStoreNotifications(state.api, { read: () => load('storeEpisodes', []), write: v => save('storeEpisodes', v), onDue: () => { state.lastSig = ''; rerender(); } });
-    state.requestNotifications = createRequestNotifications(state.api, { read: () => load('requestEpisodes', []), write: v => save('requestEpisodes', v), hiveTitle: (cell, hive) => hiveTitle(state.graph, cell, hive), answer: (r, optionId) => answerRequestOption(r, optionId, { ui: state.ui, ctx: { send, notice, onError: () => { openHiveLink(globalThis.window, hiveLink(r.cellId, r.threadId, r.state === 'answered' ? r.messageId : null)); } } }) });
+    state.requestNotifications = createRequestNotifications(state.api, { read: () => load('requestEpisodes', []), write: v => save('requestEpisodes', v), hiveTitle: (cell, hive) => hiveTitle(state.graph, cell, hive), answer: (r, optionId) => answerRequestOption(r, optionId, { ui: state.ui, ctx: { send, notice, optimistic, onError: () => { openHiveLink(globalThis.window, hiveLink(r.cellId, r.threadId, r.state === 'answered' ? r.messageId : null)); } } }) });
     state.ui = createUi();
     const saved = readScrollState(globalThis.window?.location?.hash);
     if (saved) { state.scrollMemo = saved.scroll; state.follow = saved.follow; }

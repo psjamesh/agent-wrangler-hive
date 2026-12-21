@@ -147,7 +147,7 @@ export function ackControls(m, cell, ui, ctx) {
 
 function messageItem({ m, cell, hive, beads, graph, api, ui, ctx, target, replyKey, inline = null, jump = null }) {
   const links = beadLinkOptions({ hive: hive || ctx.hive || graph?.hive, graph, cell, ui, ctx });
-  const controls = [
+  const controls = m.local ? [] : [
     cell.enabled && !cell.snapshot ? h('button', {
       type: 'button', class: 'hive-link-btn', 'data-focus-key': `reply:${cell.id}:${m.id}`,
       ...(inline ? { 'aria-expanded': String(inline.open) } : {}),
@@ -193,7 +193,8 @@ function messageItem({ m, cell, hive, beads, graph, api, ui, ctx, target, replyK
     }),
     !m.requestId && m.sessionLink ? h('p', { class: 'hive-session-links' }, sessionReference(graph, m.sessionLink)) : null,
     !m.requestId ? messageImages(m, cell, ui, ctx) : null,
-    m.author === 'human' ? h('div', { class: 'hive-delivery' }, deliveryControls(m, cell, ctx), answerBadge(m, cell)) : null,
+    m.local ? h('div', { class: 'hive-delivery' }, h('span', { class: 'hive-muted', role: 'status' }, m.local === 'saved' ? 'Saved' : 'Sending…'))
+      : m.author === 'human' ? h('div', { class: 'hive-delivery' }, deliveryControls(m, cell, ctx), answerBadge(m, cell)) : null,
     controls.length ? h('div', { class: 'hive-message-foot' }, controls) : null);
   for (const tag of ['a', 'button', 'input', 'textarea', 'select', 'summary']) {
     item.querySelectorAll(tag).forEach((control, index) => {
@@ -271,9 +272,20 @@ function sendTopicMessage({ cell, t, ui, ctx, draftKey, raw, target, images = nu
   const rev = ui.draftRev(draftKey);
   const sentImages = images ? images.snapshot() : [];
   const ackRev = target ? ui.ackOf(cell.id, target)?.rev ?? null : null;
+  const local = ctx.optimistic?.message({ cellId: cell.id, threadId: t.id, text: raw.trim(), replyTo: target ? target.id : null }) || null;
+  if (local) ui.clearDraftIf(draftKey, rev);
   ctx.send({ type: 'hive-send', ...(images ? { images: images.frames() } : {}), cellId: cell.id, threadId: t.id, text: raw.trim(), replyTo: target ? target.id : null, ackRev, readThrough: readThrough?.id || null },
     trackSend(ui, draftKey, (frame, late) => {
-      if (!frame.ok) { if (!late) ctx.notice(frame.error || 'Could not send.', { severity: 'error' }); return; }
+      if (!frame.ok) {
+        if (local) {
+          ctx.optimistic.rollbackMessage(local);
+          if (!ui.draftFor(draftKey).trim()) ui.setDraftFor(draftKey, raw);
+          if (target && !ui.replyFor(draftKey)) ui.setReplyFor(draftKey, target.id);
+        }
+        ctx.notice(late ? `Not sent: ${frame.error || 'Could not send.'}` : frame.error || 'Could not send.', { severity: 'error' });
+        return;
+      }
+      if (local) ctx.optimistic.messageSaved(local, frame.messageId);
       onSent(frame);
       ui.clearDraftIf(draftKey, rev);
       images?.clear(sentImages);

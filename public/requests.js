@@ -30,6 +30,9 @@ function submitRequest(ui, r, ctx, type, extra = {}) {
   form.error = null;
   const sentFiles = files ? files.snapshot() : [];
   const images = files ? files.frames() : [];
+  if (type === 'hive-request-answer') ctx.optimistic?.answer(r, extra);
+  else if (type === 'hive-request-dismiss') ctx.optimistic?.dismiss(r);
+  const optimistic = type === 'hive-request-answer' || type === 'hive-request-dismiss' ? ctx.optimistic : null;
   const settle = (frame, late) => {
     form.pending = false;
     if (frame.timeout) {
@@ -42,12 +45,14 @@ function submitRequest(ui, r, ctx, type, extra = {}) {
     form.waiting = null;
     if (frame.ok) {
       form.error = null;
+      optimistic?.requestSaved(r.id);
       if (type === 'hive-request-answer') { ui.clearDraftIf(key, draftRev); files.clear(sentFiles); }
       if (extra.answers) { form.sent = extra.answers; for (const q of r.questions || []) ui.setDraftFor(questionKey(r, q), ''); clearSteps(ui, r); }
       if (!late) ctx.notice(type === 'hive-request-dismiss' ? 'Request dismissed.' : type === 'hive-request-retry' ? 'Delivery retried.' : 'Answer saved.', { severity: 'success' });
     } else {
       form.error = frame.error || 'Could not update request. Review its current state before retrying.';
-      if (!late) ctx.notice(form.error, { severity: 'error' });
+      optimistic?.rollbackRequest(r.id);
+      ctx.notice(late ? `Not saved: ${form.error}` : form.error, { severity: 'error' });
       ctx.onError?.();
     }
     ui.setForm(`request-update:${r.id}`, Date.now());
@@ -66,6 +71,13 @@ function submitStatus(form) {
   if (form.waiting) return h('p', { class: 'hive-muted hive-request-status', role: 'status', 'aria-live': 'polite' }, WAITING[form.waiting.type]);
   if (form.error) return h('p', { class: 'hive-warning hive-request-status', role: 'alert' }, `Not saved: ${form.error} You can try again.`);
   return null;
+}
+function optimisticStatus(r, form) {
+  const dismissed = r.state === 'resolved';
+  const text = form.waiting ? WAITING[form.waiting.type]
+    : r.optimistic === 'sending' ? (dismissed ? SENDING['hive-request-dismiss'] : 'Saving your answer…')
+      : dismissed ? 'Request dismissed.' : 'Your answer is saved. Hive is delivering it to the requester.';
+  return h('p', { class: 'hive-muted hive-request-status', role: 'status', 'aria-live': 'polite' }, text);
 }
 const DELIVERY_FRESH_MS = 60000;
 function deliveryNote(r) {
@@ -278,6 +290,10 @@ export function requestCard(r, { cell, graph, api, ui, ctx, links = null }) {
   }
   const openStatus = r.state === 'open' && r.audience !== 'queen' ? submitStatus(formFor(ui, r)) : null;
   if (openStatus) out.append(openStatus);
+  if (r.optimistic) {
+    out.append(optimisticStatus(r, formFor(ui, r)));
+    return out;
+  }
   if (r.state === 'answered' && r.delivery?.state !== 'delivered') {
     out.append(deliveryNote(r),
       h('div', { class: 'hive-request-actions' },
@@ -310,7 +326,7 @@ export function requestNotificationText(r, { hive = null } = {}) {
 export function createRequestNotifications(api, { read = () => null, write = () => {}, answer = null, open = url => openHiveLink(globalThis.window, url), hiveTitle = () => null } = {}) {
   let seeded = false;
   const shown = new Map(), seen = new Set(read() || []);
-  return hive => {
+  const update = hive => {
     if (!hive || hive.metadataError) return;
     const current = new Map();
     for (const cell of Object.values(hive.cells || {})) for (const r of Object.values(cell.requests || {})) if (needsHuman(r)) {
@@ -342,4 +358,10 @@ export function createRequestNotifications(api, { read = () => null, write = () 
     seeded = true;
     write([...seen].slice(-2000));
   };
+  // A request whose answer was rolled back needs the human again: its next
+  // pass raises it afresh.
+  update.forget = requestId => {
+    for (const episode of [...seen]) if (episode.startsWith(`${requestId}:`)) seen.delete(episode);
+  };
+  return update;
 }
