@@ -333,9 +333,15 @@ test('a schedule can post into an existing topic without renaming, owning or anc
 test('the queen tool field thread_id sets and clears the destination, reusing the schedule own topic', async t => {
   const f = fixture(t);
   const topic = humanTopic(f);
+  const queen = queenOf(f);
+  const made = await setRoutine(f.rt, f.host, queen, { action: 'create', schedule: { ...config, name: 'Made by queen', thread_id: topic } });
+  assert.equal(made.schedule.threadId, topic);
+  assert.equal(made.schedule.targetThreadId, topic);
+  assert.equal(made.schedule.topicTitle, 'Weekly planning');
+  await setRoutine(f.rt, f.host, queen, { schedule_id: made.schedule_id, action: 'run-now' });
+  assert.equal(f.rt.metadata.read().conversation[f.cell.id][0].threadId, topic);
   const { schedule_id, schedule } = await f.create();
   const own = schedule.threadId;
-  const queen = queenOf(f);
   let out = await setRoutine(f.rt, f.host, queen, { schedule_id, schedule: { thread_id: topic } });
   assert.equal(out.schedule.threadId, topic);
   out = await setRoutine(f.rt, f.host, queen, { schedule_id, schedule: { name: 'Still there' } });

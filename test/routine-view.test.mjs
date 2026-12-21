@@ -88,7 +88,7 @@ test('the topic picker defaults to the own topic, lists existing topics and keep
   const key = newRoutineKey(cell.id);
   f.ui.patchForm(key, { ...config });
   let select = byTag(schedulesView(f.ctx, cell, () => {}, topics), 'select')[0];
-  assert.deepEqual(byTag(select, 'option').map(o => o.textContent), ['Its own topic (Scheduled: Check-in)', 'Weekly planning · Hive-wide']);
+  assert.deepEqual(byTag(select, 'option').map(o => o.textContent), ['Its own topic', 'Weekly planning · Hive-wide']);
   select.value = 'thr_aaaaaaaaaaaa';
   fire(select, 'change');
   fire(byTag(schedulesView(f.ctx, cell, () => {}, topics), 'form')[0], 'submit');

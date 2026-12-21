@@ -20,7 +20,7 @@ function topicPicker(ctx, key, form, topics, schedule, prefix) {
     ? [{ id: chosen, title: schedule?.targetThreadId === chosen && schedule.topicTitle || 'The chosen topic', context: null }] : [];
   const label = t => t.context ? `${t.title} · ${t.context}` : t.title;
   return field('Post to', h('select', { onchange: e => ctx.ui.patchForm(key, { targetThreadId: e.target.value || null }), 'data-focus-key': `routine:${prefix}:topic` },
-    h('option', { value: '', selected: !chosen }, `Its own topic (Scheduled: ${form.name.trim() || 'name'})`),
+    h('option', { value: '', selected: !chosen }, 'Its own topic'),
     [...current, ...listed].map(t => h('option', { value: t.id, selected: t.id === chosen }, label(t)))));
 }
 
