@@ -1,4 +1,4 @@
-import { approvedHead, beadApprovalStale, currentReview, pinnedPr } from './review-state.js';
+import { approvedHead, beadApprovalStale, currentReview, latestRoundFor, linkedToBead, prReviewStates, reviewRounds, roundSubject } from './review-state.js';
 import { originTopic } from './conversation.js';
 import { normalizeIssue } from './bead-model.js';
 import { safeDeliver } from './sessions.js';
@@ -13,11 +13,11 @@ export function pendingMergeWait(bead) {
   return latest?.kind === 'merge-wait' ? latest : null;
 }
 
-function prFor(doc, bead, evidence, review) {
-  const pinned = review ? pinnedPr(doc, review) : null;
-  if (pinned) return pinned;
+function prFor(doc, bead, evidence, round) {
   const url = evidence?.url?.replace(/\/+$/, '');
   if (url && PR_URL.test(url)) return url;
+  const subject = round ? roundSubject(doc, round) : null;
+  if (subject) return subject;
   const linked = Object.values(doc.prLabels || {}).filter(pr => pr?.url && pr.state !== 'MERGED' && pr.state !== 'CLOSED'
     && pr.associations?.some(a => a.beadId === bead.id && a.kind !== 'bead-evidence'));
   return linked.length === 1 ? linked[0].url : null;
@@ -26,15 +26,19 @@ function prFor(doc, bead, evidence, review) {
 export function mergeWaitSubject(doc, bead) {
   const evidence = pendingMergeWait(bead);
   if (!evidence) return null;
-  const review = currentReview(doc, bead.id);
-  const approved = review?.state === 'approved' && review.verdict?.value === 'approved' ? review : null;
-  const url = prFor(doc, bead, evidence, approved);
+  const latest = reviewRounds(doc, bead.id).filter(r => r.state === 'approved').at(-1) || null;
+  const url = prFor(doc, bead, evidence, latest);
+  const round = url ? latestRoundFor(doc, bead.id, url) : null;
+  const fallback = round || linkedToBead(doc, bead.id, url) ? null : currentReview(doc, bead.id);
+  const decided = round || (fallback && reviewRounds(doc, bead.id).filter(r => r.review.id === fallback.id).at(-1)) || null;
+  const approved = decided?.state === 'approved' && decided.verdict?.value === 'approved' ? decided : null;
   const record = url ? doc.prLabels?.[url] : null;
   const head = (approved && approvedHead(doc, approved)) || record?.headSha?.toLowerCase() || null;
+  const stale = url && round ? prReviewStates(doc, bead.id).some(pr => pr.url === url && pr.state === 'stale') : Boolean(beadApprovalStale(doc, bead.id));
   return {
-    evidence, review: approved, reviewState: review?.state || null, url, head,
-    stale: Boolean(approved && beadApprovalStale(doc, bead.id)),
-    at: stamp(evidence.at), approvedAt: approved ? stamp(approved.verdict?.at || approved.updatedAt) : 0,
+    evidence, review: approved, reviewState: decided?.state || fallback?.state || null, url, head,
+    stale: Boolean(approved && stale),
+    at: stamp(evidence.at), approvedAt: approved ? stamp(approved.verdict?.at || approved.review.updatedAt) : 0,
   };
 }
 

@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { approvedHead, currentReview, openReview, staleApproval } from './review-state.js';
+import { approvedHead, latestRoundFor, openReview, staleApprovals as staleRounds } from './review-state.js';
 import { compareRebase } from './range-diff.js';
 import { notifyQueen, requestReview, retainedReviewer } from './reviews.js';
 import { resolveCaller } from './access.js';
@@ -11,18 +11,18 @@ import { isCurrent } from './lifetime.js';
 const ACTOR = 'hive:range-diff';
 const short = sha => String(sha || '').slice(0, 7);
 
-export function followPrefix(review) {
-  return `${review.id}:${review.round || 1}:${review.commit.toLowerCase()}`;
+export function followPrefix(round) {
+  return `${round.review?.id || round.id}:${round.round || 1}:${round.commit.toLowerCase()}`;
 }
 
 export function followKey(review, head) {
   return `${followPrefix(review)}:${head}`;
 }
 
-export function savedFollow(review, head) {
-  const saved = review?.follow;
-  if (!saved || typeof review.commit !== 'string') return null;
-  return saved.key === followKey(review, head) || (saved.state === 'baseline' && saved.key === followPrefix(review)) ? saved : null;
+export function savedFollow(round, head) {
+  const saved = (round?.review || round)?.follow;
+  if (!saved || typeof round.commit !== 'string') return null;
+  return saved.key === followKey(round, head) || (saved.state === 'baseline' && saved.key === followPrefix(round)) ? saved : null;
 }
 
 function staleApprovals(rt) {
@@ -30,12 +30,12 @@ function staleApprovals(rt) {
   const beads = rt.snapshots?.graph?.beads || {};
   const found = [];
   for (const beadId of new Set(Object.values(doc.reviews || {}).map(r => r.workBeadId))) {
-    const review = currentReview(doc, beadId);
-    const cell = doc.cells?.[review?.cellId];
+    const stale = staleRounds(doc, beadId);
+    if (stale?.prs.length !== 1 || openReview(rt, beadId)) continue;
+    const { round, ...pr } = stale.prs[0];
+    const cell = doc.cells?.[round.review.cellId];
     if (!cell?.enabled || cell.snapshot || !beads[beadId] || beads[beadId].status === 'closed') continue;
-    const stale = staleApproval(doc, review);
-    if (stale?.prs.length !== 1) continue;
-    found.push({ review, cell, bead: beads[beadId], pr: stale.prs[0], key: followKey(review, stale.prs[0].head) });
+    found.push({ review: round.review, round, cell, bead: beads[beadId], pr, key: followKey(round, pr.head) });
   }
   return found;
 }
@@ -53,8 +53,9 @@ function current(rt, item) {
   const doc = rt.metadata.read();
   const review = doc.reviews[item.review.id];
   const pr = doc.prLabels?.[item.pr.url];
-  return review?.follow?.key === item.key && review.state === 'approved' && currentReview(doc, review.workBeadId)?.id === review.id
-    && !openReview(rt, review.workBeadId) && pr?.state === 'OPEN' && pr.headSha?.toLowerCase() === item.pr.head && review;
+  const round = latestRoundFor(doc, item.bead.id, item.pr.url);
+  return review?.follow?.key === item.key && round?.review.id === review.id && round.round === item.round.round && round.commit === item.round.commit
+    && round.state === 'approved' && !openReview(rt, review.workBeadId) && pr?.state === 'OPEN' && pr.headSha?.toLowerCase() === item.pr.head && round;
 }
 
 function holderOf(bead) {
@@ -80,8 +81,9 @@ async function tell(rt, host, item, actor, body) {
 
 async function carry(rt, host, item, from, result) {
   return withLock(`review:${item.bead.id}`, async () => {
-    const review = current(rt, item);
-    if (!review || review.commit !== item.review.commit) throw new HiveError('The approval or PR head changed while Hive compared them.', 'conflict');
+    const approval = current(rt, item);
+    if (!approval) throw new HiveError('The approval or PR head changed while Hive compared them.', 'conflict');
+    const review = approval.review;
     const to = item.pr.head;
     const round = (review.round || 1) + 1;
     const summary = `Pure rebase of ${item.pr.url} onto ${result.baseRef}: approval of ${short(from)} carried forward to ${short(to)}. git range-diff paired ${result.commits} commit${result.commits === 1 ? '' : 's'}, all identical.`;
@@ -97,11 +99,11 @@ async function carry(rt, host, item, from, result) {
       rt.metadata.mutate(d => {
         const r = d.reviews[review.id];
         const { verdict, verdictOpId, delivery, completedAt, summary: previous } = r;
-        r.history = [...(r.history || []), { round: r.round || 1, commit: r.commit, verdict, verdictOpId, delivery, completedAt, summary: previous }];
+        r.history = [...(r.history || []), { round: r.round || 1, commit: r.commit, ...(r.prUrl ? { prUrl: r.prUrl } : {}), verdict, verdictOpId, delivery, completedAt, summary: previous }];
         delete r.delivery;
         Object.assign(r, {
           round, commit: to, prUrl: item.pr.url, state: 'approved', summary, verdictOpId: opId, completedAt: Date.now(), updatedAt: Date.now(),
-          verdict: { by: ACTOR, value: 'approved', summary, at: Date.now(), carriedFrom: { round: r.round || 1, commit: from, by: verdict?.by || null } },
+          verdict: { by: ACTOR, value: 'approved', summary, at: Date.now(), carriedFrom: { round: approval.round, commit: from, by: approval.verdict?.by || null } },
           carry: { from, to, prUrl: item.pr.url, baseRef: result.baseRef, baseSha: result.baseSha, commits: result.commits, rangeDiff: result.output.slice(0, 4000), at: Date.now() },
           follow: { ...r.follow, state: 'carried', at: Date.now() },
         });
@@ -121,20 +123,20 @@ async function reopen(rt, host, item, reason) {
   try {
     if (!actor) throw new HiveError('No live claim holder or queen can request the review.', 'refused');
     const retained = review.reviewerSessionId && retainedReviewer(rt, host, review, review.reviewerSessionId) ? review.reviewerSessionId : null;
-    const intent = `Automatic re-review: the approved head ${short(review.commit)} of ${item.pr.url} changed to ${short(item.pr.head)}, and ${reason} Review the exact head ${item.pr.head}.`;
-    const out = await requestReview(rt, host, actor, { bead_id: item.bead.id, intent, commit: item.pr.head, ...(retained ? { reviewer_session_id: retained } : {}) });
+    const intent = `Automatic re-review: the approved head ${short(item.round.commit)} of ${item.pr.url} changed to ${short(item.pr.head)}, and ${reason} Review the exact head ${item.pr.head}.`;
+    const out = await requestReview(rt, host, actor, { bead_id: item.bead.id, intent, commit: item.pr.head, pr_url: item.pr.url, ...(retained ? { reviewer_session_id: retained } : {}) });
     setFollow(rt, item.review.id, item.key, { state: 'reopened', reviewId: out.review_id, reviewerSessionId: out.session_id || null, retained: Boolean(retained) });
-    await tell(rt, host, item, actor, `[Hive] ${item.bead.id}: approved head ${short(review.commit)} of ${item.pr.url} changed to ${short(item.pr.head)} and ${reason} Hive ${retained ? `reopened review round ${out.round} with retained reviewer ${retained}` : `launched reviewer ${out.session_id}`} for ${item.pr.head}. The builder keeps the claim.`);
+    await tell(rt, host, item, actor, `[Hive] ${item.bead.id}: approved head ${short(item.round.commit)} of ${item.pr.url} changed to ${short(item.pr.head)} and ${reason} Hive ${retained ? `reopened review round ${out.round} with retained reviewer ${retained}` : `launched reviewer ${out.session_id}`} for ${item.pr.head}. The builder keeps the claim.`);
   } catch (err) {
     if (openReview(rt, item.bead.id)) return setFollow(rt, item.review.id, item.key, { state: 'superseded', error: String(err?.message || err).slice(0, 500) });
     setFollow(rt, item.review.id, item.key, { state: 'failed', error: String(err?.message || err).slice(0, 500) });
-    await tell(rt, host, item, actor, `[Hive] ${item.bead.id}: approved head ${short(review.commit)} of ${item.pr.url} changed to ${short(item.pr.head)} and ${reason} Hive could not start the re-review: ${err.message} Request an exact-head re-review.`).catch(() => {});
+    await tell(rt, host, item, actor, `[Hive] ${item.bead.id}: approved head ${short(item.round.commit)} of ${item.pr.url} changed to ${short(item.pr.head)} and ${reason} Hive could not start the re-review: ${err.message} Request an exact-head re-review.`).catch(() => {});
   }
 }
 
 async function follow(rt, host, item, compare) {
   const doc = rt.metadata.read();
-  const from = approvedHead(doc, item.review);
+  const from = approvedHead(doc, item.round);
   let result;
   try {
     if (!from) throw new Error('the full approved commit SHA was never observed');
@@ -166,15 +168,14 @@ export function createApprovalFollow({ runtime: rt, host, compare = compareRebas
     if (!rt.metadata.read().approvalFollow?.since) {
       rt.metadata.mutate(d => {
         for (const beadId of new Set(Object.values(d.reviews || {}).map(r => r.workBeadId))) {
-          const review = currentReview(d, beadId);
-          if (staleApproval(d, review)) review.follow = { key: followPrefix(review), state: 'baseline', at: now() };
+          for (const { round } of staleRounds(d, beadId)?.prs || []) round.review.follow ||= { key: followPrefix(round), state: 'baseline', at: now() };
         }
         d.approvalFollow = { ...d.approvalFollow, since: now() };
       });
       return;
     }
     for (const item of staleApprovals(rt)) {
-      const saved = savedFollow(item.review, item.pr.head);
+      const saved = savedFollow(item.round, item.pr.head);
       if (inflight.has(item.key) || (saved && (!['checking', 'reopening'].includes(saved.state) || saved.owner === rt.metadata.epoch))) continue;
       const resume = saved?.state === 'reopening';
       if (!setFollow(rt, item.review.id, item.key, resume ? { state: 'checking', owner: rt.metadata.epoch } : { state: 'checking', prUrl: item.pr.url, to: item.pr.head, owner: rt.metadata.epoch })) continue;

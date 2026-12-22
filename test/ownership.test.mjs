@@ -3049,7 +3049,8 @@ test('a launch carries its cell\'s originating topic into the brief, including l
 });
 
 import { createApprovalFollow } from '../server/approval-follow.js';
-import { staleApproval as staleOf } from '../server/review-state.js';
+import { staleApprovals } from '../server/review-state.js';
+const staleOf = (doc, review) => staleApprovals(doc, review.workBeadId);
 const FOLLOW_PR = 'https://github.com/psjamesh/agent-wrangler-hive/pull/321';
 const OLD_HEAD = '1'.repeat(40);
 const NEW_HEAD = '2'.repeat(40);
@@ -3137,6 +3138,82 @@ test('a content change launches a new reviewer when none is retained', async () 
   assert.equal(fresh.requestedBy, 'builder');
   assert.match(f.launched[1].intent, new RegExp(NEW_HEAD));
 });
+
+test('a cell with several PRs keeps each review round, verdict and merge gate with its own PR', async () => {
+  const { reviewFields } = await import('../server/review-state.js');
+  const f = holderFixture('claude'); await launchRecording(f);
+  const SECOND_PR = 'https://github.com/psjamesh/agent-wrangler-hive/pull/322';
+  const FOREIGN_PR = 'https://github.com/psjamesh/agent-wrangler-hive/pull/323';
+  const SECOND_HEAD = '5'.repeat(40);
+  const linked = beadId => [{ cellId: 'cell', beadId, kind: 'binding' }];
+  f.doc().prLabels = {
+    [FOLLOW_PR]: { url: FOLLOW_PR, state: 'OPEN', headSha: OLD_HEAD, stateCheckedAt: Date.now(), associations: linked('a') },
+    [SECOND_PR]: { url: SECOND_PR, state: 'OPEN', headSha: '6'.repeat(40), stateCheckedAt: Date.now(), associations: linked('a') },
+    [FOREIGN_PR]: { url: FOREIGN_PR, state: 'OPEN', headSha: '7'.repeat(40), stateCheckedAt: Date.now(), associations: linked('b') },
+  };
+  const out = await reviews.requestReview(f.rt, f.host, f.worker('builder'), { bead_id: 'a', intent: 'review', commit: OLD_HEAD });
+  assert.equal(out.pr_url, FOLLOW_PR, 'the PR is inferred from the commit');
+  assert.ok(f.launched[0].intent.includes(FOLLOW_PR));
+  await reviews.reviewVerdict(f.rt, f.host, f.worker(out.session_id), { bead_id: 'a', verdict: 'approved', summary: 'First PR right', commit: OLD_HEAD });
+  await assert.rejects(reviews.requestReview(f.rt, f.host, f.worker('builder'), { bead_id: 'a', intent: 'second', commit: SECOND_HEAD, pr_url: FOREIGN_PR, reviewer_session_id: out.session_id }), /not linked to this cell/);
+  await assert.rejects(reviews.requestReview(f.rt, f.host, f.worker('builder'), { bead_id: 'a', intent: 'second', commit: SECOND_HEAD, pr_url: 'not a url', reviewer_session_id: out.session_id }), /GitHub pull request URL/);
+  f.sent.length = 0;
+  const round = await reviews.requestReview(f.rt, f.host, f.worker('builder'), { bead_id: 'a', intent: 'second', commit: SECOND_HEAD, pr_url: SECOND_PR, reviewer_session_id: out.session_id });
+  assert.equal(round.pr_url, SECOND_PR);
+  const record = () => f.doc().reviews[out.review_id];
+  assert.equal(record().prUrl, SECOND_PR);
+  assert.equal(record().history[0].prUrl, FOLLOW_PR, 'the earlier round keeps its own PR');
+  assert.ok(f.sent.some(m => m.sid === out.session_id && m.text.includes(SECOND_PR)));
+  const verdict = await reviews.reviewVerdict(f.rt, f.host, f.worker(out.session_id), { bead_id: 'a', verdict: 'approved', summary: 'Second PR right', commit: SECOND_HEAD });
+  assert.equal(verdict.pr_url, SECOND_PR);
+  f.rt.metadata.mutate(d => Object.assign(d.prLabels[SECOND_PR], { headSha: SECOND_HEAD, stateCheckedAt: Date.now() + 1000 }));
+  const fields = reviewFields(f.rt, 'a');
+  assert.equal(fields.reviewState, 'approved');
+  assert.deepEqual(fields.reviewPrs.map(pr => [pr.url, pr.state, pr.commit]), [[FOLLOW_PR, 'approved', OLD_HEAD], [SECOND_PR, 'approved', SECOND_HEAD]]);
+  const merge = (url, head) => updateBead(f.rt, f.actor(), { bead_id: 'a', add_evidence: [{ kind: 'merge', label: 'PR merged', url, merged_head: head }] });
+  await assert.rejects(merge(SECOND_PR, OLD_HEAD), /approved review commit of that PR/);
+  const THIRD_PR = 'https://github.com/psjamesh/agent-wrangler-hive/pull/324';
+  f.rt.metadata.mutate(d => { d.prLabels[THIRD_PR] = { url: THIRD_PR, state: 'OPEN', headSha: '8'.repeat(40), stateCheckedAt: Date.now(), associations: linked('a') }; });
+  await assert.rejects(merge(THIRD_PR, SECOND_HEAD), /approved review commit of that PR/, 'an unreviewed linked PR cannot use another PR approval');
+  await merge(FOLLOW_PR, OLD_HEAD);
+  await merge(SECOND_PR, SECOND_HEAD);
+});
+
+for (const [name, result] of [['pure rebase', PURE], ['content change', { ...PURE, pure: false, output: '1:  1111111 ! 1:  2222222 Change two' }]]) {
+  test(`a ${name} of an earlier-approved PR is followed from its own round and leaves the other PR approved`, async () => {
+    const { reviewFields } = await import('../server/review-state.js');
+    const { f, out, record } = await approvedThenMoved();
+    const SECOND_PR = 'https://github.com/psjamesh/agent-wrangler-hive/pull/322';
+    const SECOND_HEAD = '5'.repeat(40);
+    f.rt.metadata.mutate(d => {
+      Object.assign(d.prLabels[FOLLOW_PR], { headSha: OLD_HEAD, previousHeads: [] });
+      d.prLabels[SECOND_PR] = { url: SECOND_PR, state: 'OPEN', headSha: SECOND_HEAD, stateCheckedAt: Date.now(), associations: [{ cellId: 'cell', beadId: 'a', kind: 'binding' }] };
+    });
+    await reviews.requestReview(f.rt, f.host, f.worker('builder'), { bead_id: 'a', intent: 'second', commit: SECOND_HEAD, reviewer_session_id: out.session_id });
+    await reviews.reviewVerdict(f.rt, f.host, f.worker(out.session_id), { bead_id: 'a', verdict: 'approved', summary: 'Second PR right', commit: SECOND_HEAD });
+    assert.equal(record().prUrl, SECOND_PR);
+    f.rt.metadata.mutate(d => Object.assign(d.prLabels[FOLLOW_PR], { headSha: NEW_HEAD, previousHeads: [OLD_HEAD], stateCheckedAt: Date.now() + 1000 }));
+    assert.deepEqual(reviewFields(f.rt, 'a').reviewStale.prs.map(pr => [pr.url, pr.approved]), [[FOLLOW_PR, OLD_HEAD]]);
+    f.sent.length = 0;
+    await f.follow(result).run();
+    assert.deepEqual(f.compared.map(c => [c.prUrl, c.oldHead, c.newHead]), [[FOLLOW_PR, OLD_HEAD, NEW_HEAD]]);
+    const r = record();
+    assert.equal(r.round, 3);
+    assert.equal(r.commit, NEW_HEAD);
+    assert.equal(r.prUrl, FOLLOW_PR);
+    assert.equal(r.history[1].prUrl, SECOND_PR);
+    const states = Object.fromEntries(reviewFields(f.rt, 'a').reviewPrs.map(pr => [pr.url, pr.state]));
+    if (result.pure) {
+      assert.equal(r.state, 'approved');
+      assert.deepEqual(r.verdict.carriedFrom, { round: 1, commit: OLD_HEAD, by: out.session_id });
+      assert.deepEqual(states, { [FOLLOW_PR]: 'approved', [SECOND_PR]: 'approved' });
+    } else {
+      assert.equal(r.state, 'in_review');
+      assert.ok(f.sent.some(m => m.sid === out.session_id && m.text.includes(FOLLOW_PR)));
+      assert.deepEqual(states, { [FOLLOW_PR]: 'in_review', [SECOND_PR]: 'approved' });
+    }
+  });
+}
 
 test('approvals already stale when automatic follow-up first runs are left for a manual re-review', async () => {
   const { f, record } = await approvedThenMoved({ since: 0 });

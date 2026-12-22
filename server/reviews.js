@@ -6,7 +6,8 @@ import { isHelper, COORDINATING_ROLES, requireBeadAccess, requireCoordinator, re
 import { assertAllowedReviewer, chooseReviewer } from './review-policy.js';
 import { HiveError, waitForWritable, text, withLock, withLocks, journaled, isRunning } from './ops.js';
 import { ADMISSION_LOCK, checkAdmission, clusterWorkRefusal, exportedGraph, RESERVED_LAUNCH_STATES } from './admission.js';
-import { OPEN_REVIEW_STATES, openReview, pinnedPr } from './review-state.js';
+import { OPEN_REVIEW_STATES, inferPrUrl, openReview } from './review-state.js';
+import { prRepository } from './pr-labels.js';
 import { coordinator, spawnWorker } from './workers.js';
 import { safeDeliver } from './sessions.js';
 
@@ -20,17 +21,28 @@ function boundReviewer(rt, host, record, sid) {
   return record.state === 'in_review' && retainedReviewer(rt, host, record, sid);
 }
 
-export function startReviewRound(rt, reviewId, { commit, summary } = {}) {
+export function reviewPrUrl(rt, beadId, cellId, value) {
+  const url = text(value, 'pr_url', 2000);
+  if (url === undefined) return undefined;
+  if (!prRepository(url)) throw new HiveError('pr_url must be a GitHub pull request URL, for example https://github.com/owner/repo/pull/12.');
+  const known = rt.metadata.read().prLabels?.[url];
+  if (known?.associations && !known.associations.some(a => a.beadId === beadId && (!a.cellId || a.cellId === cellId))) throw new HiveError('pr_url names a PR that is not linked to this cell.', 'refused');
+  return url;
+}
+
+export function startReviewRound(rt, reviewId, { commit, summary, prUrl } = {}) {
   const current = rt.metadata.read().reviews[reviewId];
   if (!current || !['approved', 'changes_requested'].includes(current.state) || !current.verdict) throw new HiveError('A new review round needs a settled approved or changes_requested verdict.', 'conflict');
   if (['pending', 'uncertain', 'partial'].includes(rt.metadata.read().operations[current.verdictOpId]?.state)) throw new HiveError('The earlier verdict write is unsettled; reconcile it before a new round.', 'uncertain');
   rt.metadata.mutate((d) => {
     const r = d.reviews[reviewId];
     const { verdict, verdictOpId, delivery, completedAt, summary: previous } = r;
-    r.history = [...(r.history || []), { round: r.round || 1, commit: r.commit, verdict, verdictOpId, delivery, completedAt, summary: previous }];
-    for (const key of ['verdict', 'verdictOpId', 'delivery', 'completedAt']) delete r[key];
+    r.history = [...(r.history || []), { round: r.round || 1, commit: r.commit, ...(r.prUrl ? { prUrl: r.prUrl } : {}), verdict, verdictOpId, delivery, completedAt, summary: previous }];
+    for (const key of ['verdict', 'verdictOpId', 'delivery', 'completedAt', 'prUrl']) delete r[key];
     r.round = (r.round || 1) + 1;
     if (commit) r.commit = commit; else delete r.commit;
+    const url = prUrl || (commit && inferPrUrl(d, r, commit));
+    if (url) r.prUrl = url;
     r.state = 'in_review'; r.requestedAt = r.updatedAt = Date.now();
     r.summary = summary || `Round ${r.round} in progress${commit ? ` for ${commit}` : ''}; earlier findings are in the review history.`;
   });
@@ -135,6 +147,7 @@ export async function requestReview(rt, host, actor, input) {
   const asAttach = { attach: true, beadId: input.bead_id };
   const reviewerSessionId = input.reviewer_session_id === undefined ? undefined : text(input.reviewer_session_id, 'reviewer_session_id', 200, { required: true });
   let retained = null;
+  let prUrl;
   let reviewId;
   let policy = null;
   let cellOf = null;
@@ -150,6 +163,7 @@ export async function requestReview(rt, host, actor, input) {
       cellOf = cell;
       if (cell.id !== actor.cell.id || bead.status === 'closed' || bead.id === cell.rootBeadId) throw new HiveError('Request a review for open work in this hive.');
       if (GROUP_KINDS.has(bead.kind)) throw new HiveError(clusterWorkRefusal(bead.id), 'refused');
+      prUrl = reviewPrUrl(rt, bead.id, cell.id, input.pr_url);
       if (reviewerSessionId) {
         const launchOptions = ['agent', 'model', 'effort', 'override_reason', 'codex_approval'].filter(k => input[k] !== undefined);
         if (launchOptions.length) throw new HiveError(`Cannot use ${launchOptions.join(', ')} with reviewer_session_id; a retained reviewer keeps its existing configuration.`, 'refused');
@@ -167,12 +181,13 @@ export async function requestReview(rt, host, actor, input) {
         const fresh = await rt.beads.show(bead.id);
         if (!fresh || fresh.status === 'closed') throw new HiveError('Reviewed work is missing or closed.', 'conflict');
         await journaled(rt, { kind: 'review-request', cellId: cell.id, actor: actorFor(actor.sessionId), summary: `Re-request review of ${bead.id}`, beadIds: [bead.id], intent: { reviewId: record.id, reviewerSessionId, commit } }, async () => {
-          startReviewRound(rt, record.id, { commit, summary: intent });
+          startReviewRound(rt, record.id, { commit, summary: intent, prUrl });
           return { journal: { reviewId: record.id } };
         });
         const round = rt.metadata.read().reviews[record.id].round;
         await rt.snapshots.refresh(); rt.changed();
-        retained = { session_id: reviewerSessionId, review_id: record.id, round, policy: record.policy };
+        prUrl = rt.metadata.read().reviews[record.id].prUrl;
+        retained = { session_id: reviewerSessionId, review_id: record.id, round, policy: record.policy, ...(prUrl ? { pr_url: prUrl } : {}) };
         return;
       }
       let agents, catalogUnavailable;
@@ -200,24 +215,28 @@ export async function requestReview(rt, host, actor, input) {
       await journaled(rt, { kind: 'review-request', cellId: cell.id, actor: actorFor(actor.sessionId), summary: `Request review of ${bead.id}`, beadIds: [bead.id] }, async () => {
         rt.metadata.mutate((d) => {
           if (Object.values(d.reviews).some((r) => r.workBeadId === bead.id && r.id !== reviewId && OPEN_REVIEW_STATES.has(r.state))) throw new HiveError('This cell already has an open review; wait for its verdict or cancel it.', 'conflict');
-          d.reviews[reviewId] = { ...d.reviews[reviewId], id: reviewId, cellId: cell.id, workBeadId: bead.id, requestedBy: actor.sessionId, state: 'requested', reviewerSessionId: null, summary: intent, createdAt: d.reviews[reviewId]?.createdAt || Date.now(), requestedAt: Date.now(), updatedAt: Date.now(), policy, ...(commit ? { commit } : {}) };
+          const { prUrl: previousPr, ...prior } = d.reviews[reviewId] || {};
+          const record = { ...prior, id: reviewId, cellId: cell.id, workBeadId: bead.id, requestedBy: actor.sessionId, state: 'requested', reviewerSessionId: null, summary: intent, createdAt: prior.createdAt || Date.now(), requestedAt: Date.now(), updatedAt: Date.now(), policy, ...(commit ? { commit } : {}) };
+          prUrl ||= commit ? inferPrUrl(d, record, commit) || undefined : undefined;
+          d.reviews[reviewId] = { ...record, ...(prUrl ? { prUrl } : {}) };
         });
         return { journal: { reviewId } };
       });
     });
   });
   if (retained) {
-    const delivery = await safeDeliver(host, reviewerSessionId, `[Hive] Re-review ${input.bead_id}, round ${retained.round}, commit ${commit}. ${intent}\nUse hive_review_verdict with bead_id ${input.bead_id} and commit ${commit}. Earlier findings remain in review history.`, rt);
+    const delivery = await safeDeliver(host, reviewerSessionId, `[Hive] Re-review ${input.bead_id}, round ${retained.round}, commit ${commit}${prUrl ? ` of ${prUrl}` : ''}. ${intent}\nUse hive_review_verdict with bead_id ${input.bead_id} and commit ${commit}${prUrl ? ` (pr_url ${prUrl})` : ''}. Earlier findings remain in review history.`, rt);
     rt.metadata.mutate(d => { d.reviews[retained.review_id].requestDelivery = { ...delivery, at: Date.now() }; });
     const deliveryWarning = delivery.state === 'delivered' ? '' : ` Reviewer mail ${delivery.state}: ${delivery.error}. The round remains open; confirm delivery before waiting for its verdict.`;
-    await notifyQueen(rt, host, cellOf, actor, `[Hive] Review round ${retained.round} reopened on ${input.bead_id} with retained reviewer ${reviewerSessionId}, commit ${commit}.${deliveryWarning}`);
+    await notifyQueen(rt, host, cellOf, actor, `[Hive] Review round ${retained.round} reopened on ${input.bead_id} with retained reviewer ${reviewerSessionId}, commit ${commit}${prUrl ? ` of ${prUrl}` : ''}.${deliveryWarning}`);
     return { ...retained, delivery };
   }
   try {
-    const launchInput = { ...input, agent: policy.agent, model: policy.model, effort: policy.effort, intent: `${intent}${commit ? `\n\nReview commit ${commit}.` : ''}\n\nYou review work bead ${input.bead_id}; its builder keeps the claim. Give hive_review_verdict with bead_id ${input.bead_id}, approved or changes_requested, findings${commit ? ` and commit ${commit}` : ' and the reviewed commit'}.` };
+    const { pr_url: _prUrl, ...launchArgs } = input;
+    const launchInput = { ...launchArgs, agent: policy.agent, model: policy.model, effort: policy.effort, intent: `${intent}${commit ? `\n\nReview commit ${commit}${prUrl ? ` of ${prUrl}` : ''}.` : prUrl ? `\n\nReview ${prUrl}.` : ''}\n\nYou review work bead ${input.bead_id}; its builder keeps the claim. Give hive_review_verdict with bead_id ${input.bead_id}, approved or changes_requested, findings${commit ? ` and commit ${commit}` : ' and the reviewed commit'}${prUrl ? `, and pr_url ${prUrl}` : ', and pr_url when the cell has several PRs'}.` };
     const launch = await spawnWorker(rt, host, actor, launchInput, { reviewId });
     await notifyQueen(rt, host, cellOf, actor, `[Hive] Review session ${launch.session_id} started on ${input.bead_id} (${policy.agent}/${policy.model}/${policy.effort}${policy.sameProvider ? ', same provider as the builder' : ''}${policy.overrideReason ? `, policy overridden: ${policy.overrideReason}` : ''}${policy.selection?.warning ? `, WARNING: ${policy.selection.warning}` : ''}${policy.fallback ? `, ${policy.fallback.reason}` : ''}${policy.catalogUnavailable ? `, catalogue unavailable: ${policy.catalogUnavailable}; using configured policy without availability fallback` : ''}), requested by ${actor.sessionId}. No action needed.`);
-    return { ...launch, review_id: reviewId, policy };
+    return { ...launch, review_id: reviewId, policy, ...(prUrl ? { pr_url: prUrl } : {}) };
   } catch (err) {
     const review = rt.metadata.read().reviews[reviewId];
     const launch = review?.launchId && rt.metadata.read().workerLaunches[review.launchId];
@@ -237,6 +256,7 @@ export async function reviewVerdict(rt, host, actor, input) {
   const commit = input.commit === undefined ? undefined : text(input.commit, 'commit', 80, { required: true });
   const id = input.bead_id;
   const { cell } = requireBeadAccess(rt, actor, id);
+  const prUrl = reviewPrUrl(rt, id, cell.id, input.pr_url);
   return withLock(`review:${id}`, async () => {
     const records = Object.values(rt.metadata.read().reviews).filter((r) => r.workBeadId === id);
     const record = openReview(rt, id) || records.at(-1);
@@ -259,8 +279,8 @@ export async function reviewVerdict(rt, host, actor, input) {
       if (!fresh || fresh.status === 'closed') throw new HiveError('Reviewed work is missing or closed.', 'conflict');
       rt.metadata.mutate((d) => {
         const r = Object.assign(d.reviews[saved.id], { verdictOpId: opId, verdict: { by: actor.sessionId, value: input.verdict, summary, at: Date.now(), ...(input.verdict === 'approved' ? { notifyBuilder: true } : {}) }, round: d.reviews[saved.id].round || 1, ...(commit ? { commit } : {}) });
-        const prUrl = pinnedPr(d, r);
-        if (prUrl) r.prUrl = prUrl; else delete r.prUrl;
+        const url = prUrl || inferPrUrl(d, r, r.commit) || r.prUrl;
+        if (url) r.prUrl = url; else delete r.prUrl;
       });
       const evidence = [...normalizeIssue(fresh).evidence, verdictEvidence(rt.metadata.read().reviews[saved.id])];
       if (evidence.length > 50) throw new HiveError('Remove old evidence before recording this review.');
@@ -286,7 +306,8 @@ export async function reviewVerdict(rt, host, actor, input) {
     } else await withLock(`bead:${id}`, write);
     await rt.snapshots.refresh(); rt.changed();
     await notifyQueen(rt, host, cell, actor, `[Hive] Review verdict on ${id}: ${input.verdict}${commit ? ` (commit ${commit})` : ''} from ${actor.sessionId}. ${summary.slice(0, 300)}`);
-    return { bead_id: id, review_id: saved.id, verdict: input.verdict };
+    const reviewed = rt.metadata.read().reviews[saved.id]?.prUrl;
+    return { bead_id: id, review_id: saved.id, verdict: input.verdict, ...(reviewed ? { pr_url: reviewed } : {}) };
   });
 }
 

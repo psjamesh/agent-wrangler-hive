@@ -379,13 +379,14 @@ export function collectWatchdog(rt, host, cell, now = Date.now(), index = watchd
   for (const bead of open) {
     const stale = beadApprovalStale(doc, bead.id);
     if (!stale) continue;
-    const review = histories.get(bead.id)?.find(r => r.state === 'approved' && r.commit?.toLowerCase() === stale.approved);
-    const follow = savedFollow(review, stale.head);
+    const round = stale.prs[0].round;
+    const review = round.review;
+    const follow = savedFollow(round, stale.head);
     if (stale.prs.length === 1 && ['checking', 'reopening'].includes(follow?.state) && now - stamp(follow.at) < FOLLOW_GRACE_MS) continue;
     const next = follow?.state === 'failed' ? `Hive's automatic re-review could not start (${follow.error}); request an exact-head re-review.`
       : follow?.state === 'baseline' ? 'It predates automatic re-review; request an exact-head re-review.'
         : 'Request an exact-head re-review.';
-    add('stale_approval', bead.id, [stale.approved, ...stale.prs.map(pr => pr.head)], stamp(review?.verdict?.at) || now,
+    add('stale_approval', bead.id, [stale.approved, ...stale.prs.map(pr => pr.head)], stamp(round.verdict?.at) || now,
       `Approval is stale: ${stale.prs.map(pr => `${pr.url} ${pr.text}`).join('; ')}. Do not treat ${bead.id} as shippable. ${next}`,
       { bead_id: bead.id, session_id: bead.ownerSessionId || null, pr_url: stale.url, review_id: review?.id || null, approved_commit: stale.approved, head_sha: stale.head });
   }
