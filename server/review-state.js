@@ -36,8 +36,7 @@ export function reviewRounds(doc, beadId) {
   ]).map((round, i) => [round, i]).sort(([a, i], [b, j]) => (roundAt(a) - roundAt(b)) || i - j).map(([round]) => round);
 }
 
-export function roundSubject(doc, round) {
-  const linked = linkedPrs(doc, round.review);
+export function roundSubject(doc, round, linked = linkedPrs(doc, round.review)) {
   const commit = commitOf(round);
   const seen = commit ? linked.filter(pr => seenAt(pr, commit)) : [];
   if (round.prUrl && seen.some(pr => pr.url === round.prUrl)) return round.prUrl;
@@ -82,18 +81,23 @@ export function prReviewStates(doc, beadId) {
   const rounds = reviewRounds(doc, beadId);
   const anchor = Object.values(doc.reviews || {}).filter(r => r.workBeadId === beadId).at(-1);
   if (!anchor) return [];
+  const linked = linkedPrs(doc, anchor);
   const latest = new Map();
   for (const round of rounds) {
-    const url = roundSubject(doc, round);
+    const url = roundSubject(doc, round, round.review.cellId === anchor.cellId ? linked : undefined);
     if (url) latest.set(url, round);
   }
-  return linkedPrs(doc, anchor).filter(pr => pr.state === 'OPEN' && ownedBy(pr, anchor) && (latest.has(pr.url) || !reviewedElsewhere(doc, beadId, pr)))
+  return linked.filter(pr => pr.state === 'OPEN' && ownedBy(pr, anchor) && (latest.has(pr.url) || !reviewedElsewhere(doc, beadId, pr)))
     .map(pr => ({ ...prState(pr, latest.get(pr.url)), roundRef: latest.get(pr.url) || null }));
 }
 
 function reviewedElsewhere(doc, beadId, pr) {
   const others = new Set(Object.values(doc.reviews || {}).filter(r => r.workBeadId !== beadId && linkedTo(pr, r)).map(r => r.workBeadId));
-  return [...others].some(other => reviewRounds(doc, other).some(round => roundSubject(doc, round) === pr.url));
+  return [...others].some(other => {
+    const rounds = reviewRounds(doc, other);
+    const linked = rounds.length ? linkedPrs(doc, rounds[0].review) : [];
+    return rounds.some(round => roundSubject(doc, round, round.review.cellId === rounds[0].review.cellId ? linked : undefined) === pr.url);
+  });
 }
 
 export function staleApprovals(doc, beadId, states = prReviewStates(doc, beadId)) {
