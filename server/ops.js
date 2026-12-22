@@ -9,7 +9,7 @@ import { storedRole, apiRole, holdsBead } from './bead-sessions.js';
 import { REGION_LAYOUT_VERSION } from './region-migration.js';
 import crypto from 'node:crypto';
 import { assertCurrent } from './lifetime.js';
-import { latestRoundFor, openReview } from './review-state.js';
+import { latestRoundFor, linkedToBead, openReview } from './review-state.js';
 import { humanWaitText, hasOpenRequest, HUMAN_WAIT_WARNING } from './human-wait.js';
 import { ADMISSION_LOCK, checkAdmission, clusterWorkRefusal, exportedGraph, capacity, RESERVED_LAUNCH_STATES } from './admission.js';
 import { newId } from './metadata-store.js';
@@ -861,8 +861,9 @@ function requireApprovedMergeHead(rt, cellId, beadId, evidence) {
     if (!['github.com', 'www.github.com'].includes(url.hostname.toLowerCase()) || !/^\/psjamesh\/agent-wrangler-hive\/pull\/\d+(?:\/.*)?$/i.test(url.pathname)) continue;
     const doc = rt.metadata.read();
     const prUrl = `https://github.com${url.pathname.match(/^\/[^/]+\/[^/]+\/pull\/\d+/i)[0]}`;
-    const round = latestRoundFor(doc, beadId, Object.keys(doc.prLabels || {}).find(u => u.toLowerCase() === prUrl.toLowerCase()) || prUrl);
-    const latest = round ? { state: round.state, verdict: round.verdict, commit: round.commit } : Object.values(doc.reviews || {})
+    const known = Object.keys(doc.prLabels || {}).find(u => u.toLowerCase() === prUrl.toLowerCase()) || prUrl;
+    const round = latestRoundFor(doc, beadId, known);
+    const latest = round ? { state: round.state, verdict: round.verdict, commit: round.commit } : linkedToBead(doc, beadId, known) ? null : Object.values(doc.reviews || {})
       .filter(r => r.cellId === cellId && r.workBeadId === beadId)
       .sort((a, b) => (a.updatedAt || a.createdAt || 0) - (b.updatedAt || b.createdAt || 0)).at(-1);
     const approvedCommit = latest?.commit;

@@ -143,3 +143,25 @@ test('the cell detail names each PR review state', () => {
   assert.equal(prReviewWords({ state: 'unreviewed' }), 'not reviewed');
   assert.equal(prReviewWords({ state: 'changes_requested' }), 'changes requested');
 });
+
+test('an approval already stale in a history round keeps its baseline and is not compared', async t => {
+  const { createApprovalFollow } = await import('../server/approval-follow.js');
+  const f = fixture(t, [[1, MOVED, { previousHeads: [A] }], [2, B]]);
+  f.review('r', { state: 'approved', round: 2, ...f.approval(B, f.now - 1000), history: [{ round: 1, ...f.approval(A, f.now - 2000) }] });
+  let comparisons = 0;
+  const follow = createApprovalFollow({ runtime: f.rt, host: f.host, compare: async () => { comparisons++; throw Object.assign(new Error('moved'), { code: 'moved' }); } });
+  await follow.run();
+  assert.equal(f.rt.metadata.read().reviews.r.follow.state, 'baseline');
+  await follow.run();
+  assert.equal(comparisons, 0);
+});
+
+test('a merge-wait handoff for an unreviewed PR never borrows another PR approval', async t => {
+  const { mergeWaitSubject } = await import('../server/merge-wait.js');
+  const f = fixture(t, [[1, A], [2, B]]);
+  f.review('r', { state: 'approved', ...f.approval(A, f.now - 1000) });
+  const handoff = url => mergeWaitSubject(f.rt.metadata.read(), { id: 'work', evidence: [{ kind: 'merge-wait', url, at: new Date(f.now).toISOString() }] });
+  assert.equal(handoff(PR(2)).review, null);
+  assert.equal(handoff(PR(1)).review.commit, A);
+  assert.equal(handoff(PR(1)).head, A);
+});

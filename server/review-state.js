@@ -54,6 +54,11 @@ export function inferPrUrl(doc, review, commit) {
   return seen.length === 1 ? seen[0].url : null;
 }
 
+export function linkedToBead(doc, beadId, url) {
+  const pr = url && doc.prLabels?.[url];
+  return Boolean(pr && (pr.associations ? pr.associations.some(a => a.beadId === beadId) : pr.beadIds?.includes(beadId)));
+}
+
 export function latestRoundFor(doc, beadId, url) {
   return reviewRounds(doc, beadId).filter(round => roundSubject(doc, round) === url).at(-1) || null;
 }

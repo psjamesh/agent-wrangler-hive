@@ -1,4 +1,4 @@
-import { approvedHead, beadApprovalStale, currentReview, latestRoundFor, prReviewStates, reviewRounds, roundSubject } from './review-state.js';
+import { approvedHead, beadApprovalStale, currentReview, latestRoundFor, linkedToBead, prReviewStates, reviewRounds, roundSubject } from './review-state.js';
 import { originTopic } from './conversation.js';
 import { normalizeIssue } from './bead-model.js';
 import { safeDeliver } from './sessions.js';
@@ -29,7 +29,7 @@ export function mergeWaitSubject(doc, bead) {
   const latest = reviewRounds(doc, bead.id).filter(r => r.state === 'approved').at(-1) || null;
   const url = prFor(doc, bead, evidence, latest);
   const round = url ? latestRoundFor(doc, bead.id, url) : null;
-  const fallback = round ? null : currentReview(doc, bead.id);
+  const fallback = round || linkedToBead(doc, bead.id, url) ? null : currentReview(doc, bead.id);
   const decided = round || (fallback && reviewRounds(doc, bead.id).filter(r => r.review.id === fallback.id).at(-1)) || null;
   const approved = decided?.state === 'approved' && decided.verdict?.value === 'approved' ? decided : null;
   const record = url ? doc.prLabels?.[url] : null;

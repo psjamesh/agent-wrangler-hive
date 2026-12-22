@@ -3172,6 +3172,9 @@ test('a cell with several PRs keeps each review round, verdict and merge gate wi
   assert.deepEqual(fields.reviewPrs.map(pr => [pr.url, pr.state, pr.commit]), [[FOLLOW_PR, 'approved', OLD_HEAD], [SECOND_PR, 'approved', SECOND_HEAD]]);
   const merge = (url, head) => updateBead(f.rt, f.actor(), { bead_id: 'a', add_evidence: [{ kind: 'merge', label: 'PR merged', url, merged_head: head }] });
   await assert.rejects(merge(SECOND_PR, OLD_HEAD), /approved review commit of that PR/);
+  const THIRD_PR = 'https://github.com/psjamesh/agent-wrangler-hive/pull/324';
+  f.rt.metadata.mutate(d => { d.prLabels[THIRD_PR] = { url: THIRD_PR, state: 'OPEN', headSha: '8'.repeat(40), stateCheckedAt: Date.now(), associations: linked('a') }; });
+  await assert.rejects(merge(THIRD_PR, SECOND_HEAD), /approved review commit of that PR/, 'an unreviewed linked PR cannot use another PR approval');
   await merge(FOLLOW_PR, OLD_HEAD);
   await merge(SECOND_PR, SECOND_HEAD);
 });

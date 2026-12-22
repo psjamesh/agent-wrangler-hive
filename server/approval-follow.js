@@ -175,7 +175,7 @@ export function createApprovalFollow({ runtime: rt, host, compare = compareRebas
       return;
     }
     for (const item of staleApprovals(rt)) {
-      const saved = savedFollow(item.review, item.pr.head);
+      const saved = savedFollow(item.round, item.pr.head);
       if (inflight.has(item.key) || (saved && (!['checking', 'reopening'].includes(saved.state) || saved.owner === rt.metadata.epoch))) continue;
       const resume = saved?.state === 'reopening';
       if (!setFollow(rt, item.review.id, item.key, resume ? { state: 'checking', owner: rt.metadata.epoch } : { state: 'checking', prUrl: item.pr.url, to: item.pr.head, owner: rt.metadata.epoch })) continue;
