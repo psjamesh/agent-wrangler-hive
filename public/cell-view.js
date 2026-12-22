@@ -38,6 +38,13 @@ const BEAD_SIZE = 60;
 // Titles come first: 9.5px semibold (the readable floor), wrapped by the
 // map to the hexagon's real width at each line, with metadata kept to marks.
 const TITLE_PX = 9.5;
+export function prReviewWords(pr) {
+  if (pr.state === 'approved') return pr.commit ? `approved at ${pr.commit.slice(0, 7)}` : 'approved';
+  if (pr.state === 'stale') return `stale: ${pr.text}`;
+  if (pr.state === 'unreviewed') return 'not reviewed';
+  return String(pr.state).replaceAll('_', ' ');
+}
+
 // One primary mark per item, by priority: an attached agent waiting for
 // someone's input, then a recorded closure, then an agent busy on open work
 // (or calmly running a background job after its turn ended), then review activity, untracked started work, a pending CI wait, proposed ideas, waiting on prerequisites, then deferred. Anything
@@ -382,6 +389,7 @@ function beadDetails(ctx, cell) {
     bound.length ? h('div', { class: 'hive-row' }, h('strong', {}, 'Other attached agents: '), bound.map((b) => sessionButton(ctx, b.sessionId, ` (${b.role})`))) : null,
     waits.length ? h('div', { class: 'hive-row' }, h('strong', {}, 'Waiting on: '), waits.map(link)) : null,
     bead.review ? h('div', { class: 'hive-row' }, h('strong', {}, `Review: ${String(bead.reviewState).replaceAll('_', ' ')}${bead.reviewStale ? ` (${bead.reviewStale.text})` : ''}. `), detail.bead?.review?.summary || bead.review.summary || '', bead.review.reviewerSessionId ? sessionButton(ctx, bead.review.reviewerSessionId, ' (reviewer)') : null) : null,
+    detail.bead?.reviewPrs?.length > 1 ? h('div', { class: 'hive-row', 'data-review-prs': bead.id }, h('strong', {}, 'Review by PR: '), detail.bead.reviewPrs.map((pr, i) => h('span', {}, i ? '; ' : '', h('a', { href: pr.url, target: '_blank', rel: 'noopener noreferrer' }, `#${pr.url.split('/').at(-1)}`), ` ${prReviewWords(pr)}`))) : null,
     recordedWait(bead) ? h('div', { class: 'hive-row' }, h('strong', {}, 'Waiting for: '), recordedWait(bead)) : null,
     full.nextAction ? h('div', { class: 'hive-row' }, h('strong', {}, 'Next: '), full.nextAction) : null,
     dependents.length ? h('div', { class: 'hive-row' }, h('strong', {}, 'Needed by: '), dependents.map(link)) : null,

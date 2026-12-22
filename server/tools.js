@@ -109,6 +109,7 @@ function schemaContext(z) {
   const reviewArgs = {
     reviewer_session_id: z.string().min(1).max(200).optional().describe('Retained reviewer already bound to this cell. With a new commit after approved or changes_requested, opens a fresh round and mails that session without launching another. Cannot be combined with agent, model, effort, override_reason or codex_approval.'),
     commit: z.string().min(1).max(80).optional().describe('SHA to review (role review).'),
+    pr_url: z.string().min(1).max(2000).optional().describe('Role review: the PR the commit belongs to, when the cell has several PRs. Omit to infer it from the commit.'),
     override_reason: z.string().min(1).max(1000).optional().describe('Queen/coordinator only: required to use an agent, model or effort other than the hive review policy for a review. Recorded on the review.'),
   };
 
@@ -616,9 +617,9 @@ export const spawnWorkerTool = hiveTool({
   description: 'Launch a tracked session attached to a cell, with a role: work (default), review or helper. Work sessions in git repositories always use a worktree; omitted worktree defaults to { auto: true } and cannot opt out. Review/helper launches and non-git folders are unchanged. Codex sessions use the hive Codex approvals setting; Use my Codex config leaves core defaults unchanged and permits a launch override; codex_approval accepts on-request or never and is ignored for other agents. It cannot be supplied with reviewer_session_id. The queen/coordinator may launch all three roles. The session holding the cell\'s claim may launch review or helper sessions for that cell only (never another work session). Helpers require a live holder, bind to the cell, keep its capacity slot until they end even if the holder releases, and cannot claim cells, launch sessions or give review verdicts. work reserves the cell and global capacity and launches a worker already claimed and bound. review launches a reviewer bound to the cell on the hive review policy (cell.review_policy: a primary and a secondary config, chosen so the reviewer\'s provider differs from the builder\'s, else the primary with sameProvider noted); agent/model/effort are ignored for a holder, and the queen/coordinator may differ only with override_reason, which is recorded. For a retained reviewer, pass reviewer_session_id and a new commit after approved or changes_requested: opens a new round, preserves earlier receipts and mails that reviewer without launching a session. Omit reviewer_session_id to launch a new reviewer. Review sessions share the cell\'s capacity slot. The queen is told when a review session starts. An uncertain launch keeps its reservation; reconcile it instead of launching again. Launch independent advisor or investigation work on its own cell here; sessions started with spawn_session, spawn_workflow, schedule_session or update_schedule are untracked.',
   inputSchema: ({ z, workerArgs, reviewArgs }) => ({ ...workerArgs, ...reviewArgs, role: z.enum(['work', 'review', 'helper']).optional() }),
 }, ({ rt, host, actor, args }) => {
-  const { role = 'work', commit, override_reason, reviewer_session_id, ...rest } = args;
-  if (role !== 'review' && (commit !== undefined || override_reason !== undefined || reviewer_session_id !== undefined)) throw new ops.HiveError('commit, override_reason and reviewer_session_id apply only to role review.');
-  if (role === 'review') return requestReview(rt, host, actor, { ...rest, commit, override_reason, reviewer_session_id });
+  const { role = 'work', commit, override_reason, reviewer_session_id, pr_url, ...rest } = args;
+  if (role !== 'review' && (commit !== undefined || override_reason !== undefined || reviewer_session_id !== undefined || pr_url !== undefined)) throw new ops.HiveError('commit, pr_url, override_reason and reviewer_session_id apply only to role review.');
+  if (role === 'review') return requestReview(rt, host, actor, { ...rest, commit, override_reason, reviewer_session_id, pr_url });
   return spawnWorker(rt, host, actor, rest, { role: role === 'helper' ? 'investigator' : 'worker' });
 });
 
@@ -636,8 +637,8 @@ export const requestReviewTool = hiveTool({
 
 export const reviewVerdictTool = hiveTool({
   name: 'hive_review_verdict',
-  description: 'Only the current bound reviewer may give a verdict on this work cell. Records evidence and ends the review wait without closing the work or changing the builder\'s claim. changes_requested returns findings to the builder. Retry only the same verdict if its receipt was interrupted. After changes_requested, the same reviewer may record a new round with a different `commit` (the reviewed SHA); earlier rounds stay in history. While round 2 or later is in review, commit is required and must match that round’s commit. The same commit cannot take a conflicting verdict.',
-  inputSchema: ({ z, beadId }) => ({ bead_id: beadId, verdict: z.enum(['approved', 'changes_requested']), summary: z.string().min(1).max(20000), commit: z.string().min(1).max(80).optional() }),
+  description: 'Only the current bound reviewer may give a verdict on this work cell. Records evidence and ends the review wait without closing the work or changing the builder\'s claim. changes_requested returns findings to the builder. Retry only the same verdict if its receipt was interrupted. After changes_requested, the same reviewer may record a new round with a different `commit` (the reviewed SHA); earlier rounds stay in history. While round 2 or later is in review, commit is required and must match that round’s commit. The same commit cannot take a conflicting verdict. On a cell with several PRs each PR keeps its own latest verdict, and an approval is only compared with the head of the PR it names.',
+  inputSchema: ({ z, beadId }) => ({ bead_id: beadId, verdict: z.enum(['approved', 'changes_requested']), summary: z.string().min(1).max(20000), commit: z.string().min(1).max(80).optional(), pr_url: z.string().min(1).max(2000).optional().describe('The PR this verdict is for, when the cell has several PRs. Omit to use the requested PR or infer it from the commit.') }),
 }, ({ rt, host, actor, args }) => reviewVerdict(rt, host, actor, args));
 
 export const cancelReviewTool = hiveTool({
