@@ -252,3 +252,21 @@ test('the outer client render key follows activity projections without capacity 
   cell.workActivity = [{ beadId: 'work', reason: 'Held, not working; CI wait' }];
   assert.notEqual(signature(hive), idle);
 });
+
+test('the outer client render key follows a queen model, effort or approved-list change', () => {
+  const code = client.slice(client.indexOf('function signature('), client.indexOf('export function captureFocus'));
+  const settings = {};
+  const signature = vm.runInNewContext(code + '; signature', {
+    state: { uiVersion: 0, pending: new Map(), placements: [], api: { settings: () => settings } },
+    beeLevel: () => 0, capacityLimit: () => 8, waitingGraphKey: () => '',
+  });
+  const hive = { cells: { cell: { id: 'cell', taskId: 'task', queenSessionId: 'q' } }, beads: {}, backend: {}, revision: 1, metaVersion: 1 };
+  const queen = { sessionId: 'q', status: 'idle', agent: 'claude', model: 'opus', effort: 'high' };
+  const graph = { sessions: [queen], tasks: { assignments: { q: 'task' } } };
+  const seen = new Set([signature(hive, graph)]);
+  queen.currentModel = 'claude-sonnet-5-6'; seen.add(signature(hive, graph));
+  queen.effort = 'low'; seen.add(signature(hive, graph));
+  queen.model = 'sonnet'; seen.add(signature(hive, graph));
+  settings.queenModels = 'sonnet'; seen.add(signature(hive, graph));
+  assert.equal(seen.size, 5);
+});

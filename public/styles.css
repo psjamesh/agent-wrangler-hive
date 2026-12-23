@@ -1398,8 +1398,8 @@ span.hive-bead-reference { text-decoration: underline dotted; text-underline-off
 .hive-pill-btn { background: transparent; }
 .hive-queen-model-flag { margin-left: 6px; font-size: 0.85em; font-weight: 600; }
 .hive-queen-model-note { flex-basis: 100%; margin: 4px 0 0; color: var(--warn-fg, var(--fg)); }
-.hive-queen-model-flag.is-unrated { font-weight: 400; color: var(--fg-muted, var(--fg)); }
-.hive-queen-model-note.is-unrated { color: var(--fg-muted, var(--fg)); }
+.hive-queen-model-flag.is-premium { font-weight: 400; color: var(--fg-muted, var(--fg)); }
+.hive-queen-model-note.is-premium { color: var(--fg-muted, var(--fg)); }
 
 .hive-cellhead .hive-attention { max-height: 30vh; overflow: auto; }
 

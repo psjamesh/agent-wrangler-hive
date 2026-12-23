@@ -96,6 +96,14 @@ export function createManifest({ dir }) {
       label: 'Patterns on sub-clusters',
       help: 'Draws a faint pattern over sub-cluster cells. Default off: sub-clusters are told apart by a subtle colour shift.',
     }, {
+      key: 'queenModels',
+      hidden: true,
+      type: 'text',
+      label: 'Approved queen models',
+      help: 'Model families queens should run, separated by commas. An entry matches any model id that contains its words, so new versions still match. Empty means opus, sol.',
+      placeholder: 'opus, sol',
+      maxLength: 512,
+    }, {
       key: 'beeLevel',
       type: 'number',
       label: 'Number of bees',

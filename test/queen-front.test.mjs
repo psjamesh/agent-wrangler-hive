@@ -1,119 +1,99 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import { launchQueen } from '../server/sessions.js';
 import { configHandlers } from '../server/handlers.js';
-import { readQueenRatings, readAgentRatings } from '../server/queen-front.js';
-import { queenAgents as catalog, queenFrontRows, fakeFront, queenRatingsFor } from './helpers/agents.mjs';
-import { QUEEN_MIN_QUALITY, QUEEN_QUALITY_MARGIN, queenDefault, queenRating, withQueenDefault } from '../public/queen-front.js';
+import { queenAgents as catalog } from './helpers/agents.mjs';
+import { DEFAULT_QUEEN_MODELS, modelMatches, queenDefault, queenModelList, queenRating, withQueenDefault } from '../public/queen-front.js';
 
-function fixture({ list = async () => catalog(), front = fakeFront() } = {}) {
+function fixture({ list = async () => catalog(), setting } = {}) {
   let doc = { cells: { cell: { id: 'cell', taskId: 'task', enabled: true, queenGeneration: 0, queens: [] } }, launches: {}, bindings: {} };
-  const rt = { pendingParticipants: new Map(), metadata: { read: () => doc, cell: (id) => doc.cells[id], mutate(fn) { const d = structuredClone(doc); fn(d); doc = d; } }, changed() {}, log() {}, boardProjection: () => ({}) };
+  const rt = { pendingParticipants: new Map(), setting: (key) => (key === 'queenModels' ? setting : undefined), metadata: { read: () => doc, cell: (id) => doc.cells[id], mutate(fn) { const d = structuredClone(doc); fn(d); doc = d; } }, changed() {}, log() {}, boardProjection: () => ({}) };
   const spawned = [];
   const host = { stores: { hive: rt }, tasks: { get: (id) => ({ name: id }) }, sessions: { get: () => null, list: () => [], spawn: async (opts) => { spawned.push(opts); return { sessionId: `s${spawned.length}` }; } } };
-  if (list || front) host.agents = { ...(list ? { list } : {}), ...(front ? { front } : {}) };
+  if (list) host.agents = { list };
   return { rt, host, spawned, last: () => spawned.at(-1) };
 }
 
 const launch = (f, args) => launchQueen(f.rt, f.host, { cellId: 'cell', ...args });
-const ratings = queenRatingsFor();
-const withAstra = queenRatingsFor([...queenFrontRows(), { agent: 'codex', model: 'gpt-6.1-sol', effort: 'xhigh', quality: 70, usd: 3, minutes: 30 }]);
 
-test('no model names are stored in the queen policy', () => {
-  const source = fs.readFileSync(new URL('../public/queen-front.js', import.meta.url), 'utf8') + fs.readFileSync(new URL('../server/queen-front.js', import.meta.url), 'utf8');
-  assert.doesNotMatch(source, /opus|sonnet|haiku|fable|gpt-|sol\b|astra|luna/i);
-  assert.equal(QUEEN_QUALITY_MARGIN, 25);
-  assert.equal(QUEEN_MIN_QUALITY, 55);
+test('the approved list defaults to Opus and Sol, and parses commas and new lines', () => {
+  assert.deepEqual(DEFAULT_QUEEN_MODELS, ['opus', 'sol']);
+  for (const blank of [undefined, null, '', ' , \n', [], 42]) assert.deepEqual(queenModelList(blank), ['opus', 'sol']);
+  assert.deepEqual(queenModelList('opus, sonnet\nsol, opus'), ['opus', 'sonnet', 'sol']);
+  assert.deepEqual(queenModelList([' fable ', '', 'fable']), ['fable']);
 });
 
-test('the default is the cheapest offered setting that would not be flagged', () => {
-  assert.deepEqual(queenDefault(ratings, catalog(), 'claude'), { model: 'opus', effort: 'medium', quality: 55 });
-  assert.deepEqual(queenDefault(withAstra, catalog(), 'codex'), { model: 'gpt-6.1-sol', effort: 'xhigh', quality: 70 });
-  assert.equal(queenDefault(ratings, catalog(), 'gemini'), null);
-  assert.equal(queenDefault(null, catalog(), 'claude'), null);
+test('entries match model families, so new versions match and lookalikes do not', () => {
+  assert(modelMatches('claude-opus-5-5', ['opus']));
+  assert(modelMatches('claude-opus-6-0-20270101', ['opus']));
+  assert(modelMatches('Opus', ['opus']));
+  assert(!modelMatches('opusplan', ['opus']));
+  assert(modelMatches('gpt-6.1-sol', ['sol']));
+  assert(modelMatches('gpt-7-sol', ['sol']));
+  assert(!modelMatches('gpt-6-solar', ['sol']));
+  assert(modelMatches('gpt-6.1-sol', ['gpt-6.1-sol']));
+  assert(!modelMatches('gpt-6-sol', ['gpt-6.1-sol']));
+  assert(!modelMatches('claude-sonnet-5-5', ['opus', 'sol']));
+  assert(!modelMatches('', ['opus']));
+  assert(!modelMatches('claude-opus-5-5', null));
 });
 
-test('Terra is never a default, and an agent whose best is under the floor gets none', () => {
-  assert.equal(queenDefault(ratings, catalog(), 'codex'), null);
-  assert.deepEqual(withQueenDefault(ratings, catalog(), 'codex', {}), { model: '', effort: '' });
-});
-
-test('a setting the catalog does not offer is skipped for the next cheapest', () => {
-  const noMedium = catalog().map((a) => a.id === 'claude' ? { ...a, models: a.models.map((m) => m.value === 'opus' ? { ...m, efforts: ['high', 'xhigh'] } : m) } : a);
-  assert.deepEqual(queenDefault(ratings, noMedium, 'claude'), { model: 'opus', effort: 'high', quality: 62 });
+test('the default is the first approved catalog model at medium effort', () => {
+  assert.deepEqual(queenDefault(null, catalog(), 'claude'), { model: 'opus', effort: 'medium' });
+  assert.deepEqual(queenDefault(null, catalog(), 'codex'), { model: 'gpt-6.1-sol', effort: 'medium' });
+  assert.equal(queenDefault(null, catalog(), 'gemini'), null);
+  assert.equal(queenDefault(null, null, 'claude'), null);
+  assert.deepEqual(queenDefault('sonnet', catalog(), 'claude'), { model: 'sonnet', effort: 'medium' });
+  const highOnly = catalog().map((a) => a.id === 'claude' ? { ...a, models: a.models.map((m) => m.value === 'opus' ? { ...m, efforts: ['high', 'xhigh'] } : m) } : a);
+  assert.deepEqual(queenDefault(null, highOnly, 'claude'), { model: 'opus', effort: 'high' });
   const noOpus = catalog().map((a) => a.id === 'claude' ? { ...a, models: a.models.filter((m) => m.value !== 'opus') } : a);
-  assert.deepEqual(queenDefault(ratings, noOpus, 'claude'), { model: 'fable', effort: 'high', quality: 75 });
-  const nothing = catalog().map((a) => a.id === 'claude' ? { ...a, models: a.models.filter((m) => !['opus', 'fable'].includes(m.value)) } : a);
-  assert.equal(queenDefault(ratings, nothing, 'claude'), null);
+  assert.equal(queenDefault(null, noOpus, 'claude'), null);
 });
 
-test('readQueenRatings reads one front per model, excludes Terra and keeps dominated settings', async () => {
-  const calls = [];
-  const out = await readQueenRatings({ agents: { front: fakeFront(queenFrontRows(), calls) } }, catalog());
-  assert.equal(out.read, '2026-12-14');
-  assert.deepEqual(out.agents.claude.map((r) => `${r.model}/${r.effort}`).sort(), ['fable/high', 'fable/xhigh', 'haiku/high', 'opus/high', 'opus/low', 'opus/medium', 'opus/xhigh', 'sonnet/high', 'sonnet/medium']);
-  assert.deepEqual(out.agents.codex.map((r) => r.model), ['gpt-6-luna']);
-  assert(calls.every((c) => c.agents.length === 1));
-  assert.equal(calls.filter((c) => c.agents[0] === 'claude').length, 5);
-  assert.equal(calls.filter((c) => c.agents[0] === 'codex').length, 2);
-  assert(calls.filter((c) => c.agents[0] === 'claude').every((c) => c.excludeModels.length === 4));
+test('withQueenDefault keeps a chosen model and fills effort only for the default model', () => {
+  assert.deepEqual(withQueenDefault(null, catalog(), 'claude', {}), { model: 'opus', effort: 'medium' });
+  assert.deepEqual(withQueenDefault(null, catalog(), 'claude', { model: 'sonnet' }), { model: 'sonnet', effort: '' });
+  assert.deepEqual(withQueenDefault(null, catalog(), 'claude', { effort: 'high' }), { model: 'opus', effort: 'high' });
+  assert.deepEqual(withQueenDefault(null, catalog(), 'gemini', {}), { model: '', effort: '' });
 });
 
-test('readQueenRatings keeps one row per setting when the host repeats rows', async () => {
-  const out = await readQueenRatings({ agents: { front: async () => ({ front: queenFrontRows() }) } }, catalog());
-  assert.equal(out.agents.claude.length, 9);
-});
-
-test('readQueenRatings and readAgentRatings tolerate a missing or failing front', async () => {
-  assert.equal(await readQueenRatings({ agents: {} }, catalog()), null);
-  assert.deepEqual(await readQueenRatings({ agents: { front: async () => { throw new Error('offline'); } } }, catalog()), { read: null, agents: {} });
-  assert.equal(await readAgentRatings({ agents: { front: async () => { throw new Error('offline'); } } }, catalog(), 'claude'), null);
-  assert.equal(await readAgentRatings({ agents: { front: () => new Promise(() => {}) } }, catalog(), 'claude', { timeoutMs: 5 }), null);
-  const calls = [];
-  const out = await readAgentRatings({ agents: { front: fakeFront(queenFrontRows(), calls) } }, catalog(), 'codex');
-  assert.deepEqual(calls, [{ agents: ['codex'], excludeModels: ['gpt-6.1-terra'] }]);
-  assert.deepEqual(out.agents.codex.map((r) => r.model), ['gpt-6-luna']);
-});
-
-test('a queen launched with no model or effort gets the default setting', async () => {
+test('a queen launched with no model or effort gets the default', async () => {
   const f = fixture();
   await launch(f, {});
   assert.deepEqual([f.last().agent, f.last().model, f.last().effort], ['claude', 'opus', 'medium']);
 });
 
-test('an explicit weaker model launches as chosen, with its effort left alone', async () => {
+test('a saved approved list changes the launch default', async () => {
+  const f = fixture({ setting: 'sonnet, opus' });
+  await launch(f, {});
+  assert.deepEqual([f.last().model, f.last().effort], ['sonnet', 'medium']);
+});
+
+test('a Codex queen defaults to Sol', async () => {
+  const f = fixture();
+  await launch(f, { agent: 'codex' });
+  assert.deepEqual([f.last().agent, f.last().model, f.last().effort], ['codex', 'gpt-6.1-sol', 'medium']);
+});
+
+test('an explicit model launches as chosen, with its effort left alone', async () => {
   const f = fixture();
   await launch(f, { agent: 'claude', model: 'sonnet' });
   assert.equal(f.last().model, 'sonnet');
   assert.equal('effort' in f.last(), false);
+  f.rt.metadata.mutate((d) => { for (const l of Object.values(d.launches)) l.state = 'launched'; });
   await launch(f, { agent: 'claude', model: 'haiku', effort: 'medium' });
   assert.deepEqual([f.last().model, f.last().effort], ['haiku', 'medium']);
 });
 
-test('an explicit effort on the default model is kept, and a missing one is filled', async () => {
+test('an agent with no approved model launches unchanged', async () => {
   const f = fixture();
-  await launch(f, { agent: 'claude', effort: 'xhigh' });
-  assert.deepEqual([f.last().model, f.last().effort], ['opus', 'xhigh']);
-  await launch(f, { agent: 'claude', model: 'opus' });
-  assert.equal(f.last().effort, 'medium');
-  await launch(f, { agent: 'claude', model: 'fable' });
-  assert.equal('effort' in f.last(), false);
-});
-
-test('agents with no measured setting over the floor launch unchanged', async () => {
-  const f = fixture();
-  await launch(f, { agent: 'codex' });
-  assert.deepEqual([f.last().agent, 'model' in f.last(), 'effort' in f.last()], ['codex', false, false]);
   await launch(f, { agent: 'gemini' });
-  assert.deepEqual([f.last().agent, 'model' in f.last()], ['gemini', false]);
+  assert.deepEqual([f.last().agent, 'model' in f.last(), 'effort' in f.last()], ['gemini', false, false]);
 });
 
 for (const [name, opts] of [
   ['missing catalog', { list: null }],
   ['failing catalog', { list: async () => { throw new Error('offline'); } }],
-  ['missing front', { front: null }],
-  ['failing front', { front: async () => { throw new Error('offline'); } }],
 ]) {
   test(`a ${name} launches the queen unchanged`, async () => {
     const f = fixture(opts);
@@ -135,9 +115,9 @@ test('the human launch handler applies the default and keeps explicit choices', 
   assert.equal('effort' in f.last(), false);
 });
 
-test('overlapping launches cannot both spawn while the front is read', async () => {
+test('overlapping launches cannot both spawn while the catalog is read', async () => {
   const resolvers = [];
-  const f = fixture({ front: (options) => new Promise((resolve) => resolvers.push(() => resolve(fakeFront()(options)))) });
+  const f = fixture({ list: () => new Promise((resolve) => resolvers.push(() => resolve(catalog()))) });
   const first = launch(f, {});
   const second = launch(f, {}).then(() => 'launched', (err) => err.message);
   await new Promise((r) => setImmediate(r));
@@ -149,9 +129,9 @@ test('overlapping launches cannot both spawn while the front is read', async () 
   assert.equal(f.last().model, 'opus');
 });
 
-test('a run that ends during the front read spawns nothing', async () => {
+test('a run that ends during the catalog read spawns nothing', async () => {
   let release;
-  const f = fixture({ front: (options) => new Promise((resolve) => { release = () => resolve(fakeFront()(options)); }) });
+  const f = fixture({ list: () => new Promise((resolve) => { release = () => resolve(catalog()); }) });
   let current = true;
   f.rt.metadata.lifetime = { assertCurrent() { if (!current) throw new Error('Hive restarted'); }, isCurrent: () => current };
   const pending = launch(f, {});
@@ -162,76 +142,81 @@ test('a run that ends during the front read spawns nothing', async () => {
   assert.equal(f.spawned.length, 0);
 });
 
-const rate = (session, r = ratings) => queenRating({ agent: 'claude', ...session }, r, catalog());
+const rate = (session, list) => queenRating({ agent: 'claude', ...session }, catalog(), list);
 
-test('a queen within the margin of the best is not flagged', () => {
-  assert.equal(rate({ model: 'fable', effort: 'xhigh' }).state, 'strong');
-  assert.equal(rate({ model: 'opus', effort: 'xhigh' }).state, 'strong');
-  assert.equal(rate({ model: 'opus', effort: 'medium' }).state, 'strong');
-  assert.equal(rate({ model: 'opus', effort: 'high' }).state, 'strong');
-  assert.equal(rate({ currentModel: 'claude-fable-5-2', effort: 'high' }).state, 'strong');
-});
-
-test('a queen rated clearly below the best is flagged with its figures', () => {
-  const sonnetHigh = rate({ model: 'sonnet', effort: 'high' });
-  assert.deepEqual([sonnetHigh.state, sonnetHigh.quality, sonnetHigh.best, sonnetHigh.marker], ['weak', 42, 78, 'rated 42 vs 78']);
-  assert.match(sonnetHigh.text, /runs sonnet at high effort, rated 42 against 78\. Queens should run on a strong setting: Claude's best measured is 78/);
-  assert.equal(rate({ model: 'opus', effort: 'low' }).marker, 'rated 37 vs 78');
-  const observed = rate({ model: 'opus', effort: 'high', currentModel: 'claude-sonnet-5-5' });
-  assert.deepEqual([observed.state, observed.quality, observed.marker], ['weak', 42, 'rated 42 vs 78']);
-});
-
-test('the recorded effort falls back to the model\'s automatic effort', () => {
-  assert.equal(rate({ model: 'sonnet' }).quality, 28);
-  assert.equal(rate({ model: 'haiku', effort: 'high' }).quality, 24);
-  assert.equal(rate({ model: 'opus' }).state, 'strong');
-});
-
-test('an unmeasured setting whose model is rated well below the best is flagged at most', () => {
-  const s = rate({ model: 'sonnet', effort: 'max' });
-  assert.deepEqual([s.state, s.quality, s.atMost, s.marker], ['weak', 42, true, 'rated at most 42 vs 78']);
-});
-
-test('a dated observed id rates as its catalog model and overrides the recorded launch', () => {
-  for (const model of ['sonnet', 'opus', null]) {
-    const s = rate({ model, currentModel: 'claude-sonnet-5-5-20260101', effort: 'high' });
-    assert.deepEqual([s.state, s.quality, s.marker], ['weak', 42, 'rated 42 vs 78']);
-    assert.match(s.text, /runs claude-sonnet-5-5-20260101 at high effort/);
-  }
-  assert.equal(rate({ model: 'opus', currentModel: 'claude-opus-5-5-20260101', effort: 'medium' }).state, 'strong');
-  assert.equal(rate({ currentModel: 'claude-sonnet-5-6-20260101', effort: 'high' }).state, 'unrated');
-  assert.equal(rate({ currentModel: 'claude-sonnet-5-5-2026', effort: 'high' }).state, 'unrated');
-});
-
-test('unmeasured settings show as not rated, not weak', () => {
-  for (const session of [{ model: 'opusplan' }, { model: 'fable', effort: 'low' }, { currentModel: 'claude-unknown-9' }]) {
+test('an approved model at medium or high effort is recommended', () => {
+  for (const session of [
+    { model: 'opus', effort: 'medium' },
+    { model: 'opus', effort: 'high' },
+    { model: 'opus' },
+    { currentModel: 'claude-opus-5-5', effort: 'medium' },
+    { currentModel: 'claude-opus-6-0-20270101', effort: 'high' },
+  ]) {
     const s = rate(session);
-    assert.equal(s.state, 'unrated');
-    assert.equal(s.marker, 'not rated');
-    assert.match(s.text, /has not rated/);
+    assert.deepEqual([s.state, s.marker], ['recommended', 'recommended'], JSON.stringify(session));
+    assert.match(s.text, /: recommended\.$/);
   }
-  assert.equal(queenRating({ agent: 'codex', model: 'gpt-6.1-sol', effort: 'high' }, ratings, catalog()).state, 'unrated');
+  const sol = queenRating({ agent: 'codex', model: 'gpt-6.1-sol', effort: 'high' }, catalog());
+  assert.equal(sol.state, 'recommended');
+  assert.equal(sol.text, 'This queen runs gpt-6.1-sol at high effort: recommended.');
 });
 
-test('an unset or Default model is flagged as unknown', () => {
-  for (const model of [null, '', 'default', 'Default']) {
-    const s = rate({ model });
-    assert.deepEqual([s.state, s.marker], ['unknown', 'model unknown']);
+test('Fable and Astra are premium, for exceptional work only', () => {
+  for (const session of [{ model: 'fable', effort: 'high' }, { model: 'fable', effort: 'low' }, { currentModel: 'claude-fable-5-2' }]) {
+    const s = rate(session);
+    assert.deepEqual([s.state, s.marker], ['premium', 'premium']);
+    assert.match(s.text, /a premium model for exceptional work only\. Queens should run an approved model \(opus, sol\) at medium or high effort\./);
+  }
+  assert.equal(queenRating({ agent: 'codex', currentModel: 'gpt-6.1-astra', effort: 'xhigh' }, catalog()).state, 'premium');
+});
+
+test('a premium model on the approved list at medium or high effort is recommended', () => {
+  assert.equal(rate({ model: 'fable', effort: 'high' }, 'opus, fable').state, 'recommended');
+});
+
+test('a model not on the list is not recommended, with the reason', () => {
+  const s = rate({ model: 'sonnet', effort: 'high' });
+  assert.deepEqual([s.state, s.reason, s.marker], ['not-recommended', 'not-approved', 'not recommended']);
+  assert.equal(s.text, 'This queen runs claude-sonnet-5-5 at high effort: not recommended, because claude-sonnet-5-5 is not on the approved queen models list. Queens should run an approved model (opus, sol) at medium or high effort.');
+  assert.equal(rate({ model: 'opusplan', effort: 'high' }).reason, 'not-approved');
+  assert.equal(queenRating({ agent: 'codex', model: 'gpt-6.1-terra', effort: 'medium' }, catalog()).reason, 'not-approved');
+});
+
+test('an approved model at low, xhigh or max effort is not recommended', () => {
+  for (const effort of ['low', 'xhigh', 'max']) {
+    const s = rate({ model: 'opus', effort });
+    assert.deepEqual([s.state, s.reason], ['not-recommended', 'effort']);
+    assert.match(s.text, new RegExp(`because it was launched at ${effort} effort\\.`));
   }
 });
 
-test('a rated setting under the floor is flagged even when it is the agent\'s best', () => {
-  const s = queenRating({ agent: 'codex', model: 'gpt-6-luna', effort: 'high' }, ratings, catalog());
-  assert.deepEqual([s.state, s.marker], ['weak', 'rated 15 < 55']);
-  assert.match(s.text, /below the queen minimum of 55/);
+test('an approved model at an effort Hive cannot see is not recommended', () => {
+  const s = queenRating({ agent: 'codex', model: 'gpt-6.1-sol' }, catalog());
+  assert.deepEqual([s.state, s.reason], ['not-recommended', 'unknown-effort']);
+  assert.match(s.text, /because Hive can't tell which effort it was launched at\./);
+  assert.equal(rate({ currentModel: 'claude-opus-9-9' }).reason, 'unknown-effort');
 });
 
-test('Terra rows never set the bar', () => {
-  const s = queenRating({ agent: 'codex', model: 'gpt-6.1-sol', effort: 'xhigh' }, queenRatingsFor([...queenFrontRows(), { agent: 'codex', model: 'gpt-6.1-sol', effort: 'xhigh', quality: 70, usd: 3, minutes: 30 }]), catalog());
-  assert.equal(s.state, 'strong');
+test('the observed model overrides the launch model', () => {
+  const s = rate({ model: 'opus', currentModel: 'claude-sonnet-5-5-20260101', effort: 'high' });
+  assert.deepEqual([s.state, s.reason], ['not-recommended', 'not-approved']);
+  assert.match(s.text, /runs claude-sonnet-5-5-20260101 at high effort/);
+  const back = rate({ model: 'sonnet', currentModel: 'claude-opus-5-5-20260101', effort: 'medium' });
+  assert.equal(back.state, 'recommended');
+  assert.equal(rate({ model: 'opus', currentModel: '<synthetic>', effort: 'medium' }).state, 'recommended');
 });
 
-test('agents the host does not measure are never flagged', () => {
-  assert.equal(queenRating({ agent: 'gemini', model: null }, ratings, catalog()), null);
-  assert.equal(rate({ model: 'sonnet' }, null), null);
+test('an unknown model is said plainly and is not recommended', () => {
+  for (const session of [{ model: null }, { model: '' }, { model: 'default' }, { model: 'Default' }, { currentModel: '<synthetic>' }]) {
+    const s = rate(session);
+    assert.deepEqual([s.state, s.reason, s.marker], ['not-recommended', 'unknown-model', 'not recommended']);
+    assert.match(s.text, /^This queen is not recommended, because Hive can't tell which model it is running\./);
+  }
+  assert.equal(queenRating(null, catalog()), null);
+});
+
+test('ratings work without a catalog', () => {
+  assert.equal(queenRating({ agent: 'claude', model: 'opus', effort: 'medium' }, null).state, 'recommended');
+  assert.equal(queenRating({ agent: 'claude', model: 'sonnet', effort: 'medium' }, null).reason, 'not-approved');
+  assert.equal(queenRating({ agent: 'gemini', model: 'gemini-pro' }, catalog()).reason, 'not-approved');
 });

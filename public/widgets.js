@@ -3,6 +3,8 @@ import { h, relativeTime } from './dom.js';
 import { taskName } from './model.js';
 import { queenDefault, withQueenDefault } from './queen-front.js';
 
+const queenModels = (api) => { try { return api?.settings?.()?.queenModels; } catch { return undefined; } };
+
 const STALE_PENDING_MS = 60000;
 
 // Notices are Agent Wrangler toasts, which cannot be withdrawn when the
@@ -114,18 +116,18 @@ export const field = (label, control, hint) => h('label', { class: 'hive-field' 
 export const errorNote = (error) => error ? h('p', { class: 'hive-dialog-error', role: 'alert' }, error) : null;
 
 // The launch a queen form makes: a missing model or effort is the agent's
-// best measured setting, as the server would apply it.
-export function queenLaunch(api, value, ratings) {
+// first approved queen model, as the server would apply it.
+export function queenLaunch(api, value) {
   const agents = agentOptions(api);
   const agent = value.agent || agents[0]?.id || '';
-  return { ...value, ...withQueenDefault(ratings, agents, agent, value) };
+  return { ...value, ...withQueenDefault(queenModels(api), agents, agent, value) };
 }
 
-export function launchFields(api, value, onChange, onPatch = onChange, ratings = null) {
+export function launchFields(api, value, onChange, onPatch = onChange) {
   const agents = agentOptions(api);
   const agent = value.agent || agents[0]?.id || '';
-  const tier = queenDefault(ratings, agents, agent);
-  const chosen = queenLaunch(api, value, ratings);
+  const tier = queenDefault(queenModels(api), agents, agent);
+  const chosen = queenLaunch(api, value);
   const models = agents.find((a) => a.id === agent)?.models || [];
   const efforts = agents.find((a) => a.id === agent)?.efforts || [];
   const presets = compactPresets(agents, agent);
@@ -142,8 +144,8 @@ export function launchFields(api, value, onChange, onPatch = onChange, ratings =
     agents.length ? field('Agent', h('select', { onchange: setAgent, 'data-focus-key': 'launch-agent' },
       agents.map((a) => h('option', { value: a.id, selected: a.id === agent }, a.label || a.id)))) : null,
     models.length ? field('Model', h('select', { onchange: set('model'), 'data-focus-key': 'launch-model' },
-      tier ? null : h('option', { value: '' }, 'Default'), models.map((m) => h('option', { value: m.value, selected: m.value === chosen.model }, `${m.label || m.value}${m.value === tier?.model ? ` (queen default, quality ${tier.quality})` : ''}`))),
-    tier ? 'Queens default to the cheapest setting on the model front that rates close to the agent\'s best. A setting rated well below it is flagged on the Queen control.' : null) : null,
+      tier ? null : h('option', { value: '' }, 'Default'), models.map((m) => h('option', { value: m.value, selected: m.value === chosen.model }, `${m.label || m.value}${m.value === tier?.model ? ' (queen default)' : ''}`))),
+    tier ? 'Queens default to the first approved queen model at medium effort. Other models are flagged on the Queen control.' : null) : null,
     efforts.length ? field('Effort', h('select', { onchange: set('effort'), 'data-focus-key': 'launch-effort' },
       tierEffort ? null : h('option', { value: '' }, 'Default'), efforts.map((e) => {
         const v = typeof e === 'string' ? e : e.value;
@@ -157,16 +159,16 @@ export function launchFields(api, value, onChange, onPatch = onChange, ratings =
 }
 
 // The core draft other extensions' dispatch fields validate against.
-export function launchDraft(api, value, ratings = null) {
+export function launchDraft(api, value) {
   const agent = value.agent || agentOptions(api)[0]?.id;
-  return Object.fromEntries(Object.entries({ agent, model: queenLaunch(api, value, ratings).model, cwd: value.cwd?.trim() }).filter(([, v]) => v));
+  return Object.fromEntries(Object.entries({ agent, model: queenLaunch(api, value).model, cwd: value.cwd?.trim() }).filter(([, v]) => v));
 }
 
 // One line describing what a launch with these settings will use.
-export function launchSummary(api, value, ratings = null) {
+export function launchSummary(api, value) {
   const agents = agentOptions(api);
   const a = agents.find((x) => x.id === (value.agent || agents[0]?.id)) || null;
-  const chosen = queenLaunch(api, value, ratings);
+  const chosen = queenLaunch(api, value);
   const model = a?.models?.find((m) => m.value === chosen.model);
   return [
     a ? a.label || a.id : 'default agent',
