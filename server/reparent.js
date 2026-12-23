@@ -123,7 +123,7 @@ export async function reparentBead(rt, host, { cellId, beadId, parentId, expecte
     const missed = [];
     for (const sessionId of told) {
       let out;
-      try { out = await safeDeliver(host, sessionId, mail, rt); } catch (err) { out = { state: 'failed', error: err.message }; }
+      try { out = await safeDeliver(host, sessionId, mail, rt, { type: 'info' }); } catch (err) { out = { state: 'failed', error: err.message }; }
       if (out?.state === 'delivered') continue;
       missed.push(sessionId);
       rt.log?.(`hive: telling ${sessionId} that ${id} moved ${out?.state === 'uncertain' ? 'could not be confirmed' : 'failed'}: ${out?.error || 'no result'}`);
@@ -132,7 +132,7 @@ export async function reparentBead(rt, host, { cellId, beadId, parentId, expecte
     const telling = !told.length ? '' : missed.length ? ` Telling ${missed.join(', ')} about the move failed or could not be confirmed${missed.length < told.length ? `; ${told.length - missed.length} of ${told.length} sessions were told` : ''}.` : ` ${sessions}`;
     const note = `[Hive] The human moved ${name(bead)} on the map from ${name(from, 'the hive goal')} to ${name(graph[dest] || beads[dest])}${across ? `, in another cluster${top && top.id !== dest ? ` (${name(top)})` : ''}` : ''}.${profile}${telling} No action needed unless this changes its plan.`;
     let delivery;
-    try { delivery = await notifyQueen(rt, host, cell, actor, note); } catch (err) { delivery = { state: 'failed', error: err.message }; }
+    try { delivery = await notifyQueen(rt, host, cell, actor, note, { type: missed.length ? 'action' : 'info' }); } catch (err) { delivery = { state: 'failed', error: err.message }; }
     if (delivery && delivery.state !== 'delivered') rt.log?.(`hive: telling the queen that ${id} moved ${delivery.state === 'uncertain' ? 'could not be confirmed' : 'failed'}: ${delivery.error || 'no result'}`);
     return delivery;
   };

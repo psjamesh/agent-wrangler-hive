@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { HiveRuntime } from '../server/runtime.js';
-import { createWatchdog, collectWatchdog } from '../server/watchdog.js';
+import { createWatchdog, collectWatchdog, digestType } from '../server/watchdog.js';
 import { syncCloseouts, queueCloseouts, resolveCloseout, closeoutContext } from '../server/closeouts.js';
 import { reconcileInactiveBindings } from '../server/tracking.js';
 import { bindSession } from '../server/ops.js';
@@ -287,4 +287,28 @@ test('a pending archive that never settles stops fencing and is marked uncertain
   const c = f.closeouts().find(x => x.sessionId === 'rev');
   assert.equal(c.state, 'pending');
   assert.equal(c.archive.state, 'uncertain');
+});
+
+test('on a host with info mail, a closeout digest is still action mail', async t => {
+  const f = fixture(t);
+  f.host.version = '2.9.0';
+  const info = [];
+  f.host.mail = { send: async (id, text, opts) => { info.push({ id, text, type: opts.type }); return { id: 'm' }; } };
+  finished(f);
+  f.beads.done.status = 'closed';
+  await f.watchdog.run();
+  f.advance(30 * MIN);
+  await f.watchdog.run();
+  assert.equal(info.length, 0);
+  assert.equal(f.sent.length, 1);
+  assert.match(f.sent[0].text, /hive_closeout_session/);
+});
+
+test('a digest is info only when every item is a notice or thread drift', () => {
+  const item = kind => ({ cellId: 'cell', flag: { kind } });
+  assert.equal(digestType([item('missing_helper_recovered'), item('blocked_status_migrated'), item('repeated_report')]), 'info');
+  assert.equal(digestType([item('missing_helper_recovered'), item('closeout_due')]), 'action');
+  assert.equal(digestType([item('missing_reservation_session')]), 'action');
+  assert.equal(digestType([item('stale_approval'), item('cross_topic_answers')]), 'action');
+  assert.equal(digestType([item('some_future_kind')]), 'action');
 });

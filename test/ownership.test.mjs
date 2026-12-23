@@ -3125,6 +3125,42 @@ for (const [name, result] of [['changed patches', { ...PURE, pure: false, output
   });
 }
 
+function withInfoMail(f) {
+  f.host.version = '2.9.0';
+  f.host.mail = { send: async (sid, text, opts) => { f.sent.push({ sid, text, type: opts.type }); return { id: 'm' }; } };
+  const deliver = f.host.deliver;
+  f.host.deliver = async (sid, text) => { const r = await deliver(sid, text); f.sent.at(-1).type = 'action'; return r; };
+}
+
+test('on a host with info mail, a carried approval tells the queen and builder by info mail', async () => {
+  const { f } = await approvedThenMoved();
+  withInfoMail(f);
+  await f.follow().run();
+  const notes = f.sent.filter(m => /No re-review needed/.test(m.text));
+  assert.ok(notes.length);
+  assert.ok(notes.every(m => m.type === 'info'));
+});
+
+test('on a host with info mail, a reopened round is info for the queen and action for the reviewer', async () => {
+  const { f, out } = await approvedThenMoved();
+  withInfoMail(f);
+  await f.follow({ ...PURE, pure: false }).run();
+  assert.equal(f.sent.find(m => m.sid === out.session_id).type, 'action');
+  assert.equal(f.sent.find(m => m.sid === 'queen' && /reopened review round 2/.test(m.text)).type, 'info');
+});
+
+test('on a host with info mail, a queen-run reopen whose reviewer mail is uncertain is action for the queen', async () => {
+  const { f, out } = await approvedThenMoved();
+  withInfoMail(f);
+  f.board.get('builder').archived = true;
+  const deliver = f.host.deliver;
+  f.host.deliver = async (sid, text) => { if (sid === out.session_id) throw new Error('reviewer unreachable'); return deliver(sid, text); };
+  await f.follow({ ...PURE, pure: false }).run();
+  const note = f.sent.find(m => m.sid === 'queen' && /reopened review round 2/.test(m.text));
+  assert.equal(note.type, 'action');
+  assert.match(note.text, /Reviewer mail uncertain: .*reviewer unreachable/);
+});
+
 test('a content change launches a new reviewer when none is retained', async () => {
   const { f, out, record } = await approvedThenMoved();
   f.board.get(out.session_id).archived = true;

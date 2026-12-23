@@ -39,7 +39,7 @@ async function bounded(host, sessionId, body, rt, timeoutMs) {
   let timer;
   try {
     return await Promise.race([
-      safeDeliver(host, sessionId, body, rt),
+      safeDeliver(host, sessionId, body, rt, { type: 'info' }),
       new Promise(resolve => { timer = setTimeout(() => resolve({ state: 'uncertain', error: 'Merge notice delivery timed out; it may still arrive.' }), timeoutMs); timer.unref?.(); }),
     ]);
   } catch (err) {

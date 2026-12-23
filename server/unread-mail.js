@@ -68,7 +68,7 @@ function unreadList(host, sessionId) {
 
 export function unreadHiveMail(host, sessionId, windows) {
   const unread = (unreadList(host, sessionId) || [])
-    .filter(m => m.from !== sessionId && Number.isFinite(m.at) && participated(windows, m.from, m.at))
+    .filter(m => m.from !== sessionId && m.type !== 'info' && Number.isFinite(m.at) && participated(windows, m.from, m.at))
     .sort((a, b) => a.at - b.at);
   if (!unread.length) return null;
   return { count: unread.length, oldestAt: unread[0].at, oldestId: unread[0].id, from: unread[0].fromLabel || unread[0].from };

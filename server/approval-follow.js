@@ -72,11 +72,11 @@ function actorFor(rt, host, item) {
   return null;
 }
 
-async function tell(rt, host, item, actor, body) {
+async function tell(rt, host, item, actor, body, type = 'action') {
   const holder = holderOf(item.bead);
-  if (holder && holder !== actor?.sessionId) await safeDeliver(host, holder, body, rt);
-  if (item.cell.queenSessionId === actor?.sessionId || holder === item.cell.queenSessionId) await safeDeliver(host, item.cell.queenSessionId, body, rt);
-  else await notifyQueen(rt, host, item.cell, actor, body);
+  if (holder && holder !== actor?.sessionId) await safeDeliver(host, holder, body, rt, { type });
+  if (item.cell.queenSessionId === actor?.sessionId || holder === item.cell.queenSessionId) await safeDeliver(host, item.cell.queenSessionId, body, rt, { type });
+  else await notifyQueen(rt, host, item.cell, actor, body, { type });
 }
 
 async function carry(rt, host, item, from, result) {
@@ -125,8 +125,9 @@ async function reopen(rt, host, item, reason) {
     const retained = review.reviewerSessionId && retainedReviewer(rt, host, review, review.reviewerSessionId) ? review.reviewerSessionId : null;
     const intent = `Automatic re-review: the approved head ${short(item.round.commit)} of ${item.pr.url} changed to ${short(item.pr.head)}, and ${reason} Review the exact head ${item.pr.head}.`;
     const out = await requestReview(rt, host, actor, { bead_id: item.bead.id, intent, commit: item.pr.head, pr_url: item.pr.url, ...(retained ? { reviewer_session_id: retained } : {}) });
+    const warning = out.delivery && out.delivery.state !== 'delivered' ? ` Reviewer mail ${out.delivery.state}: ${out.delivery.error}. Confirm the reviewer received the request before waiting for its verdict.` : '';
     setFollow(rt, item.review.id, item.key, { state: 'reopened', reviewId: out.review_id, reviewerSessionId: out.session_id || null, retained: Boolean(retained) });
-    await tell(rt, host, item, actor, `[Hive] ${item.bead.id}: approved head ${short(item.round.commit)} of ${item.pr.url} changed to ${short(item.pr.head)} and ${reason} Hive ${retained ? `reopened review round ${out.round} with retained reviewer ${retained}` : `launched reviewer ${out.session_id}`} for ${item.pr.head}. The builder keeps the claim.`);
+    await tell(rt, host, item, actor, `[Hive] ${item.bead.id}: approved head ${short(item.round.commit)} of ${item.pr.url} changed to ${short(item.pr.head)} and ${reason} Hive ${retained ? `reopened review round ${out.round} with retained reviewer ${retained}` : `launched reviewer ${out.session_id}`} for ${item.pr.head}. The builder keeps the claim.${warning}`, warning ? 'action' : 'info');
   } catch (err) {
     if (openReview(rt, item.bead.id)) return setFollow(rt, item.review.id, item.key, { state: 'superseded', error: String(err?.message || err).slice(0, 500) });
     setFollow(rt, item.review.id, item.key, { state: 'failed', error: String(err?.message || err).slice(0, 500) });
@@ -156,7 +157,7 @@ async function follow(rt, host, item, compare) {
     }
     return reopen(rt, host, item, `Hive found a pure rebase but could not record the carry receipt (${err.message}).`);
   }
-  return tell(rt, host, item, null, `[Hive] ${item.bead.id}: ${summary} No re-review needed.`);
+  return tell(rt, host, item, null, `[Hive] ${item.bead.id}: ${summary} No re-review needed.`, 'info');
 }
 
 export function createApprovalFollow({ runtime: rt, host, compare = compareRebase, now = Date.now }) {

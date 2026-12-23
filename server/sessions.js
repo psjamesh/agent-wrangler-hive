@@ -1,5 +1,6 @@
 import { workerBeforeDispatch } from './workers.js';
 import { assertCurrent } from './lifetime.js';
+import { hostApiAtLeast } from './host-api.js';
 import { applyLaunchPolicy, launchRestriction, resolveAgent } from './launch-policy.js';
 import { QUEEN_MODELS_SETTING, withQueenDefault } from '../public/queen-front.js';
 import { newId } from './metadata-store.js';
@@ -79,8 +80,20 @@ export function deliveryState(result) {
   return { state: 'uncertain', error: 'Unrecognised delivery result.' };
 }
 
-export async function safeDeliver(host, sessionId, textBody, rt = host?.stores?.hive) {
+export function sendsInfoMail(host) {
+  return hostApiAtLeast(host, 2, 9, 0) && typeof host?.mail?.send === 'function';
+}
+
+export async function safeDeliver(host, sessionId, textBody, rt = host?.stores?.hive, { type = 'action' } = {}) {
   assertCurrent(rt, host);
+  if (type === 'info' && sendsInfoMail(host)) {
+    try {
+      await host.mail.send(sessionId, textBody, { type: 'info' });
+      return { state: 'delivered', error: '', type: 'info' };
+    } catch (err) {
+      return { state: 'failed', error: `Info mail was refused: ${err?.message || err}` };
+    }
+  }
   try {
     return deliveryState(await host.deliver(sessionId, textBody));
   } catch (err) {
