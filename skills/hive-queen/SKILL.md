@@ -158,6 +158,7 @@ If the `hive_*` tools are not available to you, you cannot do this yet: tell the
 - For a large cluster, spawn a nested coordinator. Bind it with `role: "coordinator"` and give it an explicitly scoped goal and permission to delegate within that scope. It then follows this skill for its cluster and keeps the same record.
 - Delegate only within the goal the human gave you.
 - Bound your own retrieval: before a shell or file read, name the question, select fields, filters or line ranges, and aim for about 8k characters per result. If a cap hides something you need, read the next range; a capped read never proves completeness or absence. Prefer a worker's result and its `path#section` to rereading whole reports, and hand large retrieval to a worker already on the cell. Never shorten governing instructions, merge gates, required or failed checks, review verdicts, warnings, uncertain writes or evidence the human asked for.
+- Your own turns follow the worker skill’s [End the turn instead of polling](../hive-worker/SKILL.md#end-the-turn-instead-of-polling): after a network, GitHub or CI command fails or times out, stop any background job, record the state and end the turn.
 
 ## Reconcile
 

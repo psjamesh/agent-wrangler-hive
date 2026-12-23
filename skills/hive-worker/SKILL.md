@@ -69,6 +69,14 @@ Membership comes from the current queen nomination, an active Hive binding, assi
 
 For a request about a specific Hive message or topic, include `[Open Hive message](<link>)` in its body, using the link from `hive_publish` or `hive_context`. An ordinary conversation reply does not answer or withdraw a native request. Pre-existing standard requests retain their original recovery/withdraw tools; never mirror them into Hive.
 
+## End the turn instead of polling
+
+A session that is mid-turn, or has a background command running, never counts as idle and is never detached. If such a turn stalls overnight, every brief wake of the machine retries it and reloads the whole context at full price.
+
+- When a network, GitHub or CI command fails or times out, do not retry it in a loop or leave it running in the background to poll. Stop any background job it left, including one your harness moved to the background for you. Record the state on the cell (`summary`, `next_action`, `waiting_for`) and end the turn.
+- To wait for PR checks, CI or a merge, register a wait with `hive_report_pr_wait` (below), then end the turn. If no wait fits, record the handoff on the cell and end the turn. Never sleep, re-read a job's output or repeat status calls to wait.
+- Do not end a turn with a background command still running unless something will report its result to you. Prefer to stop it.
+
 ## CI and PR waits
 
 Before yielding for CI or merge, call `hive_report_pr_wait` with `state: "wait"`, `bead_id`, associated PR `url`, full expected `head_sha`, purpose in `reason`, `target`, `desired_outcome` and an ISO `deadline` with timezone. Keep the PR linked to a session or task so core observes it. `target` is `checks` (all reported checks), `check` (also give its unique exact `check_name`), `mergeable` (core readiness), or `merge`. For post-merge main CI and chained pipelines, choose `target: "post-merge"`, the PR’s full head SHA and `desired_outcome: "success"`; register before or after merge. Optionally give exact `workflow_name` to narrow to one Actions workflow. Hive polls GitHub directly, so this target survives core PR link removal. Otherwise use `desired_outcome: "success"`, or `"completed"` for check targets to await every selected terminal result. Run, attempt and workflow-ID identity waits are unsupported; use a separate verification contract when those identities matter. See [CI wait examples and semantics](../../docs/ci-waits.md).
