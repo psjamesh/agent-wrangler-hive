@@ -70,8 +70,8 @@ for (const [name, session, shown, why] of [
   ['Opus at low effort', { model: 'opus', effort: 'low' }, 'not recommended', /launched at low effort/],
   ['Opus at max effort', { model: 'opus', effort: 'max' }, 'not recommended', /launched at max effort/],
   ['Sol at an unknown effort', { agent: 'codex', model: 'gpt-6.1-sol' }, 'not recommended', /can't tell which effort/],
-  ['unset model', { model: null }, 'model unknown', /can't tell which model this queen is running/],
-  ['Default', { model: 'default' }, 'model unknown', /can't tell which model/],
+  ['unset model', { model: null }, 'not recommended', /can't tell which model it is running/],
+  ['Default', { model: 'default' }, 'not recommended', /can't tell which model/],
 ]) test(`queen pill flags ${name}`, () => {
   const pill = pillFor(session);
   assert.equal(text(flag(pill)), `⚠ ${shown}`);

@@ -209,8 +209,8 @@ test('the observed model overrides the launch model', () => {
 test('an unknown model is said plainly and is not recommended', () => {
   for (const session of [{ model: null }, { model: '' }, { model: 'default' }, { model: 'Default' }, { currentModel: '<synthetic>' }]) {
     const s = rate(session);
-    assert.deepEqual([s.state, s.reason, s.marker], ['not-recommended', 'unknown-model', 'model unknown']);
-    assert.match(s.text, /^Hive can't tell which model this queen is running, so it can't rate it\./);
+    assert.deepEqual([s.state, s.reason, s.marker], ['not-recommended', 'unknown-model', 'not recommended']);
+    assert.match(s.text, /^This queen is not recommended, because Hive can't tell which model it is running\./);
   }
   assert.equal(queenRating(null, catalog()), null);
 });

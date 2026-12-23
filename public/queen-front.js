@@ -94,7 +94,7 @@ export function queenRating(session, agents, list) {
   const { ids, shown, entry } = sessionModel(session, agent);
   const advice = `Queens should run an approved model (${approved.join(', ')}) at medium or high effort.`;
   if (!ids.length) {
-    return { state: 'not-recommended', reason: 'unknown-model', marker: 'model unknown', text: `Hive can't tell which model this queen is running, so it can't rate it. ${advice}` };
+    return { state: 'not-recommended', reason: 'unknown-model', marker: 'not recommended', text: `This queen is not recommended, because Hive can't tell which model it is running. ${advice}` };
   }
   const effort = text(session.effort) || text(entry?.autoEffort);
   const setting = `${shown}${effort ? ` at ${effort} effort` : ''}`;
