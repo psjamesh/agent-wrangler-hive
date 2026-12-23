@@ -74,7 +74,7 @@ For a request about a specific Hive message or topic, include `[Open Hive messag
 A session that is mid-turn, or has a background command running, never counts as idle and is never detached. If such a turn stalls overnight, every brief wake of the machine retries it and reloads the whole context at full price.
 
 - When a network, GitHub or CI command fails or times out, do not retry it in a loop or leave it running in the background to poll. Stop any background job it left, including one your harness moved to the background for you. Record the state on the cell (`summary`, `next_action`, `waiting_for`) and end the turn.
-- To wait for PR checks, CI or a merge, register a wait with `hive_report_pr_wait` (below) or rely on core's PR notices, then end the turn. Never sleep, re-read a job's output or repeat status calls to wait.
+- To wait for PR checks, CI or a merge, register a wait with `hive_report_pr_wait` (below), then end the turn. If no wait fits, record the handoff on the cell and end the turn. Never sleep, re-read a job's output or repeat status calls to wait.
 - Do not end a turn with a background command still running unless something will report its result to you. Prefer to stop it.
 
 ## CI and PR waits
