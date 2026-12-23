@@ -976,19 +976,20 @@ export function createBeadsAdapter({
   }
 
   function restructureLines(steps) {
+    const detach = [];
     const lines = [];
     for (const s of steps) {
       checkId(s.id);
       if (s.op === 'move') {
         if (s.from) checkId(s.from, 'old parent id');
         checkId(s.to, 'new parent id');
-        if (s.from) lines.push(`dep remove ${s.id} ${s.from}`);
+        if (s.from) detach.push(`dep remove ${s.id} ${s.from}`);
         lines.push(`dep add ${s.id} ${s.to} parent-child`);
       } else if (s.op === 'rename') lines.push(`update ${s.id} title=${batchToken(s.title, 'A title')}`);
       else if (s.op === 'close') lines.push(`close ${s.id} ${batchToken(s.reason, 'A close reason')}`);
       else throw new BeadsError('invalid', `Unknown restructure step ${JSON.stringify(s.op)}.`);
     }
-    return lines;
+    return [...detach, ...lines];
   }
 
   // Moves, renames and closes as one transaction: `bd batch` rolls every line

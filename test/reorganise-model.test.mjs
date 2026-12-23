@@ -29,13 +29,13 @@ test('the model sees the links among the open cells and the cells linked to the 
   assert.equal(cell('c1').summary.length, 500);
 });
 
-test('the prompt asks for a minimal change and a fresh regroup of about 3 to 6 cells a group, which may coincide', () => {
+test('the prompt asks for a minimal change and a fresh regroup under the same nesting and merge rules', () => {
   const prompt = proposalPrompt(scope);
   assert.match(prompt, /A is the minimal change/);
   assert.match(prompt, /B is a fresh regroup/);
-  assert.match(prompt, /Reuse and rename an existing sub-cluster/);
-  assert.match(prompt, /about 3 to 6 cells per sub-cluster/);
+  assert.match(prompt, /reuse existing clusters/);
+  assert.match(prompt, /unmentioned cell or cluster keeps its current parent/);
   assert.match(prompt, /may come out the same/);
-  assert.match(prompt, /linked_cells/);
+  assert.match(prompt, /all active work moves elsewhere/);
   assert.doesNotMatch(prompt, /must differ/);
 });

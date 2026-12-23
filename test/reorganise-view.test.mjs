@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { installDom, byTag, fire } from './helpers/dom.mjs';
-import { reorgScope, validatePlan, baseOf, isGhost } from '../public/reorganise-plan.js';
+import { reorgScope, validatePlan, baseOf, isNewCluster } from '../public/reorganise-plan.js';
 import { switcherState, reorganisedView, reorganisePanel, viewKey, formKey, canReorganise } from '../public/reorganise-view.js';
 
 const node = (id, parentId, extra = {}) => ({ id, parentId, kind: 'work', status: 'open', title: id, ...extra });
@@ -15,12 +15,13 @@ function live() {
 
 function session(beads, rounds = 1) {
   const scope = reorgScope(beads, 'head');
-  const plan = (summary, clusters, ungrouped = []) => validatePlan(scope, { summary, clusters, ungrouped }).plan;
-  const A = plan('By layer', [
-    { id: 'ui', title: 'Interface', rationale: 'Screens', cells: ['c1', 'c2', 'c3', 'c4'] },
-    { title: 'Server', rationale: 'Back end', cells: ['c5', 'c6', 'c7', 'c8'] },
-  ]);
-  const B = plan('Flat', [], scope.cells.map((c) => c.id));
+  const plan = (fields) => validatePlan(scope, fields).plan;
+  const A = plan({
+    summary: 'By layer',
+    clusters: [{ id: 'ui', title: 'Interface' }, { key: 'server', parent: 'head', title: 'Server', rationale: 'Back end' }],
+    moves: ['c5', 'c6', 'c7', 'c8'].map(id => ({ id, to: '~reorg:server' })),
+  });
+  const B = plan({ summary: 'Move the first cell', moves: [{ id: 'c1', to: 'head' }] });
   assert.ok(A && B);
   const list = Array.from({ length: rounds }, (_, i) => ({
     id: `r${i + 1}`, state: 'ready', base: baseOf(scope), proposals: { A, B },
@@ -48,18 +49,19 @@ test('Original draws the live cells; A and B draw a rebased proposal over them',
   assert.equal(reorganisedView(beads, original), null);
 
   const a = reorganisedView(beads, { ...original, side: 'A' });
-  const ghost = Object.keys(a.beads).find(isGhost);
+  const ghost = Object.keys(a.beads).find(isNewCluster);
   assert.ok(ghost);
   assert.equal(a.beads[ghost].title, 'Server');
   assert.equal(a.beads.c5.parentId, ghost);
   assert.equal(a.beads.ui.title, 'Interface');
-  assert.ok(a.changed.has('c5') && a.changed.has('ui') && a.changed.has(ghost));
+  assert.ok(a.placed.has('c5') && a.placed.has(ghost));
+  assert.equal(a.beads.c5.moved, undefined);
   assert.equal(beads.c5.parentId, 'head');
   assert.equal(beads.ui.title, 'UI');
 
   const b = reorganisedView(beads, { ...original, side: 'B' });
   assert.equal(b.beads.c1.parentId, 'head');
-  assert.equal(Object.keys(b.beads).some(isGhost), false);
+  assert.equal(Object.keys(b.beads).some(isNewCluster), false);
 });
 
 test('live changes during a comparison show in the A view, without locking the cells', () => {
@@ -77,7 +79,7 @@ test('live changes during a comparison show in the A view, without locking the c
   assert.equal(view.beads.c5.assignee, 'aw:worker');
   assert.equal(view.beads.c6.parentId, 'ui');
   assert.ok(view.beads.c9);
-  assert.equal(view.beads[view.beads.c9.parentId].title, 'Unsorted');
+  assert.equal(view.beads.c9.parentId, 'head');
   assert.equal(view.live.changed, true);
 });
 
@@ -159,7 +161,8 @@ test('the overlay is the switcher and an info toggle; the details stay collapsed
   assert.equal(info().getAttribute('aria-expanded'), 'true');
   assert.equal(info().getAttribute('aria-controls'), byTag(panel, 'div').find((d) => d.getAttribute('class') === 'hive-reorg-details').getAttribute('id'));
   assert.match(panel.textContent, /Minimal change: By layer/);
-  assert.match(panel.textContent, /Interface \(4\) — Screens/);
+  assert.match(panel.textContent, /adds 1 cluster, renames 1 cluster/);
+  assert.equal(byTag(panel, 'ul').length, 0);
   assert.match(panel.textContent, /Choose by .* \(\d+ min left\)\. If nothing is chosen, the cluster stays as it is\./);
   assert.equal(byTag(panel, 'textarea').length, 1);
 
@@ -191,7 +194,7 @@ test('a drifted proposal warns and offers Regenerate, and Apply still uses the r
   assert.match(info.getAttribute('aria-label'), /needs attention/);
   f.prefs.open = true;
   const panel = reorganisePanel(f.ctx, cell, drifted, switcherState(cell, f.forms[formKey('cell')]));
-  assert.match(panel.textContent, /The cluster changed since this proposal: applying it uses the rebased version, or Regenerate/);
+  assert.match(panel.textContent, /Regenerate/);
   const regenerate = byTag(panel, 'button').find((b) => b.textContent === 'Regenerate');
   fire(regenerate, 'click');
   assert.equal(f.sent.at(-1)[0].type, 'hive-reorg-revise');
@@ -208,17 +211,17 @@ test('Apply is disabled while the shown proposal no longer fits', (t) => {
   const panel = reorganisePanel(f.ctx, cell, gone, switcherState(cell, f.forms[formKey('cell')]));
   const apply = byTag(panel, 'button').find((b) => b.textContent === 'Apply');
   assert.notEqual(apply.getAttribute('disabled'), null);
-  assert.match(apply.getAttribute('title'), /no longer fits/);
+  assert.match(apply.getAttribute('title'), /Apply is unavailable/);
 });
 
-test('Reorganise is offered only for a cluster with enough open work, or one already being reorganised', () => {
+test('Reorganise is offered for the hive and small clusters with active work', () => {
   const beads = live();
   const cell = { enabled: true, id: 'cell', rootBeadId: 'root' };
   assert.equal(canReorganise(cell, beads.head, beads), true);
   const small = { ...beads };
   delete small.c8; delete small.c7; delete small.c6;
-  assert.equal(canReorganise(cell, small.head, small), false);
+  assert.equal(canReorganise(cell, small.head, small), true);
   assert.equal(canReorganise({ ...cell, reorganise: { head: { headId: 'head', rounds: [] } } }, small.head, small), true);
-  assert.equal(canReorganise(cell, beads.root, beads), false);
+  assert.equal(canReorganise(cell, beads.root, beads), true);
   assert.equal(canReorganise({ ...cell, snapshot: {} }, beads.head, beads), false);
 });

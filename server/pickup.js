@@ -144,6 +144,7 @@ export function inheritedWorkerProfile(graph, bead) {
     if (auto === undefined && typeof parent.pickup?.auto === 'boolean') auto = parent.pickup.auto;
     if (!profile && parent.pickup?.workerProfile) profile = parent.pickup.workerProfile;
     if (template === undefined && parent.pickup?.workerProfile) template = parent.pickup.briefTemplate || '';
+    if (parent.pickup?.profileBoundary) break;
   }
   return { profile, template: template || '', auto: auto === true };
 }
@@ -173,8 +174,16 @@ function defaultOnlyReasons(rt, cell, bead, requested = null, now = Date.now()) 
   return reasons;
 }
 
+function defaultLaunchProfile(graph, bead) {
+  const { profile, template } = inheritedWorkerProfile(graph, bead);
+  if (!profile) return null;
+  const intent = [profile.intent || 'Own this bounded deliverable. Report results and questions to the current queen by Agent Wrangler mail.', template].filter(Boolean).join('\n\n');
+  return { ...profile, intent };
+}
+
 export function defaultPickupCandidate(rt, cell, bead, graph = rt.snapshots.graph, requested = null, now = Date.now()) {
   if (!cell || !bead || bead.id === cell.rootBeadId || pickupCell(rt, graph, bead.id)?.id !== cell.id) return false;
+  if (Object.values(rt.metadata.read().operations || {}).some(o => o.cellId === cell.id && o.kind === 'reorganise' && o.intent?.pickup && UNSETTLED.has(o.state))) return false;
   if (bead.pickup?.armToken || bead.pickup?.held || bead.pickup?.armed === false) return false;
   if (replacementPickupReason(rt, bead)) return false;
   if (['investigation', 'decision', 'external', 'idea'].includes(bead.kind)) return false;
@@ -236,6 +245,7 @@ export async function setWorkerProfile(rt, host, { cellId, beadId, profile, brie
     if (!bead || bead.kind !== 'workstream' || pickupCell(rt, graph, beadId)?.id !== cellId) throw new HiveError('Choose a cluster in this hive.');
     if (Object.values(rt.metadata.read().operations || {}).some(o => UNSETTLED.has(o.state) && (o.beadIds?.includes(beadId) || o.intent?.beadId === beadId))) throw new HiveError('Reconcile the earlier cluster write before saving its profile.', 'conflict');
     const mark = { ...bead.pickup, workerProfile: selected, briefTemplate: template, auto: selected ? auto : false };
+    delete mark.profileBoundary;
     const out = await journaled(rt, { kind: 'set-pickup', cellId, actor: 'aw:human', summary: `Set worker profile for ${beadId}`, beadIds: [beadId], intent: { beadId, pickup: mark } }, async (opId, phase) => {
       phase.attempted = true;
       await rt.beads.update(beadId, { pickup: mark }, 'aw:human', context => {
@@ -348,6 +358,7 @@ export async function setPickup(rt, host, actor, input, { automatic = false, now
     if (!bead || !descendantIds(graph.beads, cell.rootBeadId).has(bead.id) || bead.id === cell.rootBeadId) throw new HiveError('Mark a work bead below this hive goal.');
     if (Object.values(rt.metadata.read().operations || {}).some(o => UNSETTLED.has(o.state) && (o.beadIds?.includes(bead.id) || o.intent?.beadId === bead.id))) throw new HiveError('Reconcile the earlier Beads write before changing pickup readiness.', 'conflict');
     if (automatic && !defaultPickupCandidate(rt, rt.metadata.cell(cell.id), bead, graph, null, now())) throw new HiveError('Work is no longer eligible for default pickup.', 'busy');
+    if (automatic && JSON.stringify(defaultLaunchProfile(graph, bead)) !== JSON.stringify(candidateProfile)) throw new HiveError('The inherited worker profile changed before pickup.', 'busy');
     const markingActor = automatic ? 'hive:default' : actorFor(actor.sessionId);
     const previous = bead.pickup;
     if (input.ready && previous?.armed && !input.rearm && !pickupConsumed(rt.metadata.read(), bead) && receipt(rt, bead)?.nativeVersion === bead.updatedAt && !receipt(rt, bead)?.heldReason && previous.briefDigest === briefDigest(bead, cell.id) && (!profile || JSON.stringify(profile) === JSON.stringify(previous.profile))) return { bead_id: bead.id, pickup: pickupState(rt, host, cell, bead, graph) };
@@ -523,10 +534,9 @@ export function createPickupDispatcher({ runtime: rt, host, now = Date.now }) {
           if (!bead.pickup?.armToken) {
             const usage = capacity(rt, graph);
             if ((usage.limit && !usage.available) || launchRate(rt.metadata.read(), cell.id, now()).reason) break;
-            const { profile, template } = inheritedWorkerProfile(graph, bead);
+            const profile = defaultLaunchProfile(graph, bead);
             if (!profile) continue;
-            const intent = [profile.intent || 'Own this bounded deliverable. Report results and questions to the current queen by Agent Wrangler mail.', template].filter(Boolean).join('\n\n');
-            await setPickup(rt, host, resolveCaller(rt, host, cell.queenSessionId, cell.id), { bead_id: bead.id, ready: true, profile: { ...profile, intent } }, { automatic: true, now });
+            await setPickup(rt, host, resolveCaller(rt, host, cell.queenSessionId, cell.id), { bead_id: bead.id, ready: true, profile }, { automatic: true, now });
             if (!active()) return;
             graph = await read();
             if (!active()) return;
