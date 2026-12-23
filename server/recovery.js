@@ -4,6 +4,7 @@ import { releaseArchivedClaims } from './archived-claims.js';
 import { recoverReviews } from './reviews.js';
 import { safeDeliver } from './sessions.js';
 import { isCurrent, runtimeKey } from './lifetime.js';
+import { recoverReorganiseSettings } from './reorganise-apply.js';
 
 // Hive settles its own unfinished writes. Each pass reads the store for the
 // final state each operation asked for, records it when it is there, and tells
@@ -25,6 +26,7 @@ export function recover(rt, host) {
     const before = rt.metadata.version;
     reconcileInactiveBindings(rt, host);
     await reconcilePendingCreates(rt);
+    await recoverReorganiseSettings(rt);
     await settleOperations(rt);
     if (host) await releaseArchivedClaims(rt, host);
     if (host) await recoverReviews(rt, host);

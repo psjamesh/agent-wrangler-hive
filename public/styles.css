@@ -2081,10 +2081,7 @@ a.hive-topic-btn { text-decoration: none; box-sizing: border-box; }
 .hive-reorg-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .hive-reorg-head h3 { margin: 0; font-size: 13px; }
 .hive-reorg-round select { font: inherit; max-width: 16em; }
-.hive-reorg-clusters { margin: 0; padding-left: 1.2em; }
 .hive-reorg-feedback { display: flex; gap: 6px; align-items: flex-end; }
 .hive-reorg-feedback textarea { flex: 1; font: inherit; resize: vertical; }
-.is-reorg-moved .hive-hex-rim { stroke: var(--accent, #6b8afd); stroke-width: 2.4; stroke-dasharray: 4 2; }
-.is-reorg-new .hive-hex-rim { stroke: var(--accent, #6b8afd); stroke-width: 2.4; }
 .hive-countdown { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .hive-countdown.is-expired { color: var(--warn-fg, var(--fg)); font-weight: 600; }

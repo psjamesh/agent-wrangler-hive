@@ -30,7 +30,7 @@ import { globalInbox } from './global-inbox.js';
 import { cellDialog, openCellDialog } from './cell-dialog.js';
 import { canRenameBead, startBeadRename } from './cell-settings.js';
 import { switcherState, reorganisedView, reorganisePanel, startReorganise, canReorganise, formKey as reorgKey } from './reorganise-view.js';
-import { isGhost } from './reorganise-plan.js';
+import { isNewCluster } from './reorganise-plan.js';
 import { rememberDrawn } from './drawn-layout.js';
 import {
   beadTile, relationsFor, describeRelations, legend, cellPanels, launchState,
@@ -401,7 +401,6 @@ function cellMap(ctx, cell, related = null, previous = null) {
     const { x, y } = toPixel(p, BEAD_SIZE);
     const tile = beadTile(ctx, hive.beads[id], { cellId: cell.id, layout, local: p, x, y, ox: 0, oy: 0, hiddenCount: hiddenCounts.get(id) || 0 }, kids);
     if (related?.ids.has(id)) { tile.classes = `${tile.classes || ''} is-conversation-related`; tile.ariaLabel += '; Related to conversation'; }
-    if (previewing && reorgView.changed.has(id)) { tile.classes = `${tile.classes || ''} ${isGhost(id) ? 'is-reorg-new' : 'is-reorg-moved'}`; tile.ariaLabel += isGhost(id) ? '; New in this proposal' : '; Changed by this proposal'; }
     return tile;
   });
   const visible = new Set(items.map(it => it.id));
@@ -628,7 +627,7 @@ function cellMap(ctx, cell, related = null, previous = null) {
     describe: (id) => describeRelations(hive, rel, id),
     outlines: groupRegions(drawn, BEAD_SIZE, regionStyle),
     ariaLabel: 'Every cell in this hive, as a honeycomb. Each cluster has its own labelled region and outline. Child clusters are separate regions. Position is only your arrangement; neighbouring cells are not linked. Shift+F10 on an item or cluster for its actions.',
-    onClick: (id) => { if (!isGhost(id)) ui.selectBead(id); },
+    onClick: (id) => { if (!isNewCluster(id)) ui.selectBead(id); },
     onActivate: id => {
       const item = items.find(item => item.id === id);
       if (item?.onMark) item.onMark(document.querySelector(`[data-tile-id="${CSS.escape(id)}"]`));
@@ -690,6 +689,11 @@ function cellMap(ctx, cell, related = null, previous = null) {
       title: savedHere.length ? 'Reset positions set by hand and arrange this hive to fit the map' : 'Arrange this hive to fit the map',
     }, arranging ? 'Arranging…' : 'Arrange')],
     viewControls: [
+      !readOnly && writable && canReorganise(cell, beads[cell.rootBeadId], beads) ? h('button', {
+        type: 'button', class: 'hive-zoom-btn', disabled: arranging,
+        'data-focus-key': `reorganise-hive:${cell.id}`,
+        onclick: () => startReorganise(ctx, cell, cell.rootBeadId),
+      }, 'Reorganise hive…') : null,
       cell.snapshot ? null : h('button', {
         type: 'button', class: 'hive-zoom-btn', onclick: toggleHiveDone, disabled: arranging || !layout.order.length,
         'data-focus-key': `hide-done:${cell.id}`, 'aria-pressed': String(!hiveHiding),

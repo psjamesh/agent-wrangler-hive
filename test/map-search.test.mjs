@@ -65,8 +65,9 @@ function fixture(t, extra = 0, preferences = []) {
   };
   for (let i = 0; i < extra; i++) beads[`extra${i}`] = { id: `extra${i}`, parentId: 'ws', status: 'open', title: `Work ${i}`, summary: 'ordinary text' };
   const cell = { id: 'cell', taskId: 'task', enabled: true, rootBeadId: 'root', queenSessionId: 'queen', bindings: [], messages: [], threads: [], beadLayout: {} };
+  const sent = [];
   const ctx = { ui, hive: { beads, cells: { cell }, edges: [], operations: [], launches: [], backend: {} }, graph: { sessions: [] }, api: {}, notices: [], busy: () => false, notice() {}, searchDelay: 0,
-    send(frame, { onReply } = {}) { if (frame.type === 'hive-bead-search') onReply({ ok: true, results: rankBeads(Object.values(beads), frame.query) }); } };
+    send(frame, { onReply } = {}) { sent.push(frame); if (frame.type === 'hive-bead-search') onReply({ ok: true, results: rankBeads(Object.values(beads), frame.query) }); } };
   let dock;
   let top;
   const draw = () => {
@@ -85,7 +86,7 @@ function fixture(t, extra = 0, preferences = []) {
   const setQuery = ui.setSearchQuery.bind(ui);
   ui.setSearchQuery = query => { setQuery(query); canvas()?.hiveRefreshSearch?.(ctx); };
   const search = query => { canvas().focus(); canvas().fire('keydown', { key: '/' }); const input = top.querySelector('input'); input.value = query; input.fire('input'); return input; };
-  return { values, ui, ctx, beads, get top() { return top; }, dock: () => dock, draw, canvas, search, tile: id => canvas().querySelector(`[data-tile-id="${id}"]`) };
+  return { values, ui, ctx, beads, sent, get top() { return top; }, dock: () => dock, draw, canvas, search, tile: id => canvas().querySelector(`[data-tile-id="${id}"]`) };
 }
 
 test('map search uses shared fields in a labelled search region', t => {
@@ -470,7 +471,9 @@ test('map controls group zoom, stable view toggles and actions with explicit sta
   assert.deepEqual(buttons().filter(b => !b.closest('.hive-map-menu') && !b.hidden).map(b => b.textContent), ['Search', '☰']);
   const menu = f.canvas().querySelector('.hive-map-menu');
   assert.equal(menu.hidden, true);
-  assert.deepEqual(menu.querySelectorAll('button').map(b => b.textContent), ['−', '+', 'Auto-fit', 'Show done', 'Key', 'Arrange']);
+  assert.deepEqual(menu.querySelectorAll('button').map(b => b.textContent), ['−', '+', 'Auto-fit', 'Reorganise hive…', 'Show done', 'Key', 'Arrange']);
+  menu.querySelectorAll('button').find(b => b.textContent === 'Reorganise hive…').fire('click');
+  assert.deepEqual(f.sent.at(-1), { type: 'hive-reorg-start', cellId: 'cell', headId: 'root' });
   const done = () => buttons().find(b => b.textContent === 'Show done');
   assert.equal(done().getAttribute('aria-checked'), 'true');
   assert.equal(done().getAttribute('aria-pressed'), null);

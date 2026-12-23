@@ -5,7 +5,7 @@ import { layoutBase } from '../public/layout-base.js';
 import { activeKids, drawnNow, reorganisedPlaces } from '../public/archive-layout.js';
 import { hiddenWork } from '../public/region-visibility.js';
 import { neighbour } from '../public/hex-layout.js';
-import { reorgScope, baseOf, validatePlan, previewBeads, placedByPreview, isGhost, ghostId } from '../public/reorganise-plan.js';
+import { reorgScope, baseOf, checkPlan, previewBeads, placedByPreview, isNewCluster, newClusterId } from '../public/reorganise-plan.js';
 import { planHide, pieces } from '../public/cell-move.js';
 import { setLayoutStyle } from '../server/layout-style.js';
 import { applyReorganisation } from '../server/reorganise-apply.js';
@@ -213,10 +213,13 @@ function reorgFixture(style) {
 const plan = {
   summary: 'By layer',
   clusters: [
-    { title: 'Interface', rationale: 'What people see', cells: ['a', 'c1', 'c2', 'c3', 'c4'] },
-    { title: 'Storage', rationale: 'Where data lives', cells: ['b', 'c5', 'c6', 'c7', 'c8'] },
+    { key: 'interface', parent: 'ws', title: 'Interface', rationale: 'What people see' },
+    { key: 'storage', parent: 'ws', title: 'Storage', rationale: 'Where data lives' },
   ],
-  ungrouped: [],
+  moves: [
+    ...['a', 'c1', 'c2', 'c3', 'c4'].map(id => ({ id, to: '~reorg:interface' })),
+    ...['b', 'c5', 'c6', 'c7', 'c8'].map(id => ({ id, to: '~reorg:storage' })),
+  ],
 };
 
 for (const style of ['hub', 'compact']) {
@@ -225,18 +228,18 @@ for (const style of ['hub', 'compact']) {
     await f.rt.snapshots.refresh();
     const beads = f.rt.snapshots.graph.beads;
     const scope = reorgScope(beads, 'ws');
-    const checked = validatePlan(scope, plan);
+    const checked = checkPlan(beads, scope, plan);
     assert.ok(checked.ok, checked.errors.join(' '));
-    const shown = previewBeads(beads, scope, checked.plan);
-    const placing = placedByPreview(shown.beads, shown.changes, 'ws');
+    const shown = previewBeads(beads, checked.changes);
+    const placing = placedByPreview(shown, checked.changes);
     const saved = Object.fromEntries(Object.entries(f.doc().beadLayout.cell).filter(([id]) => !placing.has(id)));
-    const preview = layoutCell({ kids: activeKids(shown.beads), rootId: 'root', saved, style }).positions;
-    if (style === 'hub') assertHub(layoutCell({ kids: activeKids(shown.beads), rootId: 'root', saved, style }));
+    const preview = layoutCell({ kids: activeKids(shown), rootId: 'root', saved, style }).positions;
+    if (style === 'hub') assertHub(layoutCell({ kids: activeKids(shown), rootId: 'root', saved, style }));
 
     const out = await applyReorganisation(f.rt, f.host, { cell: f.doc().cells.cell, headId: 'ws', plan: checked.plan, base: baseOf(scope), label: 'A' });
     assert.equal(out.applied, true);
     const after = f.rt.snapshots.graph.beads;
-    const real = (id) => (isGhost(id) ? out.created[id.slice(ghostId('').length)] : id);
+    const real = (id) => (isNewCluster(id) ? out.created[id.slice(newClusterId('').length)] : id);
     const final = layoutCell({ kids: activeKids(after), rootId: 'root', saved: f.doc().beadLayout.cell, style }).positions;
     for (const id of placing) assert.deepEqual(final[real(id)], preview[id], `${real(id)} is where the preview showed it`);
     for (const id of placing) assert.deepEqual(f.doc().beadLayout.cell[real(id)], preview[id], `${real(id)} is saved at its previewed hex`);
@@ -252,17 +255,17 @@ for (const style of ['hub', 'compact']) {
     await f.rt.snapshots.refresh();
     const beads = f.rt.snapshots.graph.beads;
     const scope = reorgScope(beads, 'ws');
-    const checked = validatePlan(scope, plan);
-    const shown = previewBeads(beads, scope, checked.plan);
-    const placing = placedByPreview(shown.beads, shown.changes, 'ws');
+    const checked = checkPlan(beads, scope, plan);
+    const shown = previewBeads(beads, checked.changes);
+    const placing = placedByPreview(shown, checked.changes);
     assert.ok(placing.has('a'));
     const saved = Object.fromEntries(Object.entries(f.doc().beadLayout.cell).filter(([id]) => !placing.has(id)));
-    const preview = layoutCell({ kids: activeKids(shown.beads), rootId: 'root', saved, style }).positions;
+    const preview = layoutCell({ kids: activeKids(shown), rootId: 'root', saved, style }).positions;
     assert.notDeepEqual(preview.a, { q: 30, r: 30 });
 
     const out = await applyReorganisation(f.rt, f.host, { cell: f.doc().cells.cell, headId: 'ws', plan: checked.plan, base: baseOf(scope), label: 'A' });
     assert.equal(out.applied, true);
-    const head = out.created[[...placing].find((id) => isGhost(id) && shown.beads[id]?.title === 'Interface').slice(ghostId('').length)];
+    const head = out.created[[...placing].find((id) => isNewCluster(id) && shown[id]?.title === 'Interface').slice(newClusterId('').length)];
     const final = layoutCell({ kids: activeKids(f.rt.snapshots.graph.beads), rootId: 'root', saved: f.doc().beadLayout.cell, style });
     assert.deepEqual(f.doc().beadLayout.cell.a, preview.a);
     assert.equal(final.parentHead.a, head);
@@ -270,7 +273,7 @@ for (const style of ['hub', 'compact']) {
   });
 }
 
-test('hub: six sub-clusters, the most a Reorganise can make, all sit round the hub apart from each other', () => {
+test('hub: six sub-clusters all sit round the hub apart from each other', () => {
   const layout = layoutCell({ kids: kidsOf(hubFixture([4, 3, 5, 2, 4, 3])), rootId: 'root', style: 'hub' });
   for (let i = 0; i < 6; i += 1) assert.ok(touching(layout.positions[`Y${i}`], layout.positions.X), `Y${i} sits next to X`);
   assertHub(layout);
@@ -340,13 +343,13 @@ test('hub: with Hide done on, the A/B preview draws moved cells where Apply save
   await f.rt.snapshots.refresh();
   const beads = f.rt.snapshots.graph.beads;
   const scope = reorgScope(beads, 'ws');
-  const checked = validatePlan(scope, plan);
+  const checked = checkPlan(beads, scope, plan);
   assert.ok(checked.ok, checked.errors.join(' '));
-  const shown = previewBeads(beads, scope, checked.plan);
-  const placing = placedByPreview(shown.beads, shown.changes, 'ws');
-  const drawn = previewMap(shown.beads, f.doc().beadLayout.cell, placing, true, 'hub').layout.positions;
+  const shown = previewBeads(beads, checked.changes);
+  const placing = placedByPreview(shown, checked.changes);
+  const drawn = previewMap(shown, f.doc().beadLayout.cell, placing, true, 'hub').layout.positions;
   const out = await applyReorganisation(f.rt, f.host, { cell: f.doc().cells.cell, headId: 'ws', plan: checked.plan, base: baseOf(scope), label: 'A' });
-  const real = (id) => (isGhost(id) ? out.created[id.slice(ghostId('').length)] : id);
+  const real = (id) => (isNewCluster(id) ? out.created[id.slice(newClusterId('').length)] : id);
   for (const id of placing) assert.deepEqual(f.doc().beadLayout.cell[real(id)], drawn[id], `${real(id)} is saved where the preview drew it`);
 });
 
@@ -376,12 +379,8 @@ function crowdedFixture() {
 }
 
 const crowdedPlan = {
-  summary: 'Move one cell',
-  clusters: [
-    { id: 's0', title: 's0', rationale: 'First part.', cells: ['s0-a', 'a'] },
-    { id: 's1', title: 's1', rationale: 'Second part.', cells: ['s1-a', 's1-b', 's0-b'] },
-  ],
-  ungrouped: ['b'],
+  summary: 'Move work into its groups',
+  moves: [{ id: 'a', to: 's0' }, { id: 's0-b', to: 's1' }],
 };
 
 const beside = ({ layout, visible }, id) => visible.some((other) => other !== id
@@ -396,14 +395,14 @@ test('a cell Reorganise moves is drawn and saved beside its new cluster when don
   const saved = f.doc().beadLayout.cell;
   assert.notDeepEqual(mapLayout(beads, saved, false, style).layout.positions.ws, saved.ws, 'with done work shown, the cluster is drawn away from its saved hexes');
   const scope = reorgScope(beads, 'ws');
-  const checked = validatePlan(scope, crowdedPlan);
+  const checked = checkPlan(beads, scope, crowdedPlan);
   assert.ok(checked.ok, checked.errors.join(' '));
-  const shown = previewBeads(beads, scope, checked.plan);
-  const placing = placedByPreview(shown.beads, shown.changes, 'ws');
+  const shown = previewBeads(beads, checked.changes);
+  const placing = placedByPreview(shown, checked.changes);
   assert.ok(placing.has('s0-b'));
   const previews = {};
   for (const hideDone of [true, false]) {
-    const view = previewMap(shown.beads, saved, placing, hideDone, style);
+    const view = previewMap(shown, saved, placing, hideDone, style);
     for (const id of placing) assert.ok(beside(view, id), `Hide done ${hideDone ? 'on' : 'off'}: ${id} is drawn beside its new cluster, at ${at(view.layout.positions[id])}`);
     previews[hideDone] = view.layout.positions;
   }
@@ -431,37 +430,39 @@ test('hub: a Reorganise into six sub-clusters keeps groups apart in the preview'
   const beads = f.rt.snapshots.graph.beads;
   const scope = reorgScope(beads, 'ws');
   const ids = scope.cells.map((c) => c.id);
-  const six = { summary: 'Six', ungrouped: [], clusters: Array.from({ length: 6 }, (_, i) => ({ title: `Group ${i}`, rationale: 'Related work.', cells: ids.filter((_, j) => j % 6 === i) })) };
-  const checked = validatePlan(scope, six);
+  const six = {
+    summary: 'Six',
+    clusters: Array.from({ length: 6 }, (_, i) => ({ key: `group-${i}`, parent: 'ws', title: `Group ${i}`, rationale: 'Related work.' })),
+    moves: ids.map((id, i) => ({ id, to: `~reorg:group-${i % 6}` })),
+  };
+  const checked = checkPlan(beads, scope, six);
   assert.ok(checked.ok, checked.errors.join(' '));
-  const shown = previewBeads(beads, scope, checked.plan);
-  const placing = placedByPreview(shown.beads, shown.changes, 'ws');
+  const shown = previewBeads(beads, checked.changes);
+  const placing = placedByPreview(shown, checked.changes);
   const saved = Object.fromEntries(Object.entries(f.doc().beadLayout.cell).filter(([id]) => !placing.has(id)));
-  const layout = layoutCell({ kids: activeKids(shown.beads), rootId: 'root', saved, style: 'hub' });
+  const layout = layoutCell({ kids: activeKids(shown), rootId: 'root', saved, style: 'hub' });
   assertHub(layout);
-  for (const id of Object.keys(shown.beads).filter(isGhost)) assert.ok(touching(layout.positions[id], layout.positions.ws), `${id} sits next to the reorganised cluster`);
+  for (const id of Object.keys(shown).filter(isNewCluster)) assert.ok(touching(layout.positions[id], layout.positions.ws), `${id} sits next to the reorganised cluster`);
 });
 
 for (const style of ['compact', 'hub']) {
-  test(`${style}: Reorganise re-lays all the cluster’s open work, even cells it leaves where they are, and nothing outside it`, async () => {
+  test(`${style}: Reorganise preserves saved positions for unchanged work`, async () => {
     const f = reorgFixture(style);
     f.rt.metadata.mutate((d) => { d.beadLayout.cell.c5 = { q: 20, r: -9 }; });
     await f.rt.snapshots.refresh();
     const beads = f.rt.snapshots.graph.beads;
     const scope = reorgScope(beads, 'ws');
-    const stays = { ...plan, clusters: [plan.clusters[0], { ...plan.clusters[1], cells: ['b', 'c6', 'c7', 'c8'] }], ungrouped: ['c5'] };
-    const checked = validatePlan(scope, stays);
+    const stays = { ...plan, moves: plan.moves.filter(m => m.id !== 'c5') };
+    const checked = checkPlan(beads, scope, stays);
     assert.ok(checked.ok, checked.errors.join(' '));
-    const shown = previewBeads(beads, scope, checked.plan);
-    assert.ok(!shown.changes.reparents.some((r) => r.id === 'c5'), 'c5 stays directly in the cluster');
-    const placing = placedByPreview(shown.beads, shown.changes, 'ws');
-    assert.ok(placing.has('c5') && !placing.has('ws') && !placing.has('other') && !placing.has('o1'));
-    const drawn = previewMap(shown.beads, f.doc().beadLayout.cell, placing, true, style);
-    assert.ok(beside(drawn, 'c5'), `c5 is drawn beside its cluster, at ${at(drawn.layout.positions.c5)}`);
+    const shown = previewBeads(beads, checked.changes);
+    assert.ok(!checked.changes.reparents.some((r) => r.id === 'c5'), 'c5 stays directly in the cluster');
+    const placing = placedByPreview(shown, checked.changes);
+    assert.ok(!placing.has('c5') && !placing.has('ws') && !placing.has('other') && !placing.has('o1'));
 
     const out = await applyReorganisation(f.rt, f.host, { cell: f.doc().cells.cell, headId: 'ws', plan: checked.plan, base: baseOf(scope), label: 'A' });
     assert.equal(out.applied, true);
-    assert.deepEqual(f.doc().beadLayout.cell.c5, drawn.layout.positions.c5);
+    assert.deepEqual(f.doc().beadLayout.cell.c5, { q: 20, r: -9 });
     for (const [id, p] of Object.entries({ ws: { q: 0, r: 0 }, other: { q: 10, r: 0 }, o1: { q: 11, r: 0 } })) assert.deepEqual(f.doc().beadLayout.cell[id], p, `${id} keeps its saved hex`);
   });
 }
@@ -471,10 +472,10 @@ test('a proposal that changes nothing re-lays nothing', async () => {
   await f.rt.snapshots.refresh();
   const beads = f.rt.snapshots.graph.beads;
   const scope = reorgScope(beads, 'ws');
-  const checked = validatePlan(scope, { summary: 'As it is', clusters: [], ungrouped: scope.cells.map((c) => c.id) });
+  const checked = checkPlan(beads, scope, { summary: 'As it is' });
   assert.ok(checked.ok, checked.errors.join(' '));
-  const shown = previewBeads(beads, scope, checked.plan);
-  assert.equal(placedByPreview(shown.beads, shown.changes, 'ws').size, 0);
+  const shown = previewBeads(beads, checked.changes);
+  assert.equal(placedByPreview(shown, checked.changes).size, 0);
 });
 
 const ring = (a, b) => (Math.abs(a.q - b.q) + Math.abs(a.r - b.r) + Math.abs(a.q - b.q + a.r - b.r)) / 2;

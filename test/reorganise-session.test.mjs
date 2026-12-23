@@ -8,15 +8,17 @@ import { humanAnswer, reconcileRequests } from '../server/requests.js';
 
 const A = {
   summary: 'By layer',
-  clusters: [{ id: 'ui', title: 'Interface', rationale: 'Screens', cells: ['a', 'c1', 'c2'] }, { title: 'Storage', rationale: 'Data', cells: ['b', 'c3', 'c4'] }],
-  ungrouped: [],
+  clusters: [{ id: 'ui', title: 'Interface' }, { key: 'storage', parent: 'ws', title: 'Storage', rationale: 'Data' }],
+  moves: ['b', 'c3', 'c4'].map(id => ({ id, to: '~reorg:storage' })),
 };
 const B = {
   summary: 'By stage',
-  clusters: [{ title: 'Now', rationale: 'Started', cells: ['a', 'b', 'c1'] }, { title: 'Later', rationale: 'Not started', cells: ['c2', 'c3', 'c4'] }],
-  ungrouped: [],
+  clusters: [
+    { key: 'now', parent: 'ws', title: 'Now', rationale: 'Started' },
+    { key: 'later', parent: 'ws', title: 'Later', rationale: 'Not started' },
+  ],
+  moves: ['a', 'b', 'c1', 'c2', 'c3', 'c4'].map((id, i) => ({ id, to: i < 3 ? '~reorg:now' : '~reorg:later' })),
 };
-
 function fixture({ replies = [JSON.stringify({ A, B })] } = {}) {
   const f = pickupFixture();
   const { live } = f;
@@ -246,32 +248,52 @@ test('feedback from the request or the map makes a revised pair from the previou
   assert.equal(f.doc().reorganise.cell.ws.rounds.length, 3);
 });
 
-test('a cluster too small to split is refused before any proposal is drafted', async () => {
+test('whole-hive organise uses a single call over the full hierarchy and the same request flow', async () => {
   const f = fixture();
-  delete f.live.c3;
+  f.live.c1.status = 'deferred';
+  f.live.c2.status = 'closed';
+  f.live.c3.status = 'deferred';
+  f.live.c3.metadata.hive_proposed = { at: '2026-01-01' };
+  const newA = { ...A, moves: A.moves.filter(m => m.id !== 'c2') };
+  const newB = { summary: 'Nest storage', clusters: [{ key: 'storage', parent: 'ui', title: 'Storage', rationale: 'Data' }] };
+  f.host.agents.headless = async args => { f.headless.push(args); return { text: JSON.stringify({ A: newA, B: newB }) }; };
   await f.rt.snapshots.refresh();
-  assert.throws(() => startReorganise(f.rt, f.host, { cellId: 'cell', headId: 'ws' }), (err) => err.code === 'refused' && /has 5 open cells.*at least 6/.test(err.message));
-  assert.equal(f.headless.length, 0);
-  assert.equal(f.doc().reorganise.cell, undefined);
+  const launched = startReorganise(f.rt, f.host, { cellId: 'cell', headId: 'root' });
+  await pendingRound(launched.roundId);
+  const session = f.doc().reorganise.cell.root;
+  const request = requestOf(f, session);
+  assert.equal(request.state, 'open');
+  assert.equal(request.beadId, null);
+  assert.equal(f.headless.length, 1);
+  const input = JSON.parse(f.headless[0].stdin);
+  assert.equal(input.scope.kind, 'hive');
+  assert.equal(input.open_cells.find(c => c.id === 'c1').status, 'deferred');
+  assert.equal(input.open_cells.find(c => c.id === 'c3').status, 'proposed');
+  assert.equal(input.open_cells.find(c => c.id === 'c2'), undefined);
+  assert.equal(input.existing_sub_clusters.find(c => c.id === 'ui').parent, 'ws');
+  await applyReorganiseRound(f.rt, f.host, { cellId: 'cell', headId: 'root', roundId: launched.roundId, side: 'B' });
+  const storage = Object.values(f.graph().beads).find(b => b.title === 'Storage');
+  assert.equal(storage.parentId, 'ui');
+  assert.equal(f.graph().beads.c2.parentId, 'ws');
 });
 
-test('feedback after the cluster shrank below the split threshold is refused and leaves the request open', async () => {
+test('a small cluster can be organised, and an entirely empty scope has no proposal to make', async () => {
   const f = fixture();
-  const s = await ready(f);
-  const req = requestOf(f, s);
-  delete f.live.c3;
+  const noChange = { summary: 'Keep this layout' };
+  f.host.agents.headless = async () => ({ text: JSON.stringify({ A: noChange, B: noChange }) });
+  for (const id of ['a', 'b', 'c1', 'c2', 'c3', 'c4']) delete f.live[id];
+  assert.equal((await ready(f)).rounds[0].state, 'ready');
+  cancelReorganise(f.rt, { cellId: 'cell', headId: 'ws' });
+  delete f.live.ui;
   await f.rt.snapshots.refresh();
-  assert.throws(() => reviseReorganise(f.rt, f.host, { cellId: 'cell', headId: 'ws', feedback: 'Fewer groups' }), (err) => err.code === 'refused');
-  assert.equal(f.doc().requests[req.id].state, 'open');
-  assert.equal(f.doc().reorganise.cell.ws.rounds.length, 1);
+  assert.throws(() => startReorganise(f.rt, f.host, { cellId: 'cell', headId: 'ws' }), (err) => err.code === 'refused' && /no active cells or clusters/.test(err.message));
 });
-
 test('a reply that breaks the rules is retried once with the problems listed', async () => {
-  const f = fixture({ replies: [JSON.stringify({ A, B: { ...B, ungrouped: ['c4'], clusters: [B.clusters[0], { ...B.clusters[1], cells: ['c2', 'c3', 'c4'] }] } }), JSON.stringify({ A, B })] });
+  const f = fixture({ replies: [JSON.stringify({ A, B: { ...B, moves: [...B.moves, { id: 'c4', to: 'ui' }] } }), JSON.stringify({ A, B })] });
   const s = await ready(f);
   assert.equal(s.rounds[0].state, 'ready');
   assert.equal(s.rounds[0].attempts, 2);
-  assert.match(f.headless[1].prompt, /c4 is placed twice/);
+  assert.match(f.headless[1].prompt, /distinct active work cell/);
 });
 
 test('A and B may be the same proposal', async () => {
@@ -282,11 +304,70 @@ test('A and B may be the same proposal', async () => {
 });
 
 test('two broken replies fail the round without asking the human', async () => {
-  const bad = JSON.stringify({ A: { ...A, clusters: [...A.clusters, ...B.clusters, { title: 'x', rationale: 'r', cells: [] }, { title: 'y', rationale: 'r', cells: [] }, { title: 'z', rationale: 'r', cells: [] }] }, B });
+  const bad = JSON.stringify({ A: { summary: 'Cycle', clusters: [{ id: 'ui', parent: 'ui' }] }, B });
   const f = fixture({ replies: [bad, bad] });
   const s = await ready(f);
   assert.equal(s.rounds[0].state, 'failed');
-  assert.match(s.rounds[0].error, /At most 6 sub-clusters/);
+  assert.match(s.rounds[0].error, /create a cycle/);
   assert.equal(s.rounds[0].requestId, undefined);
   assert.deepEqual(f.doc().requests, {});
+});
+
+function mergeSettingsFixture() {
+  const f = fixture();
+  const cluster = (id, source) => ({
+    ...structuredClone(f.live.ui), id, title: id,
+    dependencies: [{ issue_id: id, depends_on_id: 'ws', type: 'parent-child' }],
+    metadata: { hive_kind: 'workstream', ...(source ? { hive_pickup: { workerProfile: f.profile, auto: true } } : {}) },
+  });
+  f.live.ui.metadata.hive_pickup = { workerProfile: f.profile, auto: true };
+  f.live.second = cluster('second', true);
+  f.live.dest = cluster('dest', false);
+  f.live.b.dependencies[0].depends_on_id = 'second';
+  const merges = [{ from: 'ui', to: 'dest' }, { from: 'second', to: 'dest' }];
+  return { f, combined: { summary: 'Merge both groups', merges }, separate: { summary: 'Merge the UI group', merges: merges.slice(0, 1) } };
+}
+
+for (const headId of ['root', 'ws']) {
+  test(`${headId}: generation retries conflicting pickup settings and offers a compatible merge`, async () => {
+    const { f, combined, separate } = mergeSettingsFixture();
+    f.live.second.metadata.hive_pickup.auto = false;
+    f.host.agents.headless = async args => {
+      f.headless.push(args);
+      return { text: JSON.stringify({ A: f.headless.length === 1 ? combined : separate, B: separate }) };
+    };
+    await f.rt.snapshots.refresh();
+    const { roundId } = startReorganise(f.rt, f.host, { cellId: 'cell', headId });
+    await pendingRound(roundId);
+    const round = f.doc().reorganise.cell[headId].rounds[0];
+    const input = JSON.parse(f.headless[0].stdin);
+    const groups = id => input.existing_sub_clusters.find(c => c.id === id).pickup_groups;
+    assert.notEqual(groups('ui').auto, groups('second').auto);
+    assert.equal(groups('ui').workerProfile, groups('second').workerProfile);
+    assert.doesNotMatch(f.headless[0].stdin, /fake-repo/);
+    assert.match(f.headless[1].prompt, /conflicting pickup settings \(auto\)/);
+    assert.deepEqual(round.proposals.A.merges, separate.merges);
+    assert.equal(f.doc().requests[round.requestId].state, 'open');
+  });
+}
+
+test('pickup settings changed during comparison leave both Apply routes unconsumed', async () => {
+  const { f, combined, separate } = mergeSettingsFixture();
+  f.host.agents.headless = async () => ({ text: JSON.stringify({ A: combined, B: separate }) });
+  const session = await ready(f);
+  const round = session.rounds[0];
+  const req = requestOf(f, session);
+  f.live.second.metadata.hive_pickup = { ...f.live.second.metadata.hive_pickup, auto: false };
+  await f.rt.snapshots.refresh();
+
+  const stale = err => err.code === 'stale' && /conflicting pickup settings/.test(err.message);
+  await assert.rejects(applyReorganiseRound(f.rt, f.host, { cellId: 'cell', headId: 'ws', roundId: round.id, side: 'A' }), stale);
+  await assert.rejects(humanAnswer(f.rt, f.host, { request_id: req.id, option_id: 'a', receipt: 'r1', revision: req.revision, route_revision: req.routeRevision }), stale);
+  assert.equal(f.doc().requests[req.id].state, 'open');
+  assert.equal(f.doc().reorganise.cell.ws.rounds[0].handled, undefined);
+  assert.deepEqual(f.calls, []);
+  const result = await applyReorganiseRound(f.rt, f.host, { cellId: 'cell', headId: 'ws', roundId: round.id, side: 'B' });
+  assert.equal(result.applied, true);
+  assert.equal(f.graph().beads.ui.status, 'closed');
+  assert.equal(f.graph().beads.second.status, 'open');
 });

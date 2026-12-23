@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { pickupFixture } from './helpers/pickup.mjs';
 import { fakeRestructure } from './helpers/reorganise.mjs';
 import { BeadsError } from '../server/beads.js';
-import { applyReorganisation } from '../server/reorganise-apply.js';
-import { reorgScope, baseOf, validatePlan } from '../public/reorganise-plan.js';
+import { inheritedWorkerProfile } from '../server/pickup.js';
+import { applyReorganisation, recoverReorganiseSettings } from '../server/reorganise-apply.js';
+import { reorgScope, baseOf, checkPlan } from '../public/reorganise-plan.js';
 
 function fixture() {
   const f = pickupFixture();
@@ -15,6 +16,7 @@ function fixture() {
   live.ws.title = 'Head';
   live.ui = cluster('ui', 'ws', 'UI');
   live.old = cluster('old', 'ws', 'Old');
+  live.recurring = cluster('recurring', 'ws', 'Weekly releases');
   live.deep = cluster('deep', 'ui', 'Deep');
   live.done = raw('done', 'old', { status: 'closed' });
   const homes = ['ws', 'ui', 'old', 'deep'];
@@ -29,15 +31,16 @@ function fixture() {
   f.rt.metadata.mutate((d) => {
     d.beadLayout = { cell: { c3: { q: 9, r: 9 }, ws: { q: 0, r: 0 } } };
     Object.assign(d, { arrangeAspect: {}, archived: {} });
-    d.threads = { cell: { thr_1: { id: 'thr_1', beadId: 'c1' } } };
+    d.threads = { cell: { thr_1: { id: 'thr_1', beadId: 'c1' }, thr_2: { id: 'thr_2', beadId: 'old' } } };
   });
   return f;
 }
 
-async function proposal(f, raw) {
+async function proposal(f, raw, headId = 'ws') {
   await f.rt.snapshots.refresh();
-  const scope = reorgScope(f.rt.snapshots.graph.beads, 'ws');
-  const { ok, errors, plan } = validatePlan(scope, raw);
+  const beads = f.rt.snapshots.graph.beads;
+  const scope = reorgScope(beads, headId);
+  const { ok, errors, plan } = checkPlan(beads, scope, raw);
   assert.ok(ok, errors.join(' '));
   return { plan, base: baseOf(scope) };
 }
@@ -45,17 +48,21 @@ async function proposal(f, raw) {
 const split = {
   summary: 'By layer',
   clusters: [
-    { id: 'ui', title: 'Interface', rationale: 'What people see', cells: ['a', 'c1', 'c2', 'c3'] },
-    { title: 'Storage', rationale: 'Where data lives', cells: ['b', 'c4', 'c5', 'c6'] },
+    { id: 'ui', title: 'Interface' },
+    { key: 'n1', parent: 'ws', title: 'Storage', rationale: 'Where data lives' },
   ],
-  ungrouped: [],
+  moves: [
+    ...['c2', 'c3'].map(id => ({ id, to: 'ui' })),
+    ...['b', 'c4', 'c5', 'c6'].map(id => ({ id, to: '~reorg:n1' })),
+  ],
 };
-
-const args = (f, p) => ({ cell: f.doc().cells.cell, headId: 'ws', plan: p.plan, base: p.base, label: 'A' });
+const merging = { ...split, merges: [{ from: 'old', to: '~reorg:n1' }] };
+const args = (f, p) => ({ cell: f.doc().cells.cell, headId: p.base.headId, plan: p.plan, base: p.base, label: 'A' });
 
 test('applying moves, renames, creates and closes, preserving ids, claims and evidence', async () => {
   const f = fixture();
-  const p = await proposal(f, split);
+  f.live.old.metadata.hive_pickup = { workerProfile: f.profile, briefTemplate: 'Use the storage guide.', auto: true };
+  const p = await proposal(f, merging);
   const before = structuredClone(f.live.c3);
   const out = await applyReorganisation(f.rt, f.host, args(f, p));
   assert.equal(out.applied, true);
@@ -70,8 +77,12 @@ test('applying moves, renames, creates and closes, preserving ids, claims and ev
   for (const id of ['b', 'c4', 'c5', 'c6']) assert.equal(g[id].parentId, fresh);
   assert.equal(g.old.status, 'closed');
   assert.equal(g.old.outcome, 'superseded');
-  assert.match(g.old.closeReason, /^superseded: Reorganised into ws/);
-  assert.equal(g.deep.status, 'closed');
+  assert.equal(g.old.closeReason, `superseded: Merged into ${fresh} (${out.op_id})`);
+  assert.equal(g.deep.parentId, 'ui');
+  assert.equal(g.deep.status, 'open');
+  assert.equal(g.recurring.status, 'open');
+  assert.deepEqual(g[fresh].pickup, { workerProfile: f.profile, briefTemplate: 'Use the storage guide.', auto: true });
+  assert.equal(g.old.pickup.workerProfile, undefined);
   assert.equal(g.done.parentId, 'old');
   assert.equal(g.done.status, 'closed');
   assert.equal(f.live.c3.assignee, before.assignee);
@@ -81,7 +92,8 @@ test('applying moves, renames, creates and closes, preserving ids, claims and ev
   assert.ok(Number.isInteger(f.doc().beadLayout.cell.c3?.q), 'c3 is saved at the hex the preview drew it on');
   assert.notDeepEqual(f.doc().beadLayout.cell.c3, { q: 9, r: 9 });
   assert.deepEqual(f.doc().beadLayout.cell.ws, { q: 0, r: 0 });
-  assert.deepEqual(f.doc().threads.cell, { thr_1: { id: 'thr_1', beadId: 'c1' } });
+  assert.equal(f.doc().threads.cell.thr_1.beadId, 'c1');
+  assert.equal(f.doc().threads.cell.thr_2.beadId, fresh);
   const op = f.doc().operations[out.op_id];
   assert.equal(op.kind, 'reorganise');
   assert.equal(op.state, 'applied');
@@ -90,7 +102,7 @@ test('applying moves, renames, creates and closes, preserving ids, claims and ev
   assert.match(toWorker.message, /c3 "c3" is now in ui "Interface"/);
   const toQueen = f.delivered.find((d) => d.id === 'queen');
   assert.match(toQueen.message, /reorganised the ws "Head" cluster/);
-  assert.match(toQueen.message, /closed "Old", "Deep"|closed "Deep", "Old"/);
+  assert.match(toQueen.message, /merged "Old"/);
 });
 
 test('edits made while comparing are kept when the proposal is confirmed', async () => {
@@ -110,35 +122,21 @@ test('edits made while comparing are kept when the proposal is confirmed', async
   assert.equal(g.ui.title, 'Screens');
   assert.equal(g.c4.parentId, 'old');
   assert.equal(g.old.status, 'open');
-  const unsorted = Object.values(g).find((b) => b.title === 'Unsorted');
-  assert.ok(unsorted);
-  assert.equal(g.c7.parentId, unsorted.id);
-  assert.equal(g.c8.parentId, unsorted.id);
+  assert.equal(g.c7.parentId, 'ws');
+  assert.equal(g.c8.parentId, 'old');
   assert.equal(g.c6.parentId, out.created.n1);
   assert.equal(g.c5, undefined);
 });
 
-test('a sub-cluster removed while comparing is not brought back; its planned cells go to Unsorted', async () => {
+test('a removed destination makes the proposal unfit and prevents writes', async () => {
   const f = fixture();
-  const p = await proposal(f, {
-    summary: 'Keep old as storage',
-    clusters: [
-      { id: 'ui', title: 'Interface', rationale: 'Screens', cells: ['a', 'c1', 'c2', 'c3'] },
-      { id: 'old', title: 'Storage', rationale: 'Data', cells: ['b', 'c4', 'c5', 'c6'] },
-    ],
-  });
-  for (const id of ['c2', 'c6']) f.live[id].dependencies[0].depends_on_id = 'ws';
+  const p = await proposal(f, { summary: 'Move work to storage', moves: [{ id: 'b', to: 'old' }] });
   f.live.old.status = 'closed';
   await f.rt.snapshots.refresh();
-  const out = await applyReorganisation(f.rt, f.host, args(f, p));
-  const g = f.graph().beads;
-  assert.equal(g.old.status, 'closed');
-  assert.equal(g.old.title, 'Old');
-  for (const id of ['c2', 'c6']) assert.equal(g[id].parentId, 'ws');
-  const unsorted = Object.values(out.created).find((id) => g[id].title === 'Unsorted');
-  assert.ok(unsorted);
-  for (const id of ['b', 'c4', 'c5']) assert.equal(g[id].parentId, unsorted);
-  assert.equal(out.stale, true);
+  const before = structuredClone(f.live);
+  await assert.rejects(applyReorganisation(f.rt, f.host, args(f, p)), (err) => err.code === 'stale');
+  assert.deepEqual(f.live, before);
+  assert.deepEqual(f.calls, []);
 });
 
 test('a change between creating the new clusters and moving the work removes them again', async () => {
@@ -183,14 +181,58 @@ test('a cell about to be picked up is not moved under a different worker profile
   assert.deepEqual(f.calls, []);
 });
 
-test('flattening a small cluster dissolves its sub-clusters into it', async () => {
+test('whole-hive apply nests existing and new clusters while keeping the moved cluster worker profile', async () => {
   const f = fixture();
-  for (const id of ['c3', 'c4', 'c5', 'c6']) delete f.live[id];
-  const p = await proposal(f, { summary: 'Too small to split', clusters: [], ungrouped: ['a', 'b', 'c1', 'c2'] });
+  f.live.ui.metadata.hive_pickup = { workerProfile: f.profile, briefTemplate: 'Use the UI guide.', auto: false };
+  f.live.old.metadata.hive_pickup = { workerProfile: { ...f.profile, agent: 'codex' }, briefTemplate: 'Storage guide.', auto: true };
+  const p = await proposal(f, {
+    summary: 'Put UI alongside storage',
+    clusters: [
+      { key: 'child', parent: '~reorg:parent', title: 'Child', rationale: 'Nested work' },
+      { key: 'parent', parent: 'root', title: 'Parent', rationale: 'New top-level cluster' },
+      { id: 'ui', parent: 'old' },
+    ],
+    moves: [{ id: 'b', to: '~reorg:child' }],
+  }, 'root');
   const out = await applyReorganisation(f.rt, f.host, args(f, p));
-  const g = f.graph().beads;
-  for (const id of ['a', 'b', 'c1', 'c2']) assert.equal(g[id].parentId, 'ws');
-  for (const id of ['ui', 'old', 'deep']) assert.equal(g[id].status, 'closed');
-  assert.deepEqual(out.created, {});
-  assert.deepEqual(f.calls, ['restructure']);
+  const graph = f.graph();
+  assert.equal(graph.beads.ui.parentId, 'old');
+  assert.equal(graph.beads.deep.parentId, 'ui');
+  assert.equal(graph.beads[out.created.parent].parentId, 'root');
+  assert.equal(graph.beads[out.created.child].parentId, out.created.parent);
+  assert.equal(graph.beads.b.parentId, out.created.child);
+  assert.deepEqual(inheritedWorkerProfile(graph, graph.beads.c1), { profile: f.profile, template: 'Use the UI guide.', auto: false });
+  assert.equal(graph.beads.recurring.status, 'open');
+});
+
+test('a cluster with no effective profile keeps pickup off under a configured parent', async () => {
+  const f = fixture();
+  f.live.old.metadata.hive_pickup = { workerProfile: f.profile, briefTemplate: 'Use the storage guide.', auto: true };
+  const p = await proposal(f, { summary: 'Nest the UI', clusters: [{ id: 'ui', parent: 'old' }] });
+  await applyReorganisation(f.rt, f.host, args(f, p));
+  const graph = f.graph();
+  assert.deepEqual(inheritedWorkerProfile(graph, graph.beads.c1), { profile: null, template: '', auto: false });
+});
+
+test('a failed settings write keeps a journal receipt and is resumed without repeating the merge', async () => {
+  const f = fixture();
+  f.live.old.metadata.hive_pickup = { workerProfile: f.profile, auto: true };
+  const p = await proposal(f, merging);
+  const update = f.rt.beads.update;
+  f.rt.beads.update = async (id, patch, ...rest) => {
+    if (id === 'new-1' && patch.pickup) throw new Error('settings write refused');
+    return update(id, patch, ...rest);
+  };
+  await assert.rejects(applyReorganisation(f.rt, f.host, args(f, p)), (err) => err.code === 'uncertain');
+  const doc = f.doc();
+  const op = Object.values(doc.operations)[0];
+  assert.ok(op.followup);
+  assert.equal(f.graph().beads.old.status, 'closed');
+  assert.equal(doc.threads.cell.thr_2.beadId, 'old');
+  f.rt.beads.update = update;
+  await recoverReorganiseSettings(f.rt);
+  assert.equal(f.doc().operations[op.id].state, 'applied');
+  assert.equal(f.doc().threads.cell.thr_2.beadId, 'new-1');
+  assert.deepEqual(f.graph().beads['new-1'].pickup.workerProfile, f.profile);
+  assert.deepEqual(f.calls, ['createMany', 'restructure']);
 });

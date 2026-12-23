@@ -1,7 +1,7 @@
 import { HiveError, beadIdArg, ensureWritable, refuseSnapshot, text, CATCHING_UP } from './ops.js';
 import { newId } from './metadata-store.js';
 import { createSystemRequest, settleSystemInDoc } from './requests.js';
-import { reorgScope, baseOf, planChanges, describeChanges, compareProposals, splitAllowed, MIN_CELLS_TO_SPLIT, SIDE_NAMES } from '../public/reorganise-plan.js';
+import { reorgScope, baseOf, planChanges, describeChanges, hasReorganisableWork, livePlan, SIDE_NAMES } from '../public/reorganise-plan.js';
 import { pickProposalModel, generateProposals } from './reorganise-model.js';
 import { applyReorganisation } from './reorganise-apply.js';
 
@@ -37,9 +37,12 @@ function target(rt, { cellId, headId }, { write = true } = {}) {
   if (!rt.snapshots.hierarchyCurrent) throw new HiveError(CATCHING_UP, 'stale');
   const beads = rt.snapshots.graph.beads;
   const head = beads[id];
-  if (!head || id === cell.rootBeadId || head.kind !== 'workstream' || head.status === 'closed') throw new HiveError(`${id} is not an open cluster in this hive.`, 'stale');
-  for (let at = head; at; at = beads[at.parentId]) {
+  if (!head || head.status === 'closed' || (id === cell.rootBeadId ? head.kind !== 'goal' : head.kind !== 'workstream')) throw new HiveError(`${id} is not an open organise scope in this hive.`, 'stale');
+  const seen = new Set();
+  for (let at = head; at && !seen.has(at.id); at = beads[at.parentId]) {
+    seen.add(at.id);
     if (at.id === cell.rootBeadId) return { cell, id, beads };
+    if (at.kind === 'goal') break;
   }
   throw new HiveError(`${id} is not a cluster in this hive.`, 'stale');
 }
@@ -67,10 +70,6 @@ function dropSession(rt, cellId, headId, latestId = null) {
   return had;
 }
 
-function toModel(plan) {
-  return { summary: plan.summary, clusters: plan.clusters.map((c) => ({ ...(c.id ? { id: c.id } : {}), title: c.title, rationale: c.rationale, cells: c.cells })), ungrouped: plan.ungrouped };
-}
-
 function wake(rt, at) {
   const key = `${at}`;
   if (timers.has(key)) return;
@@ -82,14 +81,12 @@ function wake(rt, at) {
 function requestBody(beads, scope, proposals, expiresAt) {
   const side = (s) => {
     const p = proposals[s];
-    const names = p.clusters.length ? p.clusters.map((c) => `${c.title} (${c.cells.length})`).join(', ') : 'no sub-clusters';
-    return `**${s}, ${SIDE_NAMES[s].toLowerCase()}:** ${p.summary} It ${describeChanges(planChanges(beads, scope, p))} Sub-clusters: ${names}.`;
+    return `**${s}, ${SIDE_NAMES[s].toLowerCase()}:** ${p.summary} It ${describeChanges(planChanges(beads, scope, p))}`;
   };
   return [
     `Hive drafted two ways to reorganise "${scope.title}" (${scope.cells.length} open cells): A changes as little as it can and B regroups the work afresh. Compare them on the map with the Original / Minimal / Regroup switcher, or choose here.`,
     side('A'), side('B'),
-    `How they differ: ${compareProposals(scope, proposals.A, proposals.B).join(' ')}`,
-    `Write a comment without choosing to get a revised pair. If nothing is chosen by ${new Date(expiresAt).toISOString().slice(11, 16)} UTC, the cluster stays as it is.`,
+    `Write a comment without choosing to get a revised pair. If nothing is chosen by ${new Date(expiresAt).toISOString().slice(11, 16)} UTC, the layout stays as it is.`,
   ].join('\n\n');
 }
 
@@ -103,7 +100,7 @@ function askHuman(rt, cellId, headId, roundId) {
   const expiresAt = Date.now() + COMPARISON_MS;
   const title = `Choose a reorganisation for ${scope.title}`.slice(0, 200);
   const req = createSystemRequest(rt, {
-    cellId, beadId: headId, threadId: s.threadId || null, topicTitle: `Reorganise ${scope.title}`.slice(0, 120), title,
+    cellId, beadId: scope.wholeHive ? null : headId, threadId: s.threadId || null, topicTitle: `Reorganise ${scope.title}`.slice(0, 120), title,
     body: requestBody(beads, scope, round.proposals, expiresAt),
     options: [
       { id: 'original', label: 'Keep the original', description: 'Change nothing.' },
@@ -134,16 +131,14 @@ function finishRound(rt, cellId, headId, roundId, patch) {
 }
 
 export function tooLittleWork(scope) {
-  if (splitAllowed(scope)) return null;
-  const n = scope.cells.length;
-  return `"${scope.title}" has ${n} open cell${n === 1 ? '' : 's'}. Hive reorganises a cluster only when it has at least ${MIN_CELLS_TO_SPLIT}, so there is nothing to split yet.`;
+  return hasReorganisableWork(scope) ? null : `"${scope.title}" has no active cells or clusters to organise.`;
 }
 
 function startRound(rt, host, { cell, id, beads }, { feedback = '', side = null, basedOn = null }) {
   const scope = reorgScope(beads, id);
   const small = tooLittleWork(scope);
   if (small) throw new HiveError(small, 'refused');
-  const previous = basedOn?.proposals ? { A: toModel(basedOn.proposals.A), B: toModel(basedOn.proposals.B) } : null;
+  const previous = basedOn?.proposals || null;
   const round = {
     id: newId('round'), at: Date.now(), state: 'generating', base: baseOf(scope),
     feedback, side, basedOn: basedOn?.id || null, cellCount: scope.cells.length,
@@ -209,7 +204,7 @@ const refuseWhileApplying = (cellId, headId) => {
 };
 
 const ANSWERED = 'This comparison was already answered from its request. Nothing was changed here.';
-const ENDED = 'This comparison has ended: its request expired or was closed, so the cluster stays as it is. Start again to get new proposals.';
+const ENDED = 'This comparison has ended: its request expired or was closed, so the layout stays as it is. Start again to get new proposals.';
 
 function refuseClaim(claim) {
   if (claim.state === 'answered') throw new HiveError(ANSWERED, 'conflict');
@@ -241,7 +236,8 @@ export function reviseReorganise(rt, host, { cellId, headId, feedback, side, rou
   if (!comment) throw new HiveError('Say what to change about these proposals.', 'invalid');
   const small = tooLittleWork(reorgScope(t.beads, t.id));
   if (small) throw new HiveError(small, 'refused');
-  refuseClaim(claimForMap(rt, t.cell.id, t.id, { action: 'revise', via: 'map' }, () => ({ text: comment })));
+  const claim = claimForMap(rt, t.cell.id, t.id, { action: 'revise', via: 'map' }, () => ({ text: comment }));
+  if (!(s.error && claim.state === 'handled' && claim.handled.action?.startsWith('apply-'))) refuseClaim(claim);
   const pick = SIDES.includes(side) ? side : null;
   return { headId: t.id, roundId: startRound(rt, host, t, { feedback: comment, side: pick, basedOn: base }).roundId };
 }
@@ -274,6 +270,8 @@ export async function applyReorganiseRound(rt, host, { cellId, headId, roundId, 
   if (s.rounds.some((r) => r.state === 'generating')) throw new HiveError('A revised pair is still being made. Wait for it, then choose.', 'busy');
   const latestId = s.rounds.at(-1).id;
   const n = s.rounds.indexOf(round) + 1;
+  const checked = livePlan(t.beads, round.base, round.proposals[side]);
+  if (!checked.ok) throw new HiveError(`This proposal no longer fits: ${checked.errors.join(' ')}`, 'stale');
   const claim = claimForMap(rt, t.cell.id, t.id, { action: `apply-${side}`, via: 'map', roundId }, (latest) => (latest.id === roundId ? { optionId: side.toLowerCase() } : { text: `Applied proposal ${side} from round ${n} on the map.` }));
   refuseClaim(claim);
   if (claim.state === 'handled' && (claim.handled.action !== `apply-${side}` || claim.handled.roundId !== roundId)) throw new HiveError('A different choice was already made on the map. Nothing more was changed.', 'conflict');

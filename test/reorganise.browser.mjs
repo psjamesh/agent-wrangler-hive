@@ -17,7 +17,11 @@ const beads = {
 };
 titles.forEach((title, i) => { beads['c' + i] = { id: 'c' + i, title, parentId: 'ws', kind: 'work', status: 'open', evidence: [], updatedAt: '2026-12-14T10:00:00Z' }; });
 const scope = reorgScope(beads, 'ws');
-const plan = (summary, clusters) => validatePlan(scope, { summary, clusters, ungrouped: [] }).plan;
+const plan = (summary, groups) => validatePlan(scope, {
+  summary,
+  clusters: groups.map(({ title, rationale }, i) => ({ key: 'group-' + i, title, rationale, parent: 'ws' })),
+  moves: groups.flatMap(({ cells }, i) => cells.map(id => ({ id, to: '~reorg:group-' + i }))),
+}).plan;
 const A = plan('Group by product area.', [
   { title: 'Checkout and payments', rationale: 'Reviewing, paying for and confirming an order.', cells: ['c0', 'c1', 'c2', 'c3'] },
   { title: 'Accounts and sign-in', rationale: 'Customer identity and recovery.', cells: ['c4', 'c5'] },
@@ -168,7 +172,7 @@ test('the reorganise overlay is the switcher and an info toggle; its details ope
   assert.equal(open.expanded, 'true');
   assert.ok(open.details, 'the details open');
   assert.match(open.text, /Minimal change: Group by product area\./);
-  assert.match(open.text, /Checkout and payments \(4\)/);
+  assert.match(open.text, /adds 4 clusters/);
   assert.match(open.text, /Choose by/);
   assert.equal(open.textareas, 1);
   assert.ok(open.details.bottom <= open.bar.top, 'the details open upwards from the switcher');

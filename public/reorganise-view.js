@@ -1,6 +1,6 @@
 import { h } from './dom.js';
 import { countdown } from './countdown.js';
-import { livePlan, previewBeads, compareProposals, describeChanges, isGhost, reorgScope, splitAllowed, placedByPreview, SIDE_NAMES, SIDE_TABS } from './reorganise-plan.js';
+import { livePlan, previewBeads, compareProposals, describeChanges, reorgScope, hasReorganisableWork, placedByPreview, SIDE_NAMES, SIDE_TABS } from './reorganise-plan.js';
 
 // Owns the whole mapping from live cells to the Original / A / B view: A and
 // B are rebased on the live cells each draw, and nothing is written until Apply.
@@ -31,14 +31,9 @@ export function reorganisedView(beads, state) {
   const plan = state.round.proposals?.[state.side];
   if (!plan || !state.round.base) return null;
   const live = livePlan(beads, state.round.base, plan);
-  if (!live.ok) return { beads, live, changed: new Set() };
-  const shown = previewBeads(beads, live.scope, live.plan);
-  const changed = new Set([
-    ...shown.changes.reparents.map((r) => r.id),
-    ...Object.keys(shown.beads).filter(isGhost),
-    ...shown.changes.renames.map((r) => r.id),
-  ]);
-  return { beads: shown.beads, live, changes: shown.changes, changed, placed: placedByPreview(shown.beads, shown.changes, live.scope.headId) };
+  if (!live.ok) return { beads, live };
+  const shown = previewBeads(beads, live.changes);
+  return { beads: shown, live, placed: placedByPreview(shown, live.changes) };
 }
 
 export function viewKey(cell, form) {
@@ -56,6 +51,7 @@ export function reorganisePanel(ctx, cell, beads, state) {
   const form = ui.form(k) || {};
   const head = beads[state.headId];
   const title = head?.title || state.headId;
+  const subject = state.headId === cell.rootBeadId ? 'hive' : 'cluster';
   const set = (patch) => ui.setForm(k, { ...form, headId: state.headId, latestId: state.latest.id, roundId: state.round?.id || null, side: state.side, ...patch });
   const busy = ['hive-reorg-apply', 'hive-reorg-revise', 'hive-reorg-cancel'].some((t) => ctx.busy(t));
   const generating = state.latest.state === 'generating';
@@ -63,7 +59,7 @@ export function reorganisePanel(ctx, cell, beads, state) {
   const req = state.latest.request;
   const shown = state.side === 'original' ? null : reorganisedView(beads, state);
   const plans = state.round?.proposals;
-  const scopeLive = plans && state.round.base ? livePlan(beads, state.round.base, plans.A) : null;
+  const comparison = plans && state.round.base ? ['A', 'B'].map((side) => livePlan(beads, state.round.base, plans[side])) : [];
   const n = state.round ? state.session.rounds.indexOf(state.round) + 1 : 0;
   const send2 = (msg, done) => send({ cellId: cell.id, headId: state.headId, ...msg }, { onReply: (frame) => {
     if (!frame.ok) ctx.notice(frame.error || 'That did not work.', { severity: 'error' });
@@ -84,16 +80,16 @@ export function reorganisePanel(ctx, cell, beads, state) {
   };
   const cancel = () => send2({ type: 'hive-reorg-cancel' }, () => ui.setForm(k, null));
   const retry = () => send2({ type: 'hive-reorg-revise', roundId: state.latest.id });
-  const regenerate = () => send2({ type: 'hive-reorg-revise', feedback: 'The work changed while comparing. Make a fresh pair for the cluster as it is now.', roundId: state.round?.id || null }, () => set({ side: 'original' }));
+  const regenerate = () => send2({ type: 'hive-reorg-revise', feedback: `Make a fresh pair for the ${subject} as it is now.`, roundId: state.round?.id || null }, () => set({ side: 'original' }));
   const status = generating
     ? h('p', { class: 'hive-muted', role: 'status' }, n ? 'Drafting a revised pair…' : 'Drafting two proposals…')
     : failed
       ? h('p', { class: 'hive-warning', role: 'alert' }, `The proposals could not be made: ${state.latest.error || 'unknown error'}`, ' ', h('button', { type: 'button', class: 'hive-link-btn', onclick: retry, disabled: busy }, 'Try again'))
       : null;
-  const switcher = state.round ? h('div', { class: 'hive-segmented hive-reorg-switch', role: 'group', 'aria-label': 'Show the cluster as' },
+  const switcher = state.round ? h('div', { class: 'hive-segmented hive-reorg-switch', role: 'group', 'aria-label': `Show the ${subject} as` },
     SIDES.map((side) => h('button', {
       type: 'button', 'aria-pressed': String(state.side === side), 'data-focus-key': `reorg-side:${side}`,
-      title: side === 'original' ? 'The cluster as it is now' : `Proposal ${side}, ${SIDE_NAMES[side].toLowerCase()}: ${side === 'A' ? 'changes as little as it can' : 'regroups the work afresh'}`,
+      title: side === 'original' ? `The ${subject} as it is now` : `Proposal ${side}, ${SIDE_NAMES[side].toLowerCase()}: ${side === 'A' ? 'changes as little as it can' : 'regroups the work afresh'}`,
       onclick: () => set({ side }),
     }, side === 'original' ? 'Original' : SIDE_TABS[side]))) : null;
   const rounds = state.ready.length > 1 ? h('label', { class: 'hive-reorg-round' }, 'Round ',
@@ -102,11 +98,12 @@ export function reorganisePanel(ctx, cell, beads, state) {
   const plan = shown ? plans[state.side] : null;
   const about = shown
     ? [h('p', { class: 'hive-reorg-summary' }, h('strong', {}, `${SIDE_NAMES[state.side]}: `), plan.summary, ' ', h('span', { class: 'hive-muted' }, shown.live.ok ? `It ${describeChanges(shown.live.changes)}` : '')),
-      shown.live.ok ? h('ul', { class: 'hive-reorg-clusters' }, shown.live.plan.clusters.map((c) => h('li', {}, h('strong', {}, c.title), ` (${c.cells.length}) — ${c.rationale}`))) : h('p', { class: 'hive-warning' }, `This proposal no longer fits: ${shown.live.errors.join(' ')}`),
-      shown.live.stale ? h('p', { class: 'hive-warning' }, 'The cluster changed since this proposal: applying it uses the rebased version, or ', h('button', { type: 'button', class: 'hive-link-btn', onclick: regenerate, disabled: busy || generating }, 'Regenerate'), '.') : null]
-    : plans && scopeLive?.scope ? h('p', { class: 'hive-muted' }, compareProposals(scopeLive.scope, plans.A, plans.B).join(' ')) : null;
+      !shown.live.ok ? h('p', { class: 'hive-warning' }, shown.live.errors.join(' ')) : null,
+      shown.live.stale && shown.live.ok ? h('p', { class: 'hive-warning' }, 'This preview includes edits made while comparing.') : null,
+      !shown.live.ok || shown.live.stale ? h('button', { type: 'button', class: 'hive-link-btn', onclick: regenerate, disabled: busy || generating }, 'Regenerate') : null]
+    : comparison.length && comparison.every((p) => p.ok) ? h('p', { class: 'hive-muted' }, compareProposals(beads, comparison[0].scope, comparison[0].plan, comparison[1].plan).join(' ')) : null;
   const deadline = req?.state === 'open' && req.expiresAt
-    ? h('p', { class: 'hive-muted hive-reorg-deadline' }, `Choose by ${clock(req.expiresAt)} (`, countdown(req.expiresAt), '). If nothing is chosen, the cluster stays as it is.')
+    ? h('p', { class: 'hive-muted hive-reorg-deadline' }, `Choose by ${clock(req.expiresAt)} (`, countdown(req.expiresAt), `). If nothing is chosen, the ${subject} stays as it is.`)
     : null;
   const open = ui.reorgDetailsOpen?.() === true;
   const attention = Boolean(shown && (!shown.live.ok || shown.live.stale));
@@ -138,8 +135,8 @@ export function reorganisePanel(ctx, cell, beads, state) {
       info,
       sep(),
       state.round && state.side !== 'original'
-        ? h('button', { type: 'button', class: 'hive-btn hive-btn-primary', onclick: confirm, disabled: busy || unfit, 'aria-label': `Apply ${SIDE_NAMES[state.side].toLowerCase()}`, title: unfit ? 'This proposal no longer fits the cluster. Open the details (i) for why.' : `Apply proposal ${state.side}: ${SIDE_NAMES[state.side].toLowerCase()}`, 'data-focus-key': 'reorg-action' }, 'Apply')
-        : h('button', { type: 'button', class: 'hive-btn', onclick: cancel, disabled: busy, title: state.round ? 'Leave the cluster as it is' : undefined, 'data-focus-key': 'reorg-action' }, state.round ? 'Cancel' : 'Stop')));
+        ? h('button', { type: 'button', class: 'hive-btn hive-btn-primary', onclick: confirm, disabled: busy || unfit, 'aria-label': `Apply ${SIDE_NAMES[state.side].toLowerCase()}`, title: unfit ? 'Open proposal details to see why Apply is unavailable.' : `Apply proposal ${state.side}: ${SIDE_NAMES[state.side].toLowerCase()}`, 'data-focus-key': 'reorg-action' }, 'Apply')
+        : h('button', { type: 'button', class: 'hive-btn', onclick: cancel, disabled: busy, title: state.round ? `Leave the ${subject} as it is` : undefined, 'data-focus-key': 'reorg-action' }, state.round ? 'Cancel' : 'Stop')));
 }
 
 export function startReorganise(ctx, cell, headId) {
@@ -150,8 +147,8 @@ export function startReorganise(ctx, cell, headId) {
 }
 
 export function canReorganise(cell, bead, beads) {
-  if (!cell?.enabled || cell.snapshot || cell.retired || !bead || bead.kind !== 'workstream' || bead.status === 'closed' || bead.id === cell.rootBeadId) return false;
+  if (!cell?.enabled || cell.snapshot || cell.retired || !bead || (bead.id === cell.rootBeadId ? bead.kind !== 'goal' : bead.kind !== 'workstream') || bead.status === 'closed') return false;
   if (cell.reorganise?.[bead.id] || !beads) return true;
   const scope = reorgScope(beads, bead.id);
-  return Boolean(scope && splitAllowed(scope));
+  return hasReorganisableWork(scope);
 }
