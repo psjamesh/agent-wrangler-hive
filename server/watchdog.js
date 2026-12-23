@@ -490,6 +490,8 @@ const MAX_WAKES_PER_PASS = 2;
 
 const NOTICE_KINDS = new Set(['missing_helper_recovered', 'blocked_status_migrated']);
 
+export const digestType = items => items.every(({ flag }) => NOTICE_KINDS.has(flag.kind) || DRIFT_KINDS.has(flag.kind)) ? 'info' : 'action';
+
 const digestShown = items => [...items.filter(({ flag }) => flag.kind === 'blocked_status_migrated'), ...items.filter(({ flag }) => flag.kind !== 'blocked_status_migrated').slice(0, 10)];
 
 export function digestText(items, deferred = 0) {
@@ -652,7 +654,7 @@ export function createWatchdog({ runtime: rt, host, now = Date.now, setTimer = s
         }
       });
       attempts++;
-      const result = await boundedDeliver(queen, digestText(items, eligible.length - items.length), { type: 'info' });
+      const result = await boundedDeliver(queen, digestText(items, eligible.length - items.length), { type: digestType(items) });
       if (!active()) return;
       rt.metadata.mutate(d => {
         for (const { cellId, key, flag } of items) {

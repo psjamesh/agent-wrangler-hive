@@ -252,7 +252,7 @@ test('unread info mail never counts as Hive mail to wake for', t => {
   assert.equal(f.unread().length, 1);
 });
 
-test('with info mail, the watchdog digest goes out as info mail while the dormant wake still uses deliver', async t => {
+test('with info mail, an unread-mail digest stays action mail and the dormant wake still uses deliver', async t => {
   const f = fixture(t);
   const mailed = [];
   Object.assign(f.host, { version: '2.9.0' });
@@ -260,7 +260,6 @@ test('with info mail, the watchdog digest goes out as info mail while the dorman
   f.post('queen'); f.advance(10 * MIN);
   await f.watchdog.run();
   assert.equal(f.sent.filter(m => m.id === 'worker').length, 1);
-  assert.equal(f.sent.filter(m => m.id === 'queen').length, 0);
-  const digest = mailed.find(m => m.to === 'queen' && /unread_hive_mail/.test(m.text));
-  assert.deepEqual(digest.opts, { type: 'info' });
+  assert.ok(f.sent.some(m => m.id === 'queen' && /unread_hive_mail/.test(m.text)));
+  assert.equal(mailed.length, 0);
 });
