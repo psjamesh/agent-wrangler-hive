@@ -133,3 +133,17 @@ test('an old flat proposal must be regenerated before it can write', () => {
   assert.equal(out.ok, false);
   assert.match(out.errors.join(' '), /previous organise format/);
 });
+
+test('projected pickup equality labels disable an incompatible merge in the preview', () => {
+  const beads = fixture();
+  const scope = reorgScope(beads, 'head');
+  const raw = plan({ merges: [{ from: 'old', to: 'recurring' }, { from: 'deep', to: 'recurring' }] });
+  beads.old.mergePickup = { workerProfile: 'same', auto: 'enabled' };
+  beads.deep.mergePickup = { workerProfile: 'same', briefTemplate: 'a-template' };
+  const compatible = checkPlan(beads, scope, raw);
+  assert.ok(compatible.ok, compatible.errors.join(' '));
+  beads.deep.mergePickup.auto = 'disabled';
+  const out = livePlan(beads, baseOf(scope), compatible.plan);
+  assert.equal(out.ok, false);
+  assert.match(out.errors.join(' '), /"old" and "deep" have conflicting pickup settings \(auto\)/);
+});

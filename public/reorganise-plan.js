@@ -157,6 +157,37 @@ function ancestors(id, parents) {
   return seen;
 }
 
+export const MERGE_PICKUP_FIELDS = ['workerProfile', 'briefTemplate', 'auto', 'profileBoundary'];
+
+export function mergePickupSignatures(pickup, encode = (value) => value) {
+  const signatures = {};
+  for (const field of MERGE_PICKUP_FIELDS) {
+    if (!pickup || !Object.hasOwn(pickup, field) || pickup[field] === undefined) continue;
+    const canonical = JSON.stringify(pickup[field], (_, value) => value && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]]))
+      : value);
+    signatures[field] = encode(canonical);
+  }
+  return signatures;
+}
+
+export function mergePickupConflict(beads, merges) {
+  const seen = new Map();
+  for (const { id, title, to } of merges) {
+    if (!seen.has(to)) seen.set(to, new Map());
+    const fields = seen.get(to);
+    const signatures = beads[id]?.mergePickup ?? mergePickupSignatures(beads[id]?.pickup);
+    for (const [field, value] of Object.entries(signatures)) {
+      const previous = fields.get(field);
+      if (previous && previous.value !== value) {
+        return `"${previous.title}" and "${title}" have conflicting pickup settings (${field}) for the same merge destination (${to}). Give them separate destinations or keep one cluster open.`;
+      }
+      fields.set(field, { title, value });
+    }
+  }
+  return null;
+}
+
 export function checkPlan(beads, scope, raw) {
   const out = validatePlan(scope, raw);
   if (!out.ok) return out;
@@ -177,7 +208,8 @@ export function checkPlan(beads, scope, raw) {
     if (live.some((c) => ancestors(c.id, after).has(r.id))) return fail([`"${r.title}" would still contain active work or clusters after the merge.`]);
     if (ancestors(r.to, after).has(r.id)) return fail([`The cluster absorbing "${r.title}" must be outside it after applying.`]);
   }
-  return { ...out, changes };
+  const conflict = mergePickupConflict(beads, changes.removes);
+  return conflict ? fail([conflict]) : { ...out, changes };
 }
 
 export function previewBeads(beads, changes) {
@@ -234,6 +266,7 @@ export function baseOf(scope) {
 }
 
 export function livePlan(beads, base, plan) {
+  if (!base || !plan) return fail(['This proposal is no longer available. Regenerate to compare a new layout.']);
   const scope = reorgScope(beads, base.headId);
   if (!scope || scope.status === 'closed') return fail(['This scope is no longer open.']);
   if (!Array.isArray(plan.moves) || !Array.isArray(plan.merges)) {

@@ -1,7 +1,7 @@
 import { HiveError, beadIdArg, ensureWritable, refuseSnapshot, text, CATCHING_UP } from './ops.js';
 import { newId } from './metadata-store.js';
 import { createSystemRequest, settleSystemInDoc } from './requests.js';
-import { reorgScope, baseOf, planChanges, describeChanges, hasReorganisableWork, SIDE_NAMES } from '../public/reorganise-plan.js';
+import { reorgScope, baseOf, planChanges, describeChanges, hasReorganisableWork, livePlan, SIDE_NAMES } from '../public/reorganise-plan.js';
 import { pickProposalModel, generateProposals } from './reorganise-model.js';
 import { applyReorganisation } from './reorganise-apply.js';
 
@@ -270,6 +270,8 @@ export async function applyReorganiseRound(rt, host, { cellId, headId, roundId, 
   if (s.rounds.some((r) => r.state === 'generating')) throw new HiveError('A revised pair is still being made. Wait for it, then choose.', 'busy');
   const latestId = s.rounds.at(-1).id;
   const n = s.rounds.indexOf(round) + 1;
+  const checked = livePlan(t.beads, round.base, round.proposals[side]);
+  if (!checked.ok) throw new HiveError(`This proposal no longer fits: ${checked.errors.join(' ')}`, 'stale');
   const claim = claimForMap(rt, t.cell.id, t.id, { action: `apply-${side}`, via: 'map', roundId }, (latest) => (latest.id === roundId ? { optionId: side.toLowerCase() } : { text: `Applied proposal ${side} from round ${n} on the map.` }));
   refuseClaim(claim);
   if (claim.state === 'handled' && (claim.handled.action !== `apply-${side}` || claim.handled.roundId !== roundId)) throw new HiveError('A different choice was already made on the map. Nothing more was changed.', 'conflict');

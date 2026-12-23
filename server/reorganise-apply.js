@@ -7,7 +7,7 @@ import { safeDeliver } from './sessions.js';
 import { withinGrace } from './background-delivery.js';
 import { inheritedWorkerProfile, pickupConsumed } from './pickup.js';
 import { RESERVED_LAUNCH_STATES } from './admission.js';
-import { reorgScope, scopeFingerprint, previewBeads, livePlan, newClusterId, isNewCluster, placedByPreview } from '../public/reorganise-plan.js';
+import { reorgScope, scopeFingerprint, previewBeads, livePlan, newClusterId, isNewCluster, placedByPreview, MERGE_PICKUP_FIELDS, mergePickupConflict } from '../public/reorganise-plan.js';
 import { reorganisedPlaces, archiveHidden } from '../public/archive-layout.js';
 import { layoutBase, stackable } from '../public/layout-base.js';
 
@@ -82,12 +82,12 @@ function holdersOf(doc, cell, beads, ids) {
   return out;
 }
 
-const CONFIG = ['workerProfile', 'briefTemplate', 'auto', 'profileBoundary'];
 const same = isDeepStrictEqual;
 
 function pickupUpdates(beads, changes) {
+  const conflict = mergePickupConflict(beads, changes.removes);
+  if (conflict) throw new HiveError(conflict, 'stale');
   const entries = new Map();
-  const transferred = new Map();
   for (const r of changes.reparents.filter((r) => r.cluster)) {
     const { profile, template, auto } = inheritedWorkerProfile({ beads }, { parentId: r.id });
     entries.set(r.id, { ...beads[r.id].pickup, workerProfile: profile, briefTemplate: template, auto, profileBoundary: true });
@@ -95,18 +95,12 @@ function pickupUpdates(beads, changes) {
   for (const { id, to } of changes.removes) {
     const source = { ...beads[id].pickup };
     const target = entries.get(to) || { ...beads[to]?.pickup };
-    if (!transferred.has(to)) transferred.set(to, new Map());
-    const settings = transferred.get(to);
-    for (const key of CONFIG) {
+    for (const key of MERGE_PICKUP_FIELDS) {
       if (!Object.hasOwn(source, key)) continue;
-      if (settings.has(key) && !same(settings.get(key), source[key])) {
-        throw new HiveError('These merges send conflicting pickup settings to the same cluster. Review the merges separately.', 'invalid');
-      }
-      settings.set(key, source[key]);
       target[key] = source[key];
       delete source[key];
+      entries.set(to, target);
     }
-    if (settings.size) entries.set(to, target);
     if (!same(source, beads[id].pickup || {})) entries.set(id, source);
   }
   return [...entries].map(([id, pickup]) => ({ id, before: beads[id]?.pickup || {}, pickup }))

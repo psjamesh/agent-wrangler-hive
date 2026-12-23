@@ -16,6 +16,7 @@ import { STORE_PROMPT_STATES } from './beads.js';
 import { safeDeliver } from './sessions.js';
 import { withinGrace, humanAckGrace } from './background-delivery.js';
 import { hiveLink } from '../public/deep-links.js';
+import { livePlan } from '../public/reorganise-plan.js';
 import { noteNewTopic } from './thread-drift.js';
 import { candidateTopics, refuseMissingDestination, newTopicArg, originThreadFor, refuseDuplicateTopic, requireSingleDestination, sessionBeadIds } from './destinations.js';
 export { needsHuman, awaitingPickup, unsettledForHuman } from '../public/request-state.js';
@@ -463,8 +464,16 @@ async function answer(rt, host, r, args, author, sessionId = null, { background 
   const kept = attachmentId ? await adoptAttachments(rt, r.cellId, attachmentId, files, { client: true }) : [];
   let saved;
   try {
-    saved = update(rt, r.id, x => {
+    saved = update(rt, r.id, (x, d) => {
       if (kept.length && (x.state !== 'open' || x.revision !== r.revision || x.routeRevision !== r.routeRevision)) fail('This request changed while its files were saved. Review the current request and answer again.', 'conflict');
+      if (x.system?.kind === 'reorganise' && ['a', 'b'].includes(fields.optionId)) {
+        const { headId, roundId } = x.system;
+        const round = d.reorganise?.[x.cellId]?.[headId]?.rounds?.at(-1);
+        if (round?.id !== roundId || round.requestId !== x.id || round.state !== 'ready' || round.handled) fail('This comparison has changed. Open the current map to review it.', 'conflict');
+        if (!rt.snapshots.hierarchyCurrent) fail('Hive is still reading the current layout. Try again shortly.', 'stale');
+        const checked = livePlan(rt.snapshots.graph.beads, round.base, round.proposals[fields.optionId.toUpperCase()]);
+        if (!checked.ok) fail(`This proposal no longer fits: ${checked.errors.join(' ')}`, 'stale');
+      }
       x.state = 'answered'; x.closedAt = Date.now(); x.receipt = args.receipt || null;
       x.answer = { ...fields, author, sessionId, at: Date.now(), contentRevision: x.contentRevision, inputRevision: r.revision, inputRouteRevision: r.routeRevision, ...(kept.length ? { attachmentId, attachments: kept } : {}) };
       if (x.subjectPin) x.answer.subjectPin = structuredClone(x.subjectPin);

@@ -312,3 +312,62 @@ test('two broken replies fail the round without asking the human', async () => {
   assert.equal(s.rounds[0].requestId, undefined);
   assert.deepEqual(f.doc().requests, {});
 });
+
+function mergeSettingsFixture() {
+  const f = fixture();
+  const cluster = (id, source) => ({
+    ...structuredClone(f.live.ui), id, title: id,
+    dependencies: [{ issue_id: id, depends_on_id: 'ws', type: 'parent-child' }],
+    metadata: { hive_kind: 'workstream', ...(source ? { hive_pickup: { workerProfile: f.profile, auto: true } } : {}) },
+  });
+  f.live.ui.metadata.hive_pickup = { workerProfile: f.profile, auto: true };
+  f.live.second = cluster('second', true);
+  f.live.dest = cluster('dest', false);
+  f.live.b.dependencies[0].depends_on_id = 'second';
+  const merges = [{ from: 'ui', to: 'dest' }, { from: 'second', to: 'dest' }];
+  return { f, combined: { summary: 'Merge both groups', merges }, separate: { summary: 'Merge the UI group', merges: merges.slice(0, 1) } };
+}
+
+for (const headId of ['root', 'ws']) {
+  test(`${headId}: generation retries conflicting pickup settings and offers a compatible merge`, async () => {
+    const { f, combined, separate } = mergeSettingsFixture();
+    f.live.second.metadata.hive_pickup.auto = false;
+    f.host.agents.headless = async args => {
+      f.headless.push(args);
+      return { text: JSON.stringify({ A: f.headless.length === 1 ? combined : separate, B: separate }) };
+    };
+    await f.rt.snapshots.refresh();
+    const { roundId } = startReorganise(f.rt, f.host, { cellId: 'cell', headId });
+    await pendingRound(roundId);
+    const round = f.doc().reorganise.cell[headId].rounds[0];
+    const input = JSON.parse(f.headless[0].stdin);
+    const groups = id => input.existing_sub_clusters.find(c => c.id === id).pickup_groups;
+    assert.notEqual(groups('ui').auto, groups('second').auto);
+    assert.equal(groups('ui').workerProfile, groups('second').workerProfile);
+    assert.doesNotMatch(f.headless[0].stdin, /fake-repo/);
+    assert.match(f.headless[1].prompt, /conflicting pickup settings \(auto\)/);
+    assert.deepEqual(round.proposals.A.merges, separate.merges);
+    assert.equal(f.doc().requests[round.requestId].state, 'open');
+  });
+}
+
+test('pickup settings changed during comparison leave both Apply routes unconsumed', async () => {
+  const { f, combined, separate } = mergeSettingsFixture();
+  f.host.agents.headless = async () => ({ text: JSON.stringify({ A: combined, B: separate }) });
+  const session = await ready(f);
+  const round = session.rounds[0];
+  const req = requestOf(f, session);
+  f.live.second.metadata.hive_pickup = { ...f.live.second.metadata.hive_pickup, auto: false };
+  await f.rt.snapshots.refresh();
+
+  const stale = err => err.code === 'stale' && /conflicting pickup settings/.test(err.message);
+  await assert.rejects(applyReorganiseRound(f.rt, f.host, { cellId: 'cell', headId: 'ws', roundId: round.id, side: 'A' }), stale);
+  await assert.rejects(humanAnswer(f.rt, f.host, { request_id: req.id, option_id: 'a', receipt: 'r1', revision: req.revision, route_revision: req.routeRevision }), stale);
+  assert.equal(f.doc().requests[req.id].state, 'open');
+  assert.equal(f.doc().reorganise.cell.ws.rounds[0].handled, undefined);
+  assert.deepEqual(f.calls, []);
+  const result = await applyReorganiseRound(f.rt, f.host, { cellId: 'cell', headId: 'ws', roundId: round.id, side: 'B' });
+  assert.equal(result.applied, true);
+  assert.equal(f.graph().beads.ui.status, 'closed');
+  assert.equal(f.graph().beads.second.status, 'open');
+});

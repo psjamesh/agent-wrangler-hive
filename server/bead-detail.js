@@ -6,6 +6,7 @@ import { isUntracked } from './tracking.js';
 import { OPEN_REVIEW_STATES } from './review-state.js';
 import { descendantIds } from './bead-model.js';
 import { rankBeads } from '../public/bead-rank.js';
+import { mergePickupSignatures } from '../public/reorganise-plan.js';
 
 export const SEARCH_LIMIT = 1000;
 
@@ -39,7 +40,12 @@ export function slimBead(runtime, graph, id, { root = false, historyRecords = ru
   out.untracked = full.untracked;
   if (full.proposed) out.proposed = full.proposed;
   out.historyVersion = createHash('sha256').update(JSON.stringify(beadHistory(historyRecords, full))).digest('hex').slice(0, 16);
-  if (graph.beads[id]?.pickup?.workerProfile) out.hasWorkerProfile = true;
+  const settings = graph.beads[id]?.pickup;
+  if (settings?.workerProfile) out.hasWorkerProfile = true;
+  if (full.kind === 'workstream' && full.status !== 'closed') {
+    const signatures = mergePickupSignatures(settings, (value) => createHash('sha256').update(value).digest('hex'));
+    if (Object.keys(signatures).length) out.mergePickup = signatures;
+  }
   if (full.pickup.armed || full.pickup.armToken) {
     const { profile, ...pickup } = full.pickup;
     out.pickup = pickup;
