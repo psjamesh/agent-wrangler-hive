@@ -16,6 +16,7 @@ The manifest declares `engines.wranglerApi: ^2.0.0`. Hive uses the synchronous `
 | `tasks:write` | `host.tasks.create`: the task behind a new cell; `host.tasks.rename`: saving an inline hive title edit. Hive does not reassign or archive tasks. |
 | `sessions:read` | `host.sessions.get`, `list` and `forTask`: handover source selection, binding checks and the session list in `hive_context`. |
 | `mail:read` | `host.mail.list(sessionId)`: sender and timestamp metadata for holder activity, without message bodies or excerpts. |
+| `mail:send` | `host.mail.send(sessionId, text, { type: 'info' })` from host API 2.9.0: routine status notices that need no action, so they never wake an idle or dormant recipient. On an older host, or before the human consents to the capability, those notices fall back to `host.deliver`. Unread info mail is ignored by the watchdog's unread-mail wake. |
 | `sessions:spawn` | `host.sessions.spawn`: launching a human-requested queen, or a queen/coordinator-requested tracked worker or reviewer. |
 | `sessions:archive` | `host.sessions.archive(id, { cascade: false })`: when the human ticks Archive these sessions too while retiring a hive, and when the queen archives a session through `hive_closeout_session`. Each session is archived on its own. Retirement reports failures without blocking; a failed closeout archive stays open and is recorded on the closeout. |
 | `deliver` | `host.deliver`: human messages and activation briefs for the queen. |

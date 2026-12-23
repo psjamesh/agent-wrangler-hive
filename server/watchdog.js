@@ -511,11 +511,11 @@ export function createWatchdog({ runtime: rt, host, now = Date.now, setTimer = s
   let running = null, stopped = false, queued = false;
   const active = () => !stopped && isCurrent(rt, host) && rt.host === host && !rt.metadata.error;
   const usable = () => active() && rt.beads.status.state === 'ready' && rt.snapshots.current.loadedAt && !rt.snapshots.current.error && rt.snapshots.hierarchyCurrent !== false;
-  async function boundedDeliver(sessionId, body, { timeoutMs = DELIVERY_TIMEOUT_MS, label = 'Queen' } = {}) {
+  async function boundedDeliver(sessionId, body, { timeoutMs = DELIVERY_TIMEOUT_MS, label = 'Queen', type } = {}) {
     let timer;
     try {
       return await Promise.race([
-        safeDeliver(host, sessionId, body, rt),
+        safeDeliver(host, sessionId, body, rt, { type }),
         new Promise(resolve => { timer = setTimer(() => resolve({ state: 'uncertain', error: `${label} delivery timed out; it may still arrive.` }), timeoutMs); timer?.unref?.(); }),
       ]);
     } finally { clearTimer(timer); }
@@ -652,7 +652,7 @@ export function createWatchdog({ runtime: rt, host, now = Date.now, setTimer = s
         }
       });
       attempts++;
-      const result = await boundedDeliver(queen, digestText(items, eligible.length - items.length));
+      const result = await boundedDeliver(queen, digestText(items, eligible.length - items.length), { type: 'info' });
       if (!active()) return;
       rt.metadata.mutate(d => {
         for (const { cellId, key, flag } of items) {

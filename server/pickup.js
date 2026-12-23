@@ -457,7 +457,7 @@ async function notifyProfileHolds(rt, host) {
     const queen = cell?.queenSessionId;
     if (!prior.reason || !prior.cause || prior.notices?.[prior.cause] || !bead?.pickup?.armed || bead.pickup.armToken !== prior.token || !cell?.enabled || cell.snapshot || !queen || !host.sessions.get(queen) || host.sessions.get(queen).archived) continue;
     rt.metadata.mutate(d => { (d.pickupHolds[prior.beadId].notices ||= {})[prior.cause] = { state: 'sending', queen }; });
-    const result = await safeDeliver(host, queen, `[Hive] Pickup is waiting on the worker catalog for ${prior.beadId}: ${prior.reason} The readiness mark has not been consumed. Hive will check again on a later pass; no rearm is needed if the same model becomes available.`, rt);
+    const result = await safeDeliver(host, queen, `[Hive] Pickup is waiting on the worker catalog for ${prior.beadId}: ${prior.reason} The readiness mark has not been consumed. Hive will check again on a later pass; no rearm is needed if the same model becomes available.`, rt, { type: 'info' });
     assertCurrent(rt, host);
     rt.metadata.mutate(d => { d.pickupHolds[prior.beadId].notices[prior.cause].state = result.state; });
   }

@@ -26,6 +26,7 @@
       "tasks:write",
       "sessions:read",
       "mail:read",
+      "mail:send",
       "sessions:spawn",
       "sessions:archive",
       "deliver",

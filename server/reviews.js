@@ -113,9 +113,9 @@ async function reconcileReview(rt, host, record) {
   }
 }
 
-export async function notifyQueen(rt, host, cell, actor, textBody) {
+export async function notifyQueen(rt, host, cell, actor, textBody, opts) {
   if (!cell?.queenSessionId || cell.queenSessionId === actor?.sessionId) return null;
-  return safeDeliver(host, cell.queenSessionId, textBody, rt);
+  return safeDeliver(host, cell.queenSessionId, textBody, rt, opts);
 }
 
 function builderAgentOf(host, bead) {
@@ -228,14 +228,14 @@ export async function requestReview(rt, host, actor, input) {
     const delivery = await safeDeliver(host, reviewerSessionId, `[Hive] Re-review ${input.bead_id}, round ${retained.round}, commit ${commit}${prUrl ? ` of ${prUrl}` : ''}. ${intent}\nUse hive_review_verdict with bead_id ${input.bead_id} and commit ${commit}${prUrl ? ` (pr_url ${prUrl})` : ''}. Earlier findings remain in review history.`, rt);
     rt.metadata.mutate(d => { d.reviews[retained.review_id].requestDelivery = { ...delivery, at: Date.now() }; });
     const deliveryWarning = delivery.state === 'delivered' ? '' : ` Reviewer mail ${delivery.state}: ${delivery.error}. The round remains open; confirm delivery before waiting for its verdict.`;
-    await notifyQueen(rt, host, cellOf, actor, `[Hive] Review round ${retained.round} reopened on ${input.bead_id} with retained reviewer ${reviewerSessionId}, commit ${commit}${prUrl ? ` of ${prUrl}` : ''}.${deliveryWarning}`);
+    await notifyQueen(rt, host, cellOf, actor, `[Hive] Review round ${retained.round} reopened on ${input.bead_id} with retained reviewer ${reviewerSessionId}, commit ${commit}${prUrl ? ` of ${prUrl}` : ''}.${deliveryWarning}`, { type: deliveryWarning ? 'action' : 'info' });
     return { ...retained, delivery };
   }
   try {
     const { pr_url: _prUrl, ...launchArgs } = input;
     const launchInput = { ...launchArgs, agent: policy.agent, model: policy.model, effort: policy.effort, intent: `${intent}${commit ? `\n\nReview commit ${commit}${prUrl ? ` of ${prUrl}` : ''}.` : prUrl ? `\n\nReview ${prUrl}.` : ''}\n\nYou review work bead ${input.bead_id}; its builder keeps the claim. Give hive_review_verdict with bead_id ${input.bead_id}, approved or changes_requested, findings${commit ? ` and commit ${commit}` : ' and the reviewed commit'}${prUrl ? `, and pr_url ${prUrl}` : ', and pr_url when the cell has several PRs'}.` };
     const launch = await spawnWorker(rt, host, actor, launchInput, { reviewId });
-    await notifyQueen(rt, host, cellOf, actor, `[Hive] Review session ${launch.session_id} started on ${input.bead_id} (${policy.agent}/${policy.model}/${policy.effort}${policy.sameProvider ? ', same provider as the builder' : ''}${policy.overrideReason ? `, policy overridden: ${policy.overrideReason}` : ''}${policy.selection?.warning ? `, WARNING: ${policy.selection.warning}` : ''}${policy.fallback ? `, ${policy.fallback.reason}` : ''}${policy.catalogUnavailable ? `, catalogue unavailable: ${policy.catalogUnavailable}; using configured policy without availability fallback` : ''}), requested by ${actor.sessionId}. No action needed.`);
+    await notifyQueen(rt, host, cellOf, actor, `[Hive] Review session ${launch.session_id} started on ${input.bead_id} (${policy.agent}/${policy.model}/${policy.effort}${policy.sameProvider ? ', same provider as the builder' : ''}${policy.overrideReason ? `, policy overridden: ${policy.overrideReason}` : ''}${policy.selection?.warning ? `, WARNING: ${policy.selection.warning}` : ''}${policy.fallback ? `, ${policy.fallback.reason}` : ''}${policy.catalogUnavailable ? `, catalogue unavailable: ${policy.catalogUnavailable}; using configured policy without availability fallback` : ''}), requested by ${actor.sessionId}. No action needed.`, { type: 'info' });
     return { ...launch, review_id: reviewId, policy, ...(prUrl ? { pr_url: prUrl } : {}) };
   } catch (err) {
     const review = rt.metadata.read().reviews[reviewId];
@@ -305,7 +305,7 @@ export async function reviewVerdict(rt, host, actor, input) {
       });
     } else await withLock(`bead:${id}`, write);
     await rt.snapshots.refresh(); rt.changed();
-    await notifyQueen(rt, host, cell, actor, `[Hive] Review verdict on ${id}: ${input.verdict}${commit ? ` (commit ${commit})` : ''} from ${actor.sessionId}. ${summary.slice(0, 300)}`);
+    await notifyQueen(rt, host, cell, actor, `[Hive] Review verdict on ${id}: ${input.verdict}${commit ? ` (commit ${commit})` : ''} from ${actor.sessionId}. ${summary.slice(0, 300)}`, { type: 'info' });
     const reviewed = rt.metadata.read().reviews[saved.id]?.prUrl;
     return { bead_id: id, review_id: saved.id, verdict: input.verdict, ...(reviewed ? { pr_url: reviewed } : {}) };
   });

@@ -243,3 +243,24 @@ test('a wake capped out of one pass is reported to the queen only once its outco
   assert.equal(digests().length, 2);
   assert.match(digests()[1], new RegExp(`Session ${left},[^\\n]*tried to wake it with a prompt to call read_mail \\(uncertain`));
 });
+
+test('unread info mail never counts as Hive mail to wake for', t => {
+  const f = fixture(t);
+  f.post('queen', { type: 'info' }); f.advance(30 * MIN);
+  assert.deepEqual(f.unread(), []);
+  f.post('queen', { type: 'action' }); f.advance(10 * MIN);
+  assert.equal(f.unread().length, 1);
+});
+
+test('with info mail, the watchdog digest goes out as info mail while the dormant wake still uses deliver', async t => {
+  const f = fixture(t);
+  const mailed = [];
+  Object.assign(f.host, { version: '2.9.0' });
+  f.host.mail.send = (to, text, opts) => { mailed.push({ to, text, opts }); return { id: 'x' }; };
+  f.post('queen'); f.advance(10 * MIN);
+  await f.watchdog.run();
+  assert.equal(f.sent.filter(m => m.id === 'worker').length, 1);
+  assert.equal(f.sent.filter(m => m.id === 'queen').length, 0);
+  const digest = mailed.find(m => m.to === 'queen' && /unread_hive_mail/.test(m.text));
+  assert.deepEqual(digest.opts, { type: 'info' });
+});

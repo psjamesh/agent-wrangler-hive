@@ -250,3 +250,15 @@ test('a queued notice survives a restart; one interrupted mid-send is never rese
   assert.equal(f.notice().state, 'uncertain');
   assert.equal(f.flags().length, 1);
 });
+
+test('on a host with info mail the merge notice is info mail and wakes nobody', async t => {
+  const f = runtimeFixture(t);
+  const mailed = [];
+  f.host.version = '2.9.0';
+  f.host.mail = { send: (to, text, opts) => { mailed.push({ to, text, opts }); return { id: 'x' }; } };
+  f.merge();
+  await f.deliver();
+  assert.deepEqual(f.sent, []);
+  assert.deepEqual(mailed.map(m => [m.to, m.opts]), [['worker', { type: 'info' }]]);
+  assert.equal(f.notice().state, 'delivered');
+});

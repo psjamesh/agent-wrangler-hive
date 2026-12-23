@@ -53,7 +53,7 @@ export function createManifest({ dir }) {
     defaultEnabled: false,
     engines: { wranglerApi: '^2.6.0' },
     boardApi: '^2.0.0',
-    requires: ['schema:zod', 'tasks:read', 'tasks:write', 'sessions:read', 'mail:read', 'sessions:spawn', 'sessions:archive', 'deliver', 'board:rebuild', 'links:read', 'events', 'agents:read', 'agents:headless'],
+    requires: ['schema:zod', 'tasks:read', 'tasks:write', 'sessions:read', 'mail:read', 'mail:send', 'sessions:spawn', 'sessions:archive', 'deliver', 'board:rebuild', 'links:read', 'events', 'agents:read', 'agents:headless'],
     settings: [{
       key: BD_PATH_SETTING,
       hidden: true,

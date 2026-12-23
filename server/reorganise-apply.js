@@ -334,13 +334,13 @@ export async function applyReorganisation(rt, host, { cell, headId, base, plan, 
       });
       const mail = `[Hive] The human reorganised the ${headId} "${head.title}" ${scope.wholeHive ? 'hive' : 'cluster'}: ${names.join('; ')}. Keep going; nothing changes for this session.`;
       let sent;
-      try { sent = await safeDeliver(host, sessionId, mail, rt); } catch (err) { sent = { state: 'failed', error: err.message }; }
+      try { sent = await safeDeliver(host, sessionId, mail, rt, { type: 'info' }); } catch (err) { sent = { state: 'failed', error: err.message }; }
       if (sent?.state !== 'delivered') missed.push(sessionId);
     }
     const telling = !holders.size ? '' : missed.length ? ` Telling ${missed.join(', ')} about their moved cells failed or could not be confirmed.` : ` ${holders.size === 1 ? 'The session holding a moved cell was' : `The ${holders.size} sessions holding moved cells were`} told.`;
     const note = `[Hive] The human reorganised the ${headId} "${head.title}" ${scope.wholeHive ? 'hive' : 'cluster'} from the map (${label}): ${what}. Claims, sessions and evidence are preserved.${telling} No action needed unless this changes your plan.`;
     let delivery;
-    try { delivery = await notifyQueen(rt, host, cell, { sessionId: null }, note); } catch (err) { delivery = { state: 'failed', error: err.message }; }
+    try { delivery = await notifyQueen(rt, host, cell, { sessionId: null }, note, { type: missed.length ? 'action' : 'info' }); } catch (err) { delivery = { state: 'failed', error: err.message }; }
     if (delivery && delivery.state !== 'delivered') rt.log?.(`hive: telling the queen about reorganising ${headId} ${delivery.state === 'uncertain' ? 'could not be confirmed' : 'failed'}: ${delivery.error || 'no result'}`);
     return delivery;
   };
