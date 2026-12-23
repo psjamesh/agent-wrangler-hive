@@ -12,7 +12,7 @@ import { resolveCaller } from '../server/access.js';
 import { spawnRestriction, workTools } from './helpers/tools.mjs';
 import { ungovernedDescendants } from '../server/tracking.js';
 import { reconcileLaunch } from '../server/sessions.js';
-import { queenAgents as catalog, fakeFront } from './helpers/agents.mjs';
+import { queenAgents as catalog } from './helpers/agents.mjs';
 
 test('Hive launches carry no deny list and are labelled unrestricted for every provider', () => {
   for (const agent of [undefined, 'claude', 'Claude', 'codex', 'gemini']) {
@@ -418,7 +418,7 @@ for (const worktree of [false, null]) test(`worker cannot opt out with worktree 
 
 test('a successor queen from hive_handoff_queen gets the default setting', async () => {
   const f = queenFixture();
-  f.host.agents = { list: async () => catalog(), front: fakeFront() };
+  f.host.agents = { list: async () => catalog() };
   const calls = [];
   f.host.sessions.spawn = async (opts) => { calls.push(opts); return { sessionId: `succ-${calls.length}` }; };
   await handoffQueen(f.rt, f.host, f.actor(), { summary: 'Carry on' });
@@ -427,7 +427,7 @@ test('a successor queen from hive_handoff_queen gets the default setting', async
 
 test('a successor queen keeps an explicitly named weaker model', async () => {
   const f = queenFixture();
-  f.host.agents = { list: async () => catalog(), front: fakeFront() };
+  f.host.agents = { list: async () => catalog() };
   const calls = [];
   f.host.sessions.spawn = async (opts) => { calls.push(opts); return { sessionId: `succ-${calls.length}` }; };
   await handoffQueen(f.rt, f.host, f.actor(), { summary: 'Carry on', agent: 'codex', model: 'gpt-6-luna' });

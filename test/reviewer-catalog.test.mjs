@@ -151,12 +151,8 @@ test('graph projects a refreshed front for the settings preview and caches concu
   const graph = manifest.graph({ host: f.host }).hive;
   assert.deepEqual(graph.reviewerFront, front);
   assert.equal(calls.filter(o => o === undefined).length, 1);
-  const queenReads = calls.filter(o => o?.agents?.length === 1).length;
-  assert(queenReads > 0);
-  assert.deepEqual(graph.queenRatings.agents.claude, front.front);
-  manifest.graph({ host: f.host });
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(calls.filter(o => o?.agents?.length === 1).length, queenReads);
+  assert.equal(graph.queenRatings, undefined);
+  assert.equal(calls.filter(o => o !== undefined).length, 0);
 });
 
 test('modern graph refresh computes eligible fronts from its fresh catalogue', async () => {

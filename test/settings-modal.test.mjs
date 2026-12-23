@@ -370,3 +370,22 @@ test('All hives settings offer sub-cluster patterns, off by default', async t =>
   assert.notEqual(f.key('settings-sub-patterns').getAttribute('checked'), null);
   assert.match(f.dialog().textContent, /Pattern preference saved/);
 });
+
+test('the approved queen models list saves a normalised list and resets to the default', async t => {
+  const f = fixture(t); f.open(null);
+  const input = () => f.key('settings-queen-models');
+  const submit = () => fire(walk(f.dialog()).find(el => el.getAttribute('id') === 'hive-queen-models-setting'), 'submit');
+  assert.equal(input().value, 'opus, sol');
+  input().value = ' Sonnet,\nopus , sonnet,, '; fire(input(), 'input');
+  submit(); await new Promise(resolve => setImmediate(resolve)); f.draw(null);
+  assert.deepEqual(f.writes, [['queenModels', 'sonnet, opus']]);
+  assert.equal(input().value, 'sonnet, opus');
+  assert.match(f.dialog().textContent, /Approved queen models saved/);
+  f.key('settings-queen-models-reset').click(); f.draw(null);
+  assert.equal(input().value, 'opus, sol');
+  submit(); await new Promise(resolve => setImmediate(resolve)); f.draw(null);
+  assert.deepEqual(f.writes.at(-1), ['queenModels', 'opus, sol']);
+  f.ctx.api.settings.set = async () => { throw new Error('disk full'); };
+  submit(); await new Promise(resolve => setImmediate(resolve)); f.draw(null);
+  assert.match(f.dialog().textContent, /Could not save approved queen models: disk full/);
+});

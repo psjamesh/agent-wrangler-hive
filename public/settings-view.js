@@ -1,5 +1,6 @@
 import { h } from './dom.js';
 import { capacityEditor, openHiveSettings, restoreSettingsFocus } from './capacity-control.js';
+import { DEFAULT_QUEEN_MODELS, QUEEN_MODELS_SETTING, queenModelList } from './queen-front.js';
 
 export function settingsButton({ ui }, cell = null) {
   return h('button', {
@@ -146,6 +147,46 @@ export function subClusterPatternSetting(ctx) {
   }));
 }
 
+export function queenModelsSetting({ ui, api }) {
+  const key = 'global-queen-models';
+  let form = ui.form(key);
+  if (!form) {
+    form = { value: queenModelList(api?.settings?.()?.[QUEEN_MODELS_SETTING]).join(', ') };
+    ui.patchForm(key, form);
+  }
+  const change = patch => ui.setForm(key, { ...ui.form(key), ...patch });
+  const save = async e => {
+    e.preventDefault();
+    const draft = ui.form(key);
+    if (draft.saving) return;
+    const value = queenModelList(draft.value).join(', ');
+    change({ saving: true, error: null, saved: false });
+    try {
+      if (typeof api?.settings?.set !== 'function') throw new Error('Settings cannot be saved here.');
+      await api.settings.set(QUEEN_MODELS_SETTING, value);
+      change({ saving: false, saved: true, value });
+    } catch (err) {
+      change({ saving: false, error: `Could not save approved queen models: ${err.message}` });
+    } finally {
+      restoreSettingsFocus('settings-queen-models-save');
+    }
+  };
+  return h('form', { id: 'hive-queen-models-setting', class: 'hive-bd-setting', 'aria-label': 'Approved queen models', onsubmit: save },
+    h('label', { for: 'hive-settings-queen-models' }, 'Approved queen models'),
+    h('input', {
+      id: 'hive-settings-queen-models', type: 'text', maxlength: 512, value: form.value, disabled: form.saving,
+      placeholder: DEFAULT_QUEEN_MODELS.join(', '), 'data-focus-key': 'settings-queen-models', 'aria-describedby': 'hive-queen-models-help',
+      oninput: e => change({ value: e.target.value, saved: false }),
+    }),
+    h('p', { class: 'hive-muted', id: 'hive-queen-models-help' },
+      `Model families queens should run, separated by commas. An entry matches any model whose id contains its words in order, so "opus" covers every Opus version and "sol" every gpt-…-sol model. A queen on a listed model at medium or high effort is recommended. Fable and Astra are premium models for exceptional work only. Anything else is flagged on the Queen control. New queens default to the first listed model the agent offers. Empty means ${DEFAULT_QUEEN_MODELS.join(', ')}.`),
+    h('div', { class: 'hive-actions' },
+      h('button', { type: 'submit', class: 'hive-btn', disabled: form.saving, 'data-focus-key': 'settings-queen-models-save' }, form.saving ? 'Saving…' : 'Save list'),
+      h('button', { type: 'button', class: 'hive-quiet-btn', disabled: form.saving, 'data-focus-key': 'settings-queen-models-reset', onclick: () => change({ value: DEFAULT_QUEEN_MODELS.join(', '), saved: false, error: null }) }, 'Reset to default')),
+    form.saved ? h('p', { role: 'status' }, 'Approved queen models saved.') : null,
+    form.error ? h('p', { role: 'alert' }, form.error) : null);
+}
+
 const sections = { hive: ['general', 'agents', 'lifecycle', 'advanced'], all: ['general', 'advanced'] };
 const sectionKey = tab => `hive:settings-section:${tab}`;
 
@@ -191,7 +232,7 @@ export function settingsModal(ctx, cell = null, thisHive = () => null) {
         : ids[(ids.indexOf(id) + (event.key === 'ArrowLeft' ? ids.length - 1 : 1)) % ids.length]);
     },
   }, id[0].toUpperCase() + id.slice(1));
-  const keys = ['global-capacity', 'global-bd', 'global-notifications', 'global-keep-awake', 'global-keep-awake-ac', 'global-sub-patterns',
+  const keys = ['global-capacity', 'global-bd', 'global-notifications', 'global-keep-awake', 'global-keep-awake-ac', 'global-sub-patterns', 'global-queen-models',
     ...(cell ? [`settings-rename:${cell.id}`, `goal:${cell.id}`, `instructions:${cell.id}`, `watchdog:${cell.id}`, `codex-approvals:${cell.id}`, `layout-style:${cell.id}`, `review-policy:${cell.id}`, `worker-profile:${cell.id}`] : [])];
   const saving = () => keys.some(key => ui.form(key)?.saving || ui.form(key)?.pending) || ctx.bees.saving?.() || Object.values(ctx.hive?.beads || {}).some(b => ui.form(`worker-profile:${cell?.id}:${b.id}`)?.saving);
   const close = (restore = true) => {
@@ -203,6 +244,7 @@ export function settingsModal(ctx, cell = null, thisHive = () => null) {
     ui.setForm('global-keep-awake', null);
     ui.setForm('global-keep-awake-ac', null);
     ui.setForm('global-sub-patterns', null);
+    ui.setForm('global-queen-models', null);
     if (cell) { ui.setForm(`settings-rename:${cell.id}`, null); ui.setForm(`goal:${cell.id}`, null); ui.setForm(`layout-style:${cell.id}`, null); }
     if (restore) requestAnimationFrame(() => (document.querySelector(`[data-focus-key="${form.returnKey || 'open-settings'}"]`) || document.querySelector('[data-focus-key="open-settings"]'))?.focus());
     return true;
@@ -239,6 +281,6 @@ export function settingsModal(ctx, cell = null, thisHive = () => null) {
           h('button', { type: 'button', class: 'hive-quiet-btn', disabled: ui.form('global-bd')?.saving,
             onclick: () => ui.setForm('global-bd', { ...ui.form('global-bd'), value: '', saved: false, error: null }) }, 'Reset to defaults'),
           h('p', { class: 'hive-muted' }, 'Reset clears the draft path. Save path to apply it.'))
-          : [capacityEditor(ctx), notificationSetting(ctx), keepAwakeSetting(ctx), subClusterPatternSetting(ctx), ctx.bees.slider('all'),
+          : [capacityEditor(ctx), notificationSetting(ctx), keepAwakeSetting(ctx), subClusterPatternSetting(ctx), queenModelsSetting(ctx), ctx.bees.slider('all'),
             h('p', { class: 'hive-muted' }, 'Bees are decoration and mean nothing about the work. Reduced-motion settings stop them.')]))));
 }
