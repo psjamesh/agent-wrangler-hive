@@ -1,8 +1,8 @@
 # Whole-hive organise over active cells
 
-Status: proposal for discussion. No code has changed.
+Status: the human has decided the six questions below. No code has changed.
 
-Organise works on one cluster today. You pick a cluster, a background model proposes A (minimal change) and B (fresh regroup), and you compare them on the map and apply one. This note asks how to run organise over a whole hive while looking only at active cells, and whether that is worth building.
+Organise works on one cluster today. You pick a cluster, a background model proposes A (minimal change) and B (fresh regroup), and you compare them on the map and apply one. This note describes organise over a whole hive, looking only at active cells and covering every level of the hive.
 
 ## What the data says
 
@@ -11,99 +11,99 @@ The counts below come from a read-only export of one real Hive store, covering 8
 | | Largest hive | Next largest | The other 6 |
 |---|---|---|---|
 | Active work cells (not closed) | 12 (10 deferred or proposed, 2 open) | 3 | 0–1 each |
-| Top-level clusters holding that work | 2 of 5 | 2 of 4 | 0–1 |
-| Open clusters with no active work under them | 4 of 9 | 4 of 6 | 7 of 10 in total |
+| Open clusters | 9 | 6 | 10 in total |
+| Open clusters with no active work under them | 4 of 9 | 4 of 6 | 7 of 10 |
 | Peak active cells in the hive's history (upper bound) | about 30 | about 11 | 1–37 |
 | Closed cells | 239 | 45 | 4–506 |
 
-The peak counts cells from when they were created until their last update, so they overstate.
+The peak counts cells from when they were created until their last update, so it overstates. The largest hive has about 21 active items when its clusters are counted too, so input size is not a concern.
 
-What follows from this:
+- **Organise already ignores closed work.** `reorgScope` gathers every cell that isn't closed, so the history never reaches the model.
+- **Deferred and proposed cells make up most of the active work.** Counting only open and in-progress cells would leave 2 cells in the largest hive.
+- **Empty clusters are normal.** Many are kept open on purpose, for recurring work such as weekly releases, so an empty cluster is not clutter.
 
-- **Organise already ignores closed work.** `reorgScope` gathers every cell that isn't closed. "Active only" is therefore the existing behaviour, and the history size never reaches the model.
-- **Deferred and proposed cells make up most of the active work.** If only open and in-progress cells counted, the largest hive would have 2 cells, and no hive would reach the current minimum of 6 needed to split.
-- **Most of the clutter is empty clusters.** Across these hives, 15 of 25 open clusters hold no active work. Misplaced cells are a smaller problem. This fits the human's remark that A/B proposals look much like what they already have.
+## Decisions
 
-## Why the hive root can't simply be passed in as the cluster
+**1. Active means everything not closed:** open, in-progress, deferred and proposed. "Awaiting review or merge" is metadata on open or in-progress cells, so those cells are included. Moving them is safe: apply checks that operations have settled, and it mails the holders of moved cells.
 
-- The root is refused in three places: `target()` in `server/reorganise.js`, `reorgScope` and `canReorganise`.
-- Only clusters may sit directly under the hive goal, so a whole-hive plan can't leave cells "ungrouped".
-- Plans are one level deep. Nested clusters that a plan keeps would be flattened to the top level, and clusters it doesn't list would be removed.
-- The rules of at least 2 cells per sub-cluster, and "unlisted means removed", would close clusters that are deliberately empty or hold only 1 cell.
-- A cell's worker profile comes from its cluster, so moving a cell between top-level clusters can change it. Apply already refuses such a move for a cell about to start (`requireNotStarting`).
+**2. A plan may:**
+- move cells between clusters;
+- rename clusters;
+- merge one cluster into another;
+- nest one cluster under another, for example making "Release preconditions" a sub-cluster of "Customer deployments";
+- add new clusters, at any level.
 
-## The six questions
+A plan may suggest closing a cluster only when all of that cluster's active work is moving elsewhere, which is what a merge does. It never suggests closing a cluster because it is empty. Existing clusters that a plan doesn't mention stay exactly as they are. This reverses today's per-cluster rule that unlisted clusters are removed.
 
-**1. What counts as active?**
-- (a) Open and in-progress only. This is too few to organise: 2 cells in the largest hive.
-- (b) Everything not closed: open, in-progress, deferred and proposed. This matches `reorgScope`.
-- (c) Option (b), but pin cells that have a live worker, review or PR, so they are shown but never moved.
+**3. Depth: all levels.** The plan covers every active cell and every open cluster in the hive, as a tree, and existing nesting is kept unless the plan changes it. See "How this fits with per-cluster organise" below.
 
-*Recommend (b).* "Awaiting review or merge" isn't a status. It is Hive metadata on open or in-progress cells, so (b) already includes those cells. Moving them is safe: apply checks that operations have settled, and it mails the holders of any moved cell.
+**4. Closed history stays where it is.** Closed cells never move. A cluster closed by a merge keeps its closed cells inside it, which is what apply does today. Archiving stays a separate step (`public/archive-layout.js`).
 
-**2. What may a plan change?**
-- (a) Move cells between existing clusters only.
-- (b) Option (a), plus suggest closing clusters with no active work.
-- (c) Full restructure: create, rename, merge and remove top-level clusters.
+**5. No lock on hand-made clusters.** They are treated like any other cluster. The human reviews the whole plan on the map before applying it.
 
-*Recommend (b), with one addition: a "new top-level cluster with these cells" suggestion, accepted as a single unit.* With moves and closes, each suggestion stands on its own, so the human can accept any subset (see Q6). Renames and merges make suggestions depend on each other and add little at this size. Leave them to the per-cluster organise and to the human.
+**6. Review on the map preview, as today.** The view keeps Original, Minimal and Regroup, and the human applies a whole proposal or revises it with feedback. There is no tickable list. Today the preview marks a moved cell or cluster with a dashed rim and a new cluster with a solid rim. Removed clusters are drawn closed, or dropped if nothing is left in them. The new kinds of change show like this:
 
-**3. How deep may it go?**
-- (a) Top level only. Cells may move to any existing open cluster, but new clusters are created only at the top.
-- (b) Two levels, so the plan can also create sub-clusters.
-- (c) Unlimited, like today's flattening.
+| Change | On the map | In the line under the map |
+|---|---|---|
+| Move | The cell sits in its new cluster with a dashed rim, as today. | "moves 4 cells" |
+| Rename | The cluster shows its new title with a rename mark. Its label and tooltip say "was …". Today only the title changes, with no mark. | "renames X to Y" |
+| Merge | The absorbed cluster's cells appear in the cluster they join, with dashed rims. The absorbed cluster is drawn closed, holding its closed history, or disappears if it has none. | "merges X into Y" |
+| Nest | The nested cluster's hex sits inside its new parent's region with a dashed rim, and its cells move with it. | "nests X under Y" |
+| New cluster | A ghost hex with a solid rim, at whatever level the plan puts it. | "adds cluster X under Y" |
 
-*Recommend (a).* Existing nesting is never flattened, and no plan makes a hive deeper than it already is. Within a cluster, sub-clusters remain the job of the existing per-cluster organise.
+The preview re-lays only the clusters that a proposal changes, plus their new parents. Today it re-lays all open work under the head, and across a whole hive that would make an unchanged map look different.
 
-**4. What happens to closed history?**
-- (a) Keep it in place. A cluster is closed only when it holds no open work. Its closed cells stay inside it, which is what apply does today.
-- (b) Also archive a cluster once it is closed.
-- (c) Move closed cells so they follow their siblings.
+## How this fits with per-cluster organise
 
-*Recommend (a).* Closed cells never move and closed clusters are never reopened. Archiving remains its own existing step (`public/archive-layout.js`), which the human can take afterwards. Because Q2 has no renames, history never ends up under a new name.
+Today's plan has one level. It lists a cluster's direct sub-clusters and the cells in each. Kept nested clusters are flattened to direct sub-clusters, and existing clusters the plan doesn't list are removed: closed once no open work remains under them. Two of the decisions conflict with that:
+- **Depth (Q3):** a whole-hive plan must keep nesting, not flatten it.
+- **Closing (Q2):** a whole-hive plan must keep empty clusters it doesn't mention.
 
-**5. Can hand-made clusters be regrouped?**
-- (a) Locked: no moves in or out.
-- (b) Cells may move in and out, but the cluster is never closed or renamed automatically.
-- (c) Treated like any other cluster.
+So whole-hive organise needs a tree-shaped plan. Each cluster entry gives an existing id or a new key, a title (a different title means a rename), a parent (the root, an existing cluster or a new key), and the cells it holds. A merge names its target. Validation rules:
+- the tree has no cycles;
+- every active cell sits in exactly one cluster;
+- only clusters sit under the root;
+- a cluster closes only by a merge that moves all of its active work away.
 
-*Recommend (c), on the condition that every change is ticked by the human (Q6).* `created_by` can't reliably detect a hand-made cluster. In this store, every open cluster in a live hive was created by an agent session, usually at the human's request. Per-suggestion acceptance gives the protection that (a) and (b) aim for. A per-cluster "keep" pin can come later if it is ever needed.
-
-**6. How should a plan be reviewed?**
-- (a) One whole-hive plan with A/B, using today's switcher.
-- (b) One list of suggestions grouped by cluster. Each suggestion has a reason and a tick box, with an "Apply selected" button.
-- (c) A separate list for each cluster, applied one cluster at a time.
-
-*Recommend (b).* With moves and closes, any subset of suggestions is valid, and the A/B choice mostly comes down to accepting more suggestions or fewer. A single list at this size is quick to read, and the human can reject the obvious misses without throwing away the rest. Use the map preview for the ticked subset.
+Per-cluster organise is the same engine with a smaller scope: one cluster's subtree instead of the root's. It makes sense to move it onto the tree-shaped plan once the whole-hive version works, so both share one rule set. Until then, per-cluster organise keeps its current behaviour (open question 1).
 
 ## Input size and cost
 
-`proposalInput` caps each cell's goal and summary at 500 characters each. With title and links added, a cell comes to roughly 0.5–1.2 KB.
+`proposalInput` caps each cell's goal and summary at 500 characters each. With title, parent and links added, an item comes to roughly 0.5–1.2 KB. Cluster goals are included so that the model can name and merge clusters sensibly.
 
-| Case | Active cells | Input, about | Tokens, about |
+| Case | Active items | Input, about | Tokens, about |
 |---|---|---|---|
-| Largest hive today | 12 cells and 9 clusters | 10–15 KB | 3–4k in, 1k out |
-| Observed peak | about 30 | 30–40 KB | 8–10k in |
+| Largest hive today | 12 cells and 9 clusters | 15–25 KB | 5–7k in, 2k out per proposal |
+| Observed peak | about 30 cells and 10 clusters | 35–50 KB | 10–13k in |
 
-The token figures are estimates. Either case is one model call, well inside the current 5-minute timeout and the 2-attempt retry, and the cost of a round is small. Suggestions to close empty clusters need no model at all: they can be computed directly.
+The token figures are estimates. Either case fits in one model call per proposal, well inside the current 5-minute timeout and 2-attempt retry, and the cost of a round is small.
 
 ## What can be reused
 
-- **Model choice and calling:** `pickProposalModel` and `generateProposals` from `server/reorganise-model.js`. A new prompt and a hive-wide `proposalInput` are needed: top-level clusters with their goals, plus the active cells with their current cluster.
-- **Session and request machinery:** rounds, feedback, cancelling, expiry and the system request in `server/reorganise.js`. Key the whole-hive session by `rootBeadId` and let `target()` accept the root for this mode only.
-- **Apply:** `applyReorganisation` in `server/reorganise-apply.js`. Its guards already work with a reparent-and-close change set and a hive-wide layout: scope fingerprint, not-starting, settled, journaling and holder mail. It needs a scope builder that works at hive level and doesn't flatten.
-- **Map preview:** `previewBeads` and the switcher in `public/reorganise-view.js`, fed with the ticked subset.
+- **Model choice and calling:** `pickProposalModel` and `generateProposals` (`server/reorganise-model.js`). The prompt and `proposalInput` need a hive-wide, tree-shaped version.
+- **Session and request machinery:** rounds, feedback, cancelling, expiry and the system request (`server/reorganise.js`). Key the whole-hive session by the root id, and let `target()` accept the root for this mode only.
+- **Apply:** `applyReorganisation` (`server/reorganise-apply.js`) already creates clusters, renames, reparents and closes in one Beads transaction, with these guards: scope fingerprint, not-starting, settled, journaling and holder mail. It needs:
+  - reparenting a cluster under a parent other than the head;
+  - creating new clusters in parent-before-child order, since a new cluster may sit under another new one;
+  - a hive-wide scope and fingerprint that keeps nesting.
+- **Map preview:** `previewBeads`, `placedByPreview`, `describeChanges` and the switcher (`public/reorganise-plan.js` and `public/reorganise-view.js`), with the new markers above.
 
 ## Build size
 
-Medium: about 500–800 lines including tests.
+Large: about 1,000–1,300 lines including tests.
 
 | Part | Lines, about |
 |---|---|
-| Hive scope and fingerprint | 100 |
-| Prompt and checks | 150 |
-| Suggestion model and turning ticks into a plan | 150 |
-| Suggestion list UI and preview | 200 |
-| Routes and tests | the rest |
+| Tree-shaped plan: validation and turning it into changes (merge, nest, rename, create, keep by default) | 300 |
+| Hive scope, fingerprint and prompt | 200 |
+| Apply: nested creates, reparenting clusters, cycle checks | 120 |
+| Map preview: rename, merge and nest marks; partial re-layout; change line | 200 |
+| Routes, session keyed by the root, and tests | the rest |
 
-A smaller first step, about 150 lines, is "close empty clusters" suggestions with no model at all. Going by the counts above, that alone removes most of the visible clutter.
+Moving per-cluster organise onto the tree-shaped plan afterwards is a further 150–250 lines, mostly removing the flattening and the "unlisted means removed" rule, and updating their tests.
+
+## Open questions
+
+1. **Should per-cluster organise adopt the same rules?** Today it flattens nested clusters and closes clusters it doesn't list. That contradicts Q2 and Q3, so the same hive could be treated differently depending on where organise starts. Recommend yes, as a follow-up once whole-hive organise works.
+2. **Which worker profile follows a nested cluster?** A cell takes its worker profile and auto-pickup setting from the nearest cluster above it that sets one. Nesting a cluster that has no profile of its own under one that has a profile changes how all its cells get picked up. Recommend that apply copies the old inherited profile onto the nested cluster, so nothing changes silently, and that the preview says so.
+3. **What happens to things attached to a cluster closed by a merge?** Examples are topics anchored to it and pickup settings on it. Recommend moving topic anchors to the surviving cluster and listing anything that can't move in the preview before apply.
